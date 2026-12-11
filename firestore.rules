@@ -1,0 +1,70 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isVerifiedGoogleAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'plgprintco@gmail.com'
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isValidRecruitCreate() {
+      let data = request.resource.data;
+      return request.auth != null
+        && data.keys().hasOnly([
+          'handle',
+          'agentName',
+          'timezone',
+          'trackId',
+          'trackLabel',
+          'experience',
+          'bandwidth',
+          'hackingLvl',
+          'infiltrationLvl',
+          'engineeringLvl',
+          'techStack',
+          'customGoal',
+          'isAiEnhanced',
+          'createdAt'
+        ])
+        && (!('handle' in data) || (data.handle is string && data.handle.size() <= 40))
+        && (!('agentName' in data) || (data.agentName is string && data.agentName.size() <= 40))
+        && (!('customGoal' in data) || (data.customGoal is string && data.customGoal.size() <= 200))
+        && (!('techStack' in data) || (data.techStack is string && data.techStack.size() <= 140));
+    }
+
+    match /omnicorp_recruits/{recruitId} {
+      allow create: if isValidRecruitCreate();
+      allow read, update, delete: if isVerifiedGoogleAdmin();
+    }
+
+    match /omnicorp_nfc_offer_queue/{queueId} {
+      allow read: if isVerifiedGoogleAdmin();
+      allow write: if false;
+    }
+
+    match /omnicorp_trade_logs/{docId} {
+      allow read: if isVerifiedGoogleAdmin();
+      allow write: if false;
+    }
+
+    match /omnicorp_nfc_events/{docId} {
+      allow read: if isVerifiedGoogleAdmin();
+      allow write: if false;
+    }
+
+    match /omnicorp_nfc_nonces/{nonceId} {
+      allow read, write: if false;
+    }
+
+    match /omnicorp_rate_limits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

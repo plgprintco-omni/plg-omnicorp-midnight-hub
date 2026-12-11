@@ -14,6 +14,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInAnonymously,
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
@@ -52,8 +53,15 @@ if (isFirebaseConfigured) {
 }
 
 export function isAuthorizedOmniAdmin(user) {
+  if (!user || user.isAnonymous) return false;
+  const hasGoogleProvider = Array.isArray(user.providerData)
+    ? user.providerData.some((p) => p?.providerId === 'google.com')
+    : false;
   return Boolean(
-    user?.email && user.email.toLowerCase() === OMNI_ADMIN_EMAIL.toLowerCase()
+    user.email &&
+      user.emailVerified === true &&
+      hasGoogleProvider &&
+      user.email.toLowerCase() === OMNI_ADMIN_EMAIL.toLowerCase()
   );
 }
 
@@ -63,8 +71,29 @@ export function subscribeToAuthChanges(callback) {
     return () => {};
   }
   return onAuthStateChanged(auth, (user) => {
-    callback(user);
+    callback(user && !user.isAnonymous ? user : null);
   });
+}
+
+export async function ensureRecruitIdToken({ allowInteractiveFallback = true } = {}) {
+  if (!auth) {
+    throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
+  }
+  if (auth.currentUser) {
+    return auth.currentUser.getIdToken();
+  }
+  try {
+    const anonCred = await signInAnonymously(auth);
+    return await anonCred.user.getIdToken();
+  } catch {
+    if (!allowInteractiveFallback || !googleProvider) {
+      throw new Error(
+        'Enable Anonymous Sign-In in Firebase Console -> Authentication, or sign in with Google first.'
+      );
+    }
+    const googleCred = await signInWithPopup(auth, googleProvider);
+    return await googleCred.user.getIdToken();
+  }
 }
 
 export async function signInOmniAdmin() {
@@ -76,7 +105,7 @@ export async function signInOmniAdmin() {
     const attemptedEmail = result.user?.email || 'Unknown account';
     await signOut(auth);
     throw new Error(
-      `Access denied for ${attemptedEmail}. Admin Roster is locked strictly to ${OMNI_ADMIN_EMAIL}.`
+      `Access denied for ${attemptedEmail}. Admin Roster requires verified Google login (${OMNI_ADMIN_EMAIL}).`
     );
   }
   return result.user;
@@ -91,10 +120,30 @@ export async function logRecruitToFirestore(recruitPayload) {
   if (!db) {
     return { logged: false, reason: 'Local-only mode (VITE_FIREBASE_* not configured)' };
   }
-  const docRef = await addDoc(collection(db, 'omnicorp_recruits'), {
-    ...recruitPayload,
+  try {
+    await ensureRecruitIdToken({ allowInteractiveFallback: false });
+  } catch {
+    return { logged: false, reason: 'Skipped remote log (unauthenticated client)' };
+  }
+
+  const boundedPayload = {
+    handle: String(recruitPayload.handle || '@Recruit').slice(0, 40),
+    agentName: String(recruitPayload.agentName || 'OMNI_Operative').slice(0, 40),
+    timezone: String(recruitPayload.timezone || 'EST').slice(0, 32),
+    trackId: String(recruitPayload.trackId || 'nfc-hardware').slice(0, 32),
+    trackLabel: String(recruitPayload.trackLabel || '').slice(0, 64),
+    experience: String(recruitPayload.experience || '').slice(0, 40),
+    bandwidth: String(recruitPayload.bandwidth || '').slice(0, 40),
+    hackingLvl: Number(recruitPayload.hackingLvl) || 1,
+    infiltrationLvl: Number(recruitPayload.infiltrationLvl) || 1,
+    engineeringLvl: Number(recruitPayload.engineeringLvl) || 1,
+    techStack: String(recruitPayload.techStack || '').slice(0, 140),
+    customGoal: String(recruitPayload.customGoal || '').slice(0, 200),
+    isAiEnhanced: Boolean(recruitPayload.isAiEnhanced),
     createdAt: serverTimestamp()
-  });
+  };
+
+  const docRef = await addDoc(collection(db, 'omnicorp_recruits'), boundedPayload);
   return { logged: true, id: docRef.id };
 }
 
