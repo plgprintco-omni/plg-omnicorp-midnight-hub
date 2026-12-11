@@ -1,0 +1,14 @@
+node_modules/
+functions/node_modules/
+dist/
+dist-ssr/
+.firebase/
+.env
+.env.*
+!.env.example
+functions/.env
+functions/.env.*
+!functions/.env.example
+account.json
+account-session.json
+*.log
