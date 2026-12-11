@@ -553,7 +553,7 @@ export default function App() {
     }
 
     surplus.sort((a, b) => b.totalAsk - a.totalAsk);
-    const availableSlots = Math.max(1, 5 - agentOwnOffers.length);
+    const availableSlots = Math.max(0, 5 - agentOwnOffers.length);
     const topFive = surplus.filter((s) => !s.alreadyListedLive).slice(0, availableSlots);
     const topNet = topFive.reduce((sum, x) => sum + x.netCrystals, 0);
 
