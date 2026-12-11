@@ -30,7 +30,7 @@ An installable Vite + React + Firebase Cloud Functions v2 Progressive Web App (P
 ## Local Setup & Peer Review Quickstart
 
 bash
-git clone https://github.com/plgprintco/plg-omnicorp-midnight-hub.git
+git clone https://github.com/plgprintco-omni/plg-omnicorp-midnight-hub.git
 cd plg-omnicorp-midnight-hub
 
 # 1. Install frontend & Cloud Functions dependencies
