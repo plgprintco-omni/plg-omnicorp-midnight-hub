@@ -1,3 +1,4 @@
+import { handleMcityDirectRequest } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -934,6 +935,9 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
         }
         return res.json({ ok: true, tenantUid: tenantUid || null, eventId: eventRef.id, loggedCommand: command, agentId: configuredAgentId, queueResult, mcityActionOutcome });
       }
+    // Midnight City Direct-Control Bridge & Gemini-4-Carbon Console (/api/mcity/*)
+    if (await handleMcityDirectRequest(req, res)) return;
+
       return res.status(404).json({ ok: false, error: `Unknown OMNI API route: ${route}` });
     } catch (err) {
       console.error('[OMNI Cloud Function Error]', err);

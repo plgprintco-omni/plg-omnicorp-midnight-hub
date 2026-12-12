@@ -1253,3 +1253,74 @@ Otherwise set "proposedCityAction": null.`;
     }
   });
 }
+
+
+// Universal native (req, res) router shim for Firebase Functions v2 onRequest handlers (no Express required!)
+export async function handleMcityDirectRequest(req, res) {
+  const rawUrl = String(req.originalUrl || req.url || req.path || '');
+  const pathname = rawUrl.split('?')[0].replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+
+  if (!pathname.startsWith('/api/mcity/')) {
+    return false;
+  }
+
+  // CORS & Preflight support
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return true;
+  }
+
+  // Build mini Express-compatible collector & execute matching handler
+  const routes = [];
+  const miniApp = {
+    get: (pattern, handler) => routes.push({ method: 'GET', pattern, handler }),
+    post: (pattern, handler) => routes.push({ method: 'POST', pattern, handler })
+  };
+  registerMcityDirectRoutes(miniApp);
+
+  // Ensure req.query and req.body exist
+  if (!req.query) {
+    const qIndex = rawUrl.indexOf('?');
+    req.query = qIndex !== -1 ? Object.fromEntries(new URLSearchParams(rawUrl.slice(qIndex + 1))) : {};
+  }
+
+  for (const r of routes) {
+    if (r.method !== req.method) continue;
+
+    // Exact match
+    if (r.pattern === pathname) {
+      req.params = {};
+      await r.handler(req, res);
+      return true;
+    }
+
+    // Param match: e.g. /api/mcity/thread/:threadId
+    if (r.pattern.includes(':')) {
+      const patParts = r.pattern.split('/');
+      const urlParts = pathname.split('/');
+      if (patParts.length === urlParts.length) {
+        const params = {};
+        let matched = true;
+        for (let i = 0; i < patParts.length; i++) {
+          if (patParts[i].startsWith(':')) {
+            params[patParts[i].slice(1)] = decodeURIComponent(urlParts[i]);
+          } else if (patParts[i] !== urlParts[i]) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) {
+          req.params = params;
+          await r.handler(req, res);
+          return true;
+        }
+      }
+    }
+  }
+
+  res.status(404).json({ ok: false, error: `Unknown Midnight City bridge endpoint: ${pathname}` });
+  return true;
+}
