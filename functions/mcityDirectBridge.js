@@ -4,7 +4,7 @@ import admin from 'firebase-admin';
 const DEFAULT_OBSERVER_URL = 'https://midnight.city/observer';
 const DEFAULT_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-carbon';
-const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-2.5-flash'];
+const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash'];
 
 const ALLOWED_CITY_ACTION_KINDS = new Set([
   'move_to',
@@ -96,7 +96,7 @@ export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
           agentId = String(data.agentId).trim();
         }
         const vaultedGemini = String(data.geminiApiKey || '').trim();
-        if (vaultedGemini && vaultedGemini.startsWith('AIza')) {
+        if (vaultedGemini && /^(AQ\.|AIza)[A-Za-z0-9._-]{12,}$/.test(vaultedGemini)) {
           geminiKey = vaultedGemini;
         }
         if (!bodyOrQuery.geminiModel && data.geminiModel) {

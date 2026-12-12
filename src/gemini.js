@@ -4,7 +4,7 @@ import {
   assertSafeRecruitMarkdownBundle
 } from './utils/markdownBuilder';
 
-export const GEMINI_MODEL_NAME = 'gemini-2.5-flash';
+export const GEMINI_MODEL_NAME = 'gemini-4-carbon';
 export const hasLocalGeminiKey = false;
 
 export async function enhanceRecruitPackageWithGemini(recruitForm, baseBundle) {

@@ -565,7 +565,7 @@ export const omniApi = onRequest(
           requiredGroup: getRequiredGroupName(),
           duesAmountCrystals: getRequiredDuesCrystals(),
           vaultKmsConfigured: Boolean(kmsSecret && !kmsSecret.includes('PASTE_') && kmsSecret.length >= 16),
-          geminiModel: getEnv('GEMINI_MODEL', 'gemini-2.5-flash'),
+          geminiModel: getEnv('GEMINI_MODEL', 'gemini-4-carbon'),
           geminiConfigured: Boolean(getEnv('GEMINI_API_KEY') && !getEnv('GEMINI_API_KEY').includes('PASTE_')),
           mcityTokenConfigured: Boolean(getEnv('MCITY_API_TOKEN')),
           nfcHmacConfigured: Boolean(bridgeSecret && !bridgeSecret.includes('PASTE_') && bridgeSecret.length >= 16),
@@ -831,7 +831,7 @@ export const omniApi = onRequest(
         }
 
         const geminiKey = tenantGeminiKey || getEnv('GEMINI_API_KEY');
-        const modelName = getEnv('GEMINI_MODEL', 'gemini-2.5-flash');
+        const modelName = getEnv('GEMINI_MODEL', 'gemini-4-carbon');
         if (!geminiKey || geminiKey.includes('PASTE_')) {
           return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY is not configured yet.' });
         }
@@ -866,7 +866,7 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
           response = await ai.models.generateContent({ model: modelName, contents: prompt, config: genConfig });
         } catch (modelErr) {
           if (String(modelErr.message || '').includes('not found') || modelErr.status === 404) {
-            usedModel = 'gemini-2.5-flash';
+            usedModel = 'gemini-4-carbon';
             response = await ai.models.generateContent({ model: usedModel, contents: prompt, config: genConfig });
           } else {
             throw modelErr;
