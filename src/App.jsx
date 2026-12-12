@@ -1,3 +1,4 @@
+import TempestBuilderDesk from './components/TempestBuilderDesk';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Cpu,
@@ -853,6 +854,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
       </header>
       <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.accessUnlocked) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
       <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
+        <TempestBuilderDesk authUser={authUser} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
         {/* TAB 1: TRADE HALL SURPLUS LIQUIDATOR */}
