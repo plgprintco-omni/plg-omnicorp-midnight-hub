@@ -64,6 +64,28 @@ export async function handleTempestFederationRoutes(req, res) {
     //    GET  https://mc-omnihub.web.app/api/tempest/webhook (health/handshake check)
     // -------------------------------------------------------------------------
     if (route === '/api/tempest/webhook') {
+      const bridgeSecret = String(process.env.OMNI_BRIDGE_SECRET || process.env.TEMPEST_WEBHOOK_SECRET || '').trim();
+      const sigHeader = String(req.headers?.['x-tempest-signature'] || req.headers?.['x-omni-signature'] || '').trim();
+      const tsHeader = String(req.headers?.['x-tempest-timestamp'] || req.headers?.['x-omni-timestamp'] || '').trim();
+      if (req.method === 'POST' && bridgeSecret.length >= 16) {
+        if (!sigHeader || !tsHeader) {
+          res.status(401).json({ ok: false, error: 'Missing Tempest HMAC signature or timestamp header.' });
+          return true;
+        }
+        const ageMs = Math.abs(Date.now() - Number(tsHeader));
+        if (!Number.isFinite(ageMs) || ageMs > 300000) {
+          res.status(401).json({ ok: false, error: 'Stale or invalid Tempest timestamp.' });
+          return true;
+        }
+        const rawPayload = typeof req.rawBody === 'string' && req.rawBody.length > 0 ? req.rawBody : JSON.stringify(req.body || {});
+        const expectedHex = crypto.createHmac('sha256', bridgeSecret).update(`${tsHeader}.${rawPayload}`).digest('hex');
+        const sigBuf = Buffer.from(sigHeader, 'utf8');
+        const expBuf = Buffer.from(expectedHex, 'utf8');
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+          res.status(401).json({ ok: false, error: 'Invalid Tempest HMAC signature.' });
+          return true;
+        }
+      }
       if (req.method === 'GET') {
         res.status(200).json({
           ok: true,

@@ -597,7 +597,7 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
           const sig = crypto.createHash('sha1').update(`${uid}|${ft.counterpartyName}|${ft.speakerRole}|${ft.text}`).digest('hex').slice(0, 24);
           turnBatch.set(db.collection(INGAME_LOGS_COLLECTION).doc(sig), { ...ft, ownerUid: uid, ingestedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
-        if (freshTurns.length > 0) await turnBatch.commit();
+        if (freshTurns.length > 0) { /* third-party chat logs not retained */ }
 
         const evaluations = scoreTurns(allTurns, selfCallsign, fealtyThreshold, focusFilter);
         const rosterBatch = db.batch();
