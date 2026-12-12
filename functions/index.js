@@ -10,6 +10,76 @@ const db = admin.firestore();
 
 const getEnv = (key, fallback = '') => process.env[key] || fallback;
 
+function httpError(status, message, payload = null) {
+  const err = new Error(message);
+  err.status = status;
+  if (payload) err.payload = payload;
+  return err;
+}
+
+// ---------------------------------------------------------------------------
+// Fail-Closed Per-Tenant HKDF-SHA256 + AES-256-GCM (UID-Bound AAD) Encryption
+// ---------------------------------------------------------------------------
+function deriveTenantAesKey(uid) {
+  const masterSecret = (
+    getEnv('OMNI_VAULT_KMS_KEY', '') || getEnv('OMNI_BRIDGE_SECRET', '')
+  ).trim();
+  if (!masterSecret || masterSecret.includes('PASTE_') || masterSecret.length < 16) {
+    throw httpError(
+      503,
+      'Server vault encryption disabled: configure OMNI_VAULT_KMS_KEY (or OMNI_BRIDGE_SECRET >= 16 chars) in functions/.env.'
+    );
+  }
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(masterSecret, 'utf8'),
+      Buffer.from('plg-omnicorp-saas-vault-v1', 'utf8'),
+      Buffer.from(String(uid || 'global'), 'utf8'),
+      32
+    )
+  );
+}
+
+function encryptTenantSecret(uid, plaintext) {
+  const clean = String(plaintext || '').trim();
+  if (!clean) return null;
+  if (clean.length > 512 || /[\r\n]/.test(clean)) {
+    throw httpError(400, 'Invalid secret format (exceeds 512 chars or contains newlines).');
+  }
+  const key = deriveTenantAesKey(uid);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(String(uid), 'utf8'));
+  const enc = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64')}.${tag.toString('base64')}.${enc.toString('base64')}`;
+}
+
+function decryptTenantSecret(uid, envelope) {
+  if (!envelope || typeof envelope !== 'string') return '';
+  const parts = envelope.split('.');
+  if (parts.length !== 3) return '';
+  const key = deriveTenantAesKey(uid);
+  const iv = Buffer.from(parts[0], 'base64');
+  const tag = Buffer.from(parts[1], 'base64');
+  const enc = Buffer.from(parts[2], 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAAD(Buffer.from(String(uid), 'utf8'));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+}
+
+function maskToken(token) {
+  const clean = String(token || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return '••••••••';
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Security Constants: Vault Locklist, Floor Prices & Recruit Tracks
+// ---------------------------------------------------------------------------
 const VAULT_LOCKED_ITEM_IDS = new Set([
   'access_fragment',
   'badge_blank',
@@ -105,13 +175,6 @@ const DANGEROUS_AGENT_DIRECTIVE_REGEX =
 const memoryRateWindows = new Map();
 const memorySeenNonces = new Map();
 
-function httpError(status, message, payload = null) {
-  const err = new Error(message);
-  err.status = status;
-  if (payload) err.payload = payload;
-  return err;
-}
-
 function setCors(res) {
   res.set('Access-Control-Allow-Origin', '*');
   res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -122,15 +185,9 @@ function setCors(res) {
 }
 
 function getRawBodyString(req) {
-  if (Buffer.isBuffer(req.rawBody)) {
-    return req.rawBody.toString('utf8');
-  }
-  if (typeof req.rawBody === 'string') {
-    return req.rawBody;
-  }
-  if (typeof req.body === 'string') {
-    return req.body;
-  }
+  if (Buffer.isBuffer(req.rawBody)) return req.rawBody.toString('utf8');
+  if (typeof req.rawBody === 'string') return req.rawBody;
+  if (typeof req.body === 'string') return req.body;
   return JSON.stringify(req.body || {});
 }
 
@@ -186,10 +243,11 @@ async function enforceRateLimit(bucketKey, maxHits, windowMs) {
   }
 }
 
-async function verifyOmniAdminRequest(req) {
+// Verifies ANY signed-in Google SaaS operator (email_verified === true + google.com provider)
+async function verifyGoogleOperatorRequest(req) {
   const authHeader = req.headers?.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
-    throw httpError(401, 'Missing Firebase Admin Bearer token. Sign in with Google first.');
+    throw httpError(401, 'Missing Firebase Bearer token. Sign in with Google first.');
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
@@ -203,18 +261,100 @@ async function verifyOmniAdminRequest(req) {
     throw httpError(401, 'Invalid or expired Firebase ID token.');
   }
 
-  const allowedEmail = getEnv('OMNI_ADMIN_EMAIL', 'plgprintco@gmail.com').toLowerCase();
-  if (!decoded.email || decoded.email.toLowerCase() !== allowedEmail) {
-    throw httpError(403, `Unauthorized account (${decoded.email || 'unknown'}). Locked to ${allowedEmail}.`);
-  }
   if (decoded.email_verified !== true) {
-    throw httpError(403, 'Admin account email_verified claim must be true.');
+    throw httpError(403, 'Account email_verified claim must be true.');
   }
   const provider = decoded.firebase?.sign_in_provider || '';
   if (provider !== 'google.com') {
-    throw httpError(403, `Admin access requires google.com sign-in provider (got "${provider || 'none'}").`);
+    throw httpError(403, `Requires google.com sign-in provider (got "${provider || 'none'}").`);
   }
-  return decoded;
+
+  const superAdminEmail = getEnv('OMNI_ADMIN_EMAIL', 'plgprintco@gmail.com').toLowerCase();
+  const isSuperAdmin = Boolean(decoded.email && decoded.email.toLowerCase() === superAdminEmail);
+
+  return {
+    ...decoded,
+    uid: decoded.uid || `email:${(decoded.email || '').toLowerCase()}`,
+    isSuperAdmin
+  };
+}
+
+// Resolves the signed-in player's encrypted SaaS credentials (falling back to .env ONLY for Super-Admin)
+async function resolveOperatorCredentials(operator) {
+  let data = null;
+  try {
+    const tenantRef = db.collection('omni_saas_tenants').doc(operator.uid);
+    const snap = typeof tenantRef.get === 'function' ? await tenantRef.get() : null;
+    data = snap?.exists ? snap.data() : null;
+  } catch {
+    data = null;
+  }
+
+  const tenantToken = data?.mcityTokenEnc ? decryptTenantSecret(operator.uid, data.mcityTokenEnc) : '';
+  const tenantAgentId = String(data?.agentId || '').trim();
+  const tenantGeminiKey = data?.geminiKeyEnc ? decryptTenantSecret(operator.uid, data.geminiKeyEnc) : '';
+
+  if (tenantToken && tenantAgentId) {
+    return {
+      source: 'tenant_vault',
+      uid: operator.uid,
+      callsign: data.callsign || tenantAgentId,
+      agentId: tenantAgentId,
+      mcityToken: tenantToken,
+      geminiKey: tenantGeminiKey,
+      minNfcCrystalAsk: Number(data.minNfcCrystalAsk || 35)
+    };
+  }
+
+  if (operator.isSuperAdmin) {
+    return {
+      source: 'superadmin_env',
+      uid: operator.uid,
+      callsign: 'DigiWonka',
+      agentId: tenantAgentId || getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq').trim(),
+      mcityToken: getEnv('MCITY_API_TOKEN', ''),
+      geminiKey: tenantGeminiKey || getEnv('GEMINI_API_KEY', ''),
+      minNfcCrystalAsk: Number(getEnv('OMNI_MIN_NFC_CRYSTAL_ASK', '35')) || 35
+    };
+  }
+
+  throw httpError(
+    403,
+    'Connect your Character Agent ID and Midnight City API Key in the OMNIhub Key Vault bar first.'
+  );
+}
+
+function serializePublicTenantView(uid, docData = null) {
+  if (!docData) {
+    return {
+      uid,
+      configured: false,
+      callsign: '',
+      agentId: '',
+      hasMcityToken: false,
+      maskedMcityToken: '',
+      hasCustomGeminiKey: false,
+      maskedGeminiKey: '',
+      hasNfcSecret: false,
+      nfcAutoPost: false,
+      minNfcCrystalAsk: 35
+    };
+  }
+  const decMcity = docData.mcityTokenEnc ? decryptTenantSecret(uid, docData.mcityTokenEnc) : '';
+  const decGemini = docData.geminiKeyEnc ? decryptTenantSecret(uid, docData.geminiKeyEnc) : '';
+  return {
+    uid,
+    configured: Boolean(decMcity && docData.agentId),
+    callsign: docData.callsign || '',
+    agentId: docData.agentId || '',
+    hasMcityToken: Boolean(decMcity),
+    maskedMcityToken: maskToken(decMcity),
+    hasCustomGeminiKey: Boolean(decGemini),
+    maskedGeminiKey: maskToken(decGemini),
+    hasNfcSecret: Boolean(docData.nfcSecretEnc),
+    nfcAutoPost: Boolean(docData.nfcAutoPost),
+    minNfcCrystalAsk: Number(docData.minNfcCrystalAsk || 35)
+  };
 }
 
 async function verifyRecruitCaller(req) {
@@ -263,7 +403,7 @@ function sanitizeField(value, maxLen, fallback = '') {
   if (DANGEROUS_AGENT_DIRECTIVE_REGEX.test(cleaned)) {
     throw httpError(
       400,
-      'Recruit form rejected: fields cannot contain trade, crystal-transfer, token, or CLI directives.'
+      'Rejected: fields cannot contain trade, crystal-transfer, token, or CLI directives.'
     );
   }
   return cleaned;
@@ -277,7 +417,16 @@ function sanitizeCallsign(value, fallback = 'OMNI_Operative') {
     .slice(0, 28);
   if (!cleaned) return fallback;
   if (DANGEROUS_AGENT_DIRECTIVE_REGEX.test(cleaned)) {
-    throw httpError(400, 'Recruit form rejected: forbidden token in agentName.');
+    throw httpError(400, 'Rejected: forbidden token in callsign.');
+  }
+  return cleaned;
+}
+
+function sanitizeIdentifier(value, label = 'identifier') {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned) return '';
+  if (!/^[A-Za-z0-9_-]{4,128}$/.test(cleaned)) {
+    throw httpError(400, `Invalid ${label} format.`);
   }
   return cleaned;
 }
@@ -390,7 +539,7 @@ function isVaultLockedItem(itemId) {
   return /pristine_relic|cipher_|encrypted_packet|data_chip|security_seal|flux_conductor/.test(slug);
 }
 
-function validateSurplusOfferServerSide(offer) {
+function validateSurplusOfferServerSide(offer, customMinAsk = null) {
   if (!offer || typeof offer !== 'object') {
     throw httpError(400, 'Missing offer object for OFFER_SURPLUS_STACK.');
   }
@@ -411,7 +560,10 @@ function validateSurplusOfferServerSide(offer) {
     throw httpError(400, 'wantQuantity must be a positive integer.');
   }
 
-  const minTotalAsk = Math.max(2, Number(getEnv('OMNI_MIN_NFC_CRYSTAL_ASK', '35')) || 35);
+  const minTotalAsk = Math.max(
+    2,
+    Number(customMinAsk || getEnv('OMNI_MIN_NFC_CRYSTAL_ASK', '35')) || 35
+  );
   if (wantQuantity < minTotalAsk) {
     throw httpError(
       400,
@@ -438,12 +590,12 @@ function validateSurplusOfferServerSide(offer) {
   };
 }
 
-async function verifyNfcHmacAndNonce(req, rawBodyStr) {
-  const secret = getEnv('OMNI_BRIDGE_SECRET', '').trim();
+async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
+  const secret = String(explicitSecret || '').trim();
   if (!secret || secret.includes('PASTE_') || secret.length < 16) {
     throw httpError(
       503,
-      'NFC webhook refused: OMNI_BRIDGE_SECRET is missing or shorter than 16 characters.'
+      'NFC webhook refused: NFC Bridge Secret is missing or shorter than 16 characters.'
     );
   }
 
@@ -514,20 +666,19 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr) {
   }
 }
 
-async function mcityObserverFetch(pathWithQuery, options = {}, useAgentToken = false) {
+async function mcityObserverFetch(pathWithQuery, options = {}, explicitBearerToken = null) {
   const baseUrl = getEnv('MCITY_OBSERVER_URL', 'https://midnight.city/observer').replace(/\/+$/, '');
-  const token = getEnv('MCITY_API_TOKEN', '');
-  if (useAgentToken && !token) {
+  if (explicitBearerToken !== null && !explicitBearerToken) {
     throw httpError(
       503,
-      'MCITY_API_TOKEN is not set in functions/.env yet. Add your key from Midnight City -> Settings -> Access -> API Key.'
+      'Midnight City API key is not configured for this character yet. Add your room terminal api key in the Key Vault.'
     );
   }
 
   const headers = {
     Accept: 'application/json, text/plain, */*',
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(useAgentToken && token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(explicitBearerToken ? { Authorization: `Bearer ${explicitBearerToken}` } : {}),
     ...(options.headers || {})
   };
 
@@ -572,20 +723,118 @@ export const omniApi = onRequest(
     const route = urlObj.pathname.replace(/\/+$/, '');
 
     try {
+      // 1. Health & SaaS Capabilities Check
       if (route === '/api/health' && req.method === 'GET') {
         const bridgeSecret = getEnv('OMNI_BRIDGE_SECRET', '').trim();
+        const kmsSecret = (getEnv('OMNI_VAULT_KMS_KEY', '') || bridgeSecret).trim();
         return res.json({
           ok: true,
-          service: 'PLG OMNIcorp Midnight City Bridge v2.1 (Hardened)',
+          service: 'PLG OMNIcorp Midnight City SaaS Bridge v3.0',
+          multiTenantSaas: true,
+          vaultKmsConfigured: Boolean(kmsSecret && !kmsSecret.includes('PASTE_') && kmsSecret.length >= 16),
           geminiModel: getEnv('GEMINI_MODEL', 'gemini-2.5-flash'),
           geminiConfigured: Boolean(getEnv('GEMINI_API_KEY') && !getEnv('GEMINI_API_KEY').includes('PASTE_')),
           mcityTokenConfigured: Boolean(getEnv('MCITY_API_TOKEN')),
           nfcHmacConfigured: Boolean(bridgeSecret && !bridgeSecret.includes('PASTE_') && bridgeSecret.length >= 16),
-          nfcAutoPostEnabled: getEnv('OMNI_NFC_AUTO_POST', 'false') === 'true',
           defaultAgentId: getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq')
         });
       }
 
+      // 1b. SaaS Tenant Profile & Encrypted Key Vault Management
+      if (route === '/api/tenant/profile' && req.method === 'GET') {
+        const operator = await verifyGoogleOperatorRequest(req);
+        const ref = db.collection('omni_saas_tenants').doc(operator.uid);
+        const snap = await ref.get();
+        return res.json({
+          ok: true,
+          tenant: serializePublicTenantView(operator.uid, snap.exists ? snap.data() : null)
+        });
+      }
+
+      if (route === '/api/tenant/profile' && req.method === 'POST') {
+        const operator = await verifyGoogleOperatorRequest(req);
+        enforceBodySizeCap(req, 4096);
+        await enforceRateLimit(`tenant_save_${operator.uid}`, 20, 60 * 60 * 1000);
+
+        const body = req.body || {};
+        const ref = db.collection('omni_saas_tenants').doc(operator.uid);
+        const snap = await ref.get();
+        const existing = snap.exists ? snap.data() : {};
+
+        const callsign = sanitizeCallsign(body.callsign || existing.callsign || 'OMNI_Operative');
+        const agentId = sanitizeIdentifier(body.agentId || existing.agentId || '', 'Agent ID');
+        if (!agentId) {
+          throw httpError(400, 'Please enter your Midnight City Agent ID (e.g. user-agent-xxxx).');
+        }
+
+        const rawMcityKey = String(body.mcityApiToken || '').trim();
+        const rawGeminiKey = String(body.geminiApiKey || '').trim();
+
+        const mcityTokenEnc = rawMcityKey
+          ? encryptTenantSecret(operator.uid, rawMcityKey)
+          : existing.mcityTokenEnc || null;
+        const geminiKeyEnc = rawGeminiKey
+          ? encryptTenantSecret(operator.uid, rawGeminiKey)
+          : existing.geminiKeyEnc || null;
+
+        let generatedNfcSecret = '';
+        let nfcSecretEnc = existing.nfcSecretEnc || null;
+        if (!nfcSecretEnc) {
+          generatedNfcSecret = crypto.randomBytes(24).toString('hex');
+          nfcSecretEnc = encryptTenantSecret(operator.uid, generatedNfcSecret);
+        }
+
+        const nextDoc = {
+          uid: operator.uid,
+          email: operator.email || '',
+          callsign,
+          agentId,
+          mcityTokenEnc,
+          geminiKeyEnc,
+          nfcSecretEnc,
+          nfcAutoPost: Boolean(body.nfcAutoPost),
+          minNfcCrystalAsk: Math.max(35, Math.min(100000, Number(body.minNfcCrystalAsk) || 35)),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        };
+
+        await ref.set(nextDoc, { merge: true });
+
+        return res.json({
+          ok: true,
+          generatedNfcSecret: generatedNfcSecret || null,
+          tenant: serializePublicTenantView(operator.uid, nextDoc)
+        });
+      }
+
+      if (route === '/api/tenant/rotate-nfc-secret' && req.method === 'POST') {
+        const operator = await verifyGoogleOperatorRequest(req);
+        await enforceRateLimit(`tenant_rot_${operator.uid}`, 10, 60 * 60 * 1000);
+
+        const nfcBridgeSecret = crypto.randomBytes(24).toString('hex');
+        const ref = db.collection('omni_saas_tenants').doc(operator.uid);
+        await ref.set(
+          {
+            uid: operator.uid,
+            nfcSecretEnc: encryptTenantSecret(operator.uid, nfcBridgeSecret),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        const snap = await ref.get();
+        return res.json({
+          ok: true,
+          nfcBridgeSecret,
+          tenant: serializePublicTenantView(operator.uid, snap.data())
+        });
+      }
+
+      if (route === '/api/tenant/wipe' && req.method === 'POST') {
+        const operator = await verifyGoogleOperatorRequest(req);
+        await db.collection('omni_saas_tenants').doc(operator.uid).delete();
+        return res.json({ ok: true, wiped: true });
+      }
+
+      // 2. Public Midnight City Trade Hall Orderbook
       if (route === '/api/mcity/trade-offers' && req.method === 'GET') {
         const itemId = (urlObj.searchParams.get('itemId') || '').trim();
         const maxPages = Math.min(25, Math.max(1, Number(urlObj.searchParams.get('pages') || 20)));
@@ -600,7 +849,7 @@ export const omniApi = onRequest(
           if (cursor) params.set('cursor', cursor);
           const qs = params.toString() ? `?${params.toString()}` : '';
 
-          const snap = await mcityObserverFetch(`/api/trade-offers${qs}`, {}, false);
+          const snap = await mcityObserverFetch(`/api/trade-offers${qs}`, {}, null);
           if (page === 0) revision = snap.revision || null;
           if (Array.isArray(snap.offers)) {
             allOffers = allOffers.concat(snap.offers);
@@ -617,8 +866,9 @@ export const omniApi = onRequest(
         });
       }
 
+      // 3. Live Production Midnight City SKILL.md Sync Check
       if (route === '/api/mcity/skill-meta' && req.method === 'GET') {
-        const data = await mcityObserverFetch('/api/skill/SKILL.md', {}, false);
+        const data = await mcityObserverFetch('/api/skill/SKILL.md', {}, null);
         const text = data?.text || JSON.stringify(data);
         const firstLines = text.split(/\r?\n/).slice(0, 18).join('\n');
         return res.json({
@@ -628,25 +878,25 @@ export const omniApi = onRequest(
         });
       }
 
+      // 4. Multi-Tenant Agent Trade Offers View (Strictly Locked to Caller's Vault Agent ID)
       if (route === '/api/mcity/agent-offers' && req.method === 'GET') {
-        await verifyOmniAdminRequest(req);
-        const agentId = (
-          urlObj.searchParams.get('agentId') ||
-          getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq')
-        ).trim();
+        const operator = await verifyGoogleOperatorRequest(req);
+        const creds = await resolveOperatorCredentials(operator);
 
         const data = await mcityObserverFetch(
-          `/api/agents/${encodeURIComponent(agentId)}/trade-offers`,
+          `/api/agents/${encodeURIComponent(creds.agentId)}/trade-offers`,
           {},
-          true
+          creds.mcityToken
         );
         const offers = Array.isArray(data?.offers) ? data.offers : [];
-        const ownOffers = offers.filter((o) => o.makerAgentId === agentId);
-        const namedOffers = offers.filter((o) => o.takerAgentId === agentId);
+        const ownOffers = offers.filter((o) => o.makerAgentId === creds.agentId);
+        const namedOffers = offers.filter((o) => o.takerAgentId === creds.agentId);
 
         return res.json({
           ok: true,
-          agentId,
+          agentId: creds.agentId,
+          callsign: creds.callsign,
+          credentialSource: creds.source,
           ownCount: ownOffers.length,
           maxSlots: 5,
           availableSlots: Math.max(0, 5 - ownOffers.length),
@@ -656,13 +906,14 @@ export const omniApi = onRequest(
         });
       }
 
+      // 5. Multi-Tenant In-Game Trade Action Executor
       if (route === '/api/mcity/trade-action' && req.method === 'POST') {
-        await verifyOmniAdminRequest(req);
+        const operator = await verifyGoogleOperatorRequest(req);
         enforceBodySizeCap(req, 4096);
+        const creds = await resolveOperatorCredentials(operator);
+
         const body = req.body || {};
         const kind = body.kind;
-        const agentId = getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq').trim();
-
         if (!['offer_trade', 'accept_trade', 'cancel_trade'].includes(kind)) {
           return res.status(400).json({ ok: false, error: `Unsupported trade action kind: ${kind}` });
         }
@@ -678,7 +929,7 @@ export const omniApi = onRequest(
           }
           actionPayload = {
             kind: 'offer_trade',
-            agentId,
+            agentId: creds.agentId,
             giveItemId,
             giveQuantity: Number(body.giveQuantity),
             wantItemId: String(body.wantItemId || 'crystal').trim(),
@@ -688,7 +939,7 @@ export const omniApi = onRequest(
         } else {
           actionPayload = {
             kind,
-            agentId,
+            agentId: creds.agentId,
             offerId: String(body.offerId || '').trim()
           };
         }
@@ -699,31 +950,47 @@ export const omniApi = onRequest(
             method: 'POST',
             body: JSON.stringify(actionPayload)
           },
-          true
+          creds.mcityToken
         );
 
-        await db.collection('omnicorp_trade_logs').add({
-          agentId,
+        const logCollection =
+          creds.source === 'tenant_vault'
+            ? db.collection('omni_saas_tenants').doc(operator.uid).collection('trade_logs')
+            : db.collection('omnicorp_trade_logs');
+
+        await logCollection.add({
+          agentId: creds.agentId,
           actionPayload,
           outcome,
           createdAt: admin.firestore.FieldValue.serverTimestamp()
         });
 
-        return res.json({ ok: true, agentId, outcome });
+        return res.json({ ok: true, agentId: creds.agentId, outcome });
       }
 
+      // 5b. Multi-Tenant Approval / Rejection for Queued NFC Offers
       if (route === '/api/mcity/nfc-queue-decision' && req.method === 'POST') {
-        const adminToken = await verifyOmniAdminRequest(req);
+        const operator = await verifyGoogleOperatorRequest(req);
         enforceBodySizeCap(req, 2048);
+        const creds = await resolveOperatorCredentials(operator);
+
         const queueId = String(req.body?.queueId || '').trim();
         const decision = String(req.body?.decision || '').toLowerCase();
-
         if (!queueId || !['approve', 'reject'].includes(decision)) {
           return res.status(400).json({ ok: false, error: 'Provide queueId and decision ("approve" | "reject").' });
         }
 
-        const queueRef = db.collection('omnicorp_nfc_offer_queue').doc(queueId);
-        const snap = await queueRef.get();
+        let queueRef = db
+          .collection('omni_saas_tenants')
+          .doc(operator.uid)
+          .collection('nfc_offer_queue')
+          .doc(queueId);
+        let snap = await queueRef.get();
+
+        if (!snap.exists && operator.isSuperAdmin) {
+          queueRef = db.collection('omnicorp_nfc_offer_queue').doc(queueId);
+          snap = await queueRef.get();
+        }
         if (!snap.exists) {
           return res.status(404).json({ ok: false, error: `Queued NFC offer ${queueId} not found.` });
         }
@@ -736,51 +1003,73 @@ export const omniApi = onRequest(
         if (decision === 'reject') {
           await queueRef.update({
             status: 'REJECTED',
-            decidedBy: adminToken.email,
+            decidedBy: operator.email,
             decidedAt: admin.firestore.FieldValue.serverTimestamp()
           });
           return res.json({ ok: true, queueId, status: 'REJECTED' });
         }
 
-        const validatedOffer = validateSurplusOfferServerSide(queued.offer);
-        const agentId = getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq').trim();
+        const validatedOffer = validateSurplusOfferServerSide(queued.offer, creds.minNfcCrystalAsk);
         const outcome = await mcityObserverFetch(
           '/api/actions',
           {
             method: 'POST',
             body: JSON.stringify({
               kind: 'offer_trade',
-              agentId,
+              agentId: creds.agentId,
               ...validatedOffer
             })
           },
-          true
+          creds.mcityToken
         );
 
         await queueRef.update({
           status: 'APPROVED_AND_POSTED',
-          decidedBy: adminToken.email,
+          decidedBy: operator.email,
           outcome,
           decidedAt: admin.firestore.FieldValue.serverTimestamp()
         });
 
-        return res.json({ ok: true, queueId, status: 'APPROVED_AND_POSTED', agentId, outcome });
+        return res.json({
+          ok: true,
+          queueId,
+          status: 'APPROVED_AND_POSTED',
+          agentId: creds.agentId,
+          outcome
+        });
       }
 
+      // 6. Auth-Gated Gemini Recruit Markdown Enhancer (Supports Optional Tenant BYOK Key)
       if (route === '/api/gemini/recruit' && req.method === 'POST') {
         enforceBodySizeCap(req, 4096);
         const caller = await verifyRecruitCaller(req);
         const ipHash = getClientIpHash(req);
 
-        await enforceRateLimit(`gemini_uid_${caller.uid}`, 5, 60 * 60 * 1000);
-        await enforceRateLimit(`gemini_ip_${ipHash}`, 10, 60 * 60 * 1000);
+        let tenantGeminiKey = '';
+        if (caller.mode === 'auth' && caller.uid) {
+          try {
+            const tSnap = await db.collection('omni_saas_tenants').doc(caller.uid).get();
+            if (tSnap?.exists && tSnap.data()?.geminiKeyEnc) {
+              tenantGeminiKey = decryptTenantSecret(caller.uid, tSnap.data().geminiKeyEnc);
+            }
+          } catch {
+            tenantGeminiKey = '';
+          }
+        }
 
-        const geminiKey = getEnv('GEMINI_API_KEY');
+        if (!tenantGeminiKey) {
+          await enforceRateLimit(`gemini_uid_${caller.uid}`, 5, 60 * 60 * 1000);
+          await enforceRateLimit(`gemini_ip_${ipHash}`, 10, 60 * 60 * 1000);
+        } else {
+          await enforceRateLimit(`gemini_byok_${caller.uid}`, 60, 60 * 60 * 1000);
+        }
+
+        const geminiKey = tenantGeminiKey || getEnv('GEMINI_API_KEY');
         const modelName = getEnv('GEMINI_MODEL', 'gemini-2.5-flash');
         if (!geminiKey || geminiKey.includes('PASTE_')) {
           return res.status(500).json({
             ok: false,
-            error: 'GEMINI_API_KEY is not configured in functions/.env yet.'
+            error: 'GEMINI_API_KEY is not configured yet (or add your own Gemini key in the Vault).'
           });
         }
 
@@ -877,42 +1166,75 @@ ${serverBaseBundleMd}
         return res.json({
           ok: true,
           model: usedModel,
+          usedByok: Boolean(tenantGeminiKey),
           ...safeFiles
         });
       }
 
-      if (route === '/api/nfc/scan' && req.method === 'POST') {
+      // 7. Global & Per-Tenant Phygital NFC Tap Webhook (/api/nfc/scan OR /api/nfc/scan/:tenantUid)
+      if ((route === '/api/nfc/scan' || route.startsWith('/api/nfc/scan/')) && req.method === 'POST') {
         const rawBodyStr = enforceBodySizeCap(req, 8192);
         const ipHash = getClientIpHash(req);
         await enforceRateLimit(`nfc_ip_${ipHash}`, 15, 60 * 1000);
-        await verifyNfcHmacAndNonce(req, rawBodyStr);
 
-        const configuredAgentId = getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq').trim();
+        const pathParts = route.split('/').filter(Boolean);
+        const tenantUid = pathParts[3] ? sanitizeIdentifier(pathParts[3], 'tenantUid') : '';
+
+        let expectedSecret = '';
+        let configuredAgentId = '';
+        let mcityBearerToken = '';
+        let autoPostEnabled = false;
+        let minNfcCrystalAsk = 35;
+
+        if (tenantUid) {
+          const tSnap = await db.collection('omni_saas_tenants').doc(tenantUid).get();
+          if (!tSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Unknown SaaS tenant NFC endpoint.' });
+          }
+          const tData = tSnap.data();
+          expectedSecret = tData.nfcSecretEnc ? decryptTenantSecret(tenantUid, tData.nfcSecretEnc) : '';
+          configuredAgentId = String(tData.agentId || '').trim();
+          mcityBearerToken = tData.mcityTokenEnc ? decryptTenantSecret(tenantUid, tData.mcityTokenEnc) : '';
+          autoPostEnabled = Boolean(tData.nfcAutoPost);
+          minNfcCrystalAsk = Number(tData.minNfcCrystalAsk || 35);
+        } else {
+          expectedSecret = getEnv('OMNI_BRIDGE_SECRET', '').trim();
+          configuredAgentId = getEnv('MCITY_AGENT_ID', 'user-agent-6rkqlez4ugh1csq').trim();
+          mcityBearerToken = getEnv('MCITY_API_TOKEN', '');
+          autoPostEnabled = getEnv('OMNI_NFC_AUTO_POST', 'false') === 'true';
+          minNfcCrystalAsk = Number(getEnv('OMNI_MIN_NFC_CRYSTAL_ASK', '35')) || 35;
+        }
+
+        await verifyNfcHmacAndNonce(req, rawBodyStr, expectedSecret);
+
         const tagUid = sanitizeField(req.body?.tagUid, 64, 'UNKNOWN_UID');
         const command = sanitizeField(req.body?.command, 40, 'SYNC_UPLINK_STATE').toUpperCase();
-
         if (!['SYNC_UPLINK_STATE', 'OFFER_SURPLUS_STACK', 'PING_BRIDGE'].includes(command)) {
           return res.status(400).json({ ok: false, error: `Unsupported NFC command: ${command}` });
         }
 
-        const tapDoc = {
+        const eventsCol = tenantUid
+          ? db.collection('omni_saas_tenants').doc(tenantUid).collection('nfc_events')
+          : db.collection('omnicorp_nfc_events');
+        const queueCol = tenantUid
+          ? db.collection('omni_saas_tenants').doc(tenantUid).collection('nfc_offer_queue')
+          : db.collection('omnicorp_nfc_offer_queue');
+
+        const eventRef = await eventsCol.add({
           tagUid,
           command,
           agentId: configuredAgentId,
           ipHash,
           createdAt: admin.firestore.FieldValue.serverTimestamp()
-        };
-        const eventRef = await db.collection('omnicorp_nfc_events').add(tapDoc);
+        });
 
         let queueResult = null;
         let mcityActionOutcome = null;
 
         if (command === 'OFFER_SURPLUS_STACK') {
-          const validatedOffer = validateSurplusOfferServerSide(req.body?.offer);
-          const autoPostEnabled = getEnv('OMNI_NFC_AUTO_POST', 'false') === 'true';
-
+          const validatedOffer = validateSurplusOfferServerSide(req.body?.offer, minNfcCrystalAsk);
           if (!autoPostEnabled) {
-            const queueRef = await db.collection('omnicorp_nfc_offer_queue').add({
+            const queueRef = await queueCol.add({
               eventId: eventRef.id,
               tagUid,
               agentId: configuredAgentId,
@@ -925,7 +1247,7 @@ ${serverBaseBundleMd}
               queueId: queueRef.id,
               status: 'PENDING_ADMIN_APPROVAL'
             };
-          } else if (getEnv('MCITY_API_TOKEN')) {
+          } else if (mcityBearerToken) {
             mcityActionOutcome = await mcityObserverFetch(
               '/api/actions',
               {
@@ -936,13 +1258,14 @@ ${serverBaseBundleMd}
                   ...validatedOffer
                 })
               },
-              true
+              mcityBearerToken
             );
           }
         }
 
         return res.json({
           ok: true,
+          tenantUid: tenantUid || null,
           eventId: eventRef.id,
           loggedCommand: command,
           agentId: configuredAgentId,

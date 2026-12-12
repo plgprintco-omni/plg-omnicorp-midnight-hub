@@ -1,7 +1,76 @@
+let activeSaasTenantUid = '';
+
+export function setActiveSaasTenantUid(uid = '') {
+  activeSaasTenantUid = String(uid || '').trim();
+}
+
 export async function checkBackendHealth() {
   const res = await fetch('/api/health');
   if (!res.ok) throw new Error(`Backend HTTP ${res.status}`);
   return res.json();
+}
+
+export async function fetchTenantProfile(authUser) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/profile', {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Tenant profile HTTP ${res.status}`);
+  }
+  setActiveSaasTenantUid(data.tenant?.hasNfcSecret ? authUser.uid : '');
+  return data;
+}
+
+export async function saveTenantProfile(authUser, payload) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/profile', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Save tenant profile HTTP ${res.status}`);
+  }
+  setActiveSaasTenantUid(data.tenant?.hasNfcSecret ? authUser.uid : '');
+  return data;
+}
+
+export async function rotateTenantNfcSecret(authUser) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/rotate-nfc-secret', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Rotate NFC secret HTTP ${res.status}`);
+  }
+  setActiveSaasTenantUid(authUser.uid);
+  return data;
+}
+
+export async function wipeTenantVault(authUser) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/wipe', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Wipe tenant vault HTTP ${res.status}`);
+  }
+  setActiveSaasTenantUid('');
+  return data;
 }
 
 export async function fetchPublicTradeOffers(itemId = '', maxPages = 20) {
@@ -17,7 +86,7 @@ export async function fetchPublicTradeOffers(itemId = '', maxPages = 20) {
       return await res.json();
     }
   } catch {
-    // Fallback to direct Observer pagination during pure local `vite` dev without Functions emulator
+    // Fallback to direct Observer pagination during local dev
   }
 
   let allOffers = [];
@@ -57,7 +126,7 @@ export async function fetchSkillMdMeta() {
 }
 
 export async function fetchAgentTradeOffers(authUser, agentId = '') {
-  if (!authUser) throw new Error('Sign in as Admin first.');
+  if (!authUser) throw new Error('Sign in with Google first.');
   const token = await authUser.getIdToken();
   const qs = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
   const res = await fetch(`/api/mcity/agent-offers${qs}`, {
@@ -71,7 +140,7 @@ export async function fetchAgentTradeOffers(authUser, agentId = '') {
 }
 
 export async function submitAgentTradeAction(authUser, payload) {
-  if (!authUser) throw new Error('Sign in as Admin first.');
+  if (!authUser) throw new Error('Sign in with Google first.');
   const token = await authUser.getIdToken();
   const res = await fetch('/api/mcity/trade-action', {
     method: 'POST',
@@ -89,7 +158,7 @@ export async function submitAgentTradeAction(authUser, payload) {
 }
 
 export async function decideQueuedNfcOffer(authUser, queueId, decision = 'approve') {
-  if (!authUser) throw new Error('Sign in as Admin first.');
+  if (!authUser) throw new Error('Sign in with Google first.');
   const token = await authUser.getIdToken();
   const res = await fetch('/api/mcity/nfc-queue-decision', {
     method: 'POST',
@@ -128,12 +197,13 @@ async function computeHmacSha256Hex(secret, message) {
   return Array.from(new Uint8Array(sigBuf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function sendCloudNfcTap(payload, secret) {
+export async function sendCloudNfcTap(payload, secret, explicitTenantUid = '') {
   const trimmedSecret = String(secret || '').trim();
   if (!trimmedSecret) {
-    throw new Error('Enter your OMNI_BRIDGE_SECRET to sign the NFC HMAC payload.');
+    throw new Error('Enter your NFC Bridge Secret to sign the HMAC payload.');
   }
 
+  const targetUid = String(explicitTenantUid || activeSaasTenantUid || '').trim();
   const rawBody = JSON.stringify(payload || {});
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = generateRandomNonceHex(16);
@@ -142,7 +212,11 @@ export async function sendCloudNfcTap(payload, secret) {
     `${timestamp}.${nonce}.${rawBody}`
   );
 
-  const res = await fetch('/api/nfc/scan', {
+  const endpoint = targetUid
+    ? `/api/nfc/scan/${encodeURIComponent(targetUid)}`
+    : '/api/nfc/scan';
+
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

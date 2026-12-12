@@ -52,17 +52,25 @@ if (isFirebaseConfigured) {
   }
 }
 
-export function isAuthorizedOmniAdmin(user) {
+export function isVerifiedGoogleOperator(user) {
   if (!user || user.isAnonymous) return false;
   const hasGoogleProvider = Array.isArray(user.providerData)
     ? user.providerData.some((p) => p?.providerId === 'google.com')
     : false;
-  return Boolean(
-    user.email &&
-      user.emailVerified === true &&
-      hasGoogleProvider &&
-      user.email.toLowerCase() === OMNI_ADMIN_EMAIL.toLowerCase()
+  return Boolean(user.email && user.emailVerified === true && hasGoogleProvider);
+}
+
+export function isSuperAdminOmni(user) {
+  return (
+    isVerifiedGoogleOperator(user) &&
+    user.email.toLowerCase() === OMNI_ADMIN_EMAIL.toLowerCase()
   );
+}
+
+// Unlocks SaaS character trade controls for any verified Google operator;
+// server routes isolate all agent actions strictly to request.auth.uid's encrypted vault.
+export function isAuthorizedOmniAdmin(user) {
+  return isVerifiedGoogleOperator(user);
 }
 
 export function subscribeToAuthChanges(callback) {
@@ -96,20 +104,19 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
   }
 }
 
-export async function signInOmniAdmin() {
+export async function signInOmniOperator() {
   if (!auth || !googleProvider) {
     throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
   }
   const result = await signInWithPopup(auth, googleProvider);
-  if (!isAuthorizedOmniAdmin(result.user)) {
-    const attemptedEmail = result.user?.email || 'Unknown account';
+  if (!isVerifiedGoogleOperator(result.user)) {
     await signOut(auth);
-    throw new Error(
-      `Access denied for ${attemptedEmail}. Admin Roster requires verified Google login (${OMNI_ADMIN_EMAIL}).`
-    );
+    throw new Error('Sign-in requires a verified Google account.');
   }
   return result.user;
 }
+
+export const signInOmniAdmin = signInOmniOperator;
 
 export async function signOutOmniAdmin() {
   if (!auth) return;
@@ -148,7 +155,7 @@ export async function logRecruitToFirestore(recruitPayload) {
 }
 
 export function subscribeToRecruitRoster(onData, onError) {
-  if (!db) {
+  if (!db || !isSuperAdminOmni(auth?.currentUser)) {
     onData([]);
     return () => {};
   }
@@ -174,7 +181,33 @@ export function subscribeToRecruitRoster(onData, onError) {
   );
 }
 
+export function subscribeToTenantNfcQueue(uid, onData, onError) {
+  if (!db || !uid) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'omni_saas_tenants', uid, 'nfc_offer_queue'),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...d.data()
+      }));
+      onData(rows);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function deleteRecruitFromFirestore(recruitId) {
-  if (!db) throw new Error('Firestore is not configured.');
+  if (!db || !isSuperAdminOmni(auth?.currentUser)) {
+    throw new Error('Super-Admin authorization required to delete global recruits.');
+  }
   await deleteDoc(doc(db, 'omnicorp_recruits', recruitId));
 }

@@ -61,6 +61,7 @@ import {
   sendCloudNfcTap,
   connectTradeOffersWebSocket
 } from './mcityApi';
+import TenantVaultBar from './components/TenantVaultBar';
 
 function parseCsvRow(line) {
   const cols = [];
@@ -212,7 +213,7 @@ export default function App() {
       (err) => setRosterError(err.message || 'Failed to read omnicorp_recruits.')
     );
 
-    if (backendHealth?.mcityTokenConfigured) {
+    if (authUser) {
       fetchAgentTradeOffers(authUser, agentId)
         .then((res) => setAgentOwnOffers(res.ownOffers || []))
         .catch(() => {});
@@ -850,6 +851,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           })}
         </div>
       </header>
+      <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.configured) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
         {/* TAB 1: TRADE HALL SURPLUS LIQUIDATOR */}
