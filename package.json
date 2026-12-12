@@ -1,25 +1,26 @@
 {
-  "name": "plg-omnicorp-midnight-hub",
-  "private": false,
-  "version": "1.0.0",
-  "type": "module",
-  "description": "PLG OMNIcorp Inc. — Midnight City Phygital NFC Bridge, Trade Hall Liquidator & IRL Recruit Markdown Package Generator",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "firebase": "^13.5.0",
-    "lucide-react": "^0.468.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5",
-    "@vitejs/plugin-react": "^4.7.0",
-    "tailwindcss": "^4.3.5",
-    "vite": "^6.4.6",
-    "vite-plugin-pwa": "^0.21.2"
-  }
+    "name":  "plg-omnicorp-midnight-hub",
+    "private":  false,
+    "version":  "1.0.0",
+    "type":  "module",
+    "description":  "PLG OMNIcorp Inc. â€” Midnight City Phygital NFC Bridge, Trade Hall Liquidator \u0026 IRL Recruit Markdown Package Generator",
+    "scripts":  {
+                    "dev":  "vite",
+                    "build":  "vite build",
+                    "preview":  "vite preview"
+                },
+    "dependencies":  {
+                         "firebase":  "^13.5.0",
+                         "lucide-react":  "^0.468.0",
+                         "react":  "^18.3.1",
+                         "react-dom":  "^18.3.1"
+                     },
+    "devDependencies":  {
+                            "@tailwindcss/vite":  "^4.3.5",
+                            "@vitejs/plugin-react":  "^4.7.0",
+                            "tailwindcss":  "^4.3.5",
+                            "vite":  "^6.4.6",
+                            "vite-plugin-pwa":  "^0.21.2"
+                        },
+    "license":  "SEE LICENSE IN LICENSE"
 }

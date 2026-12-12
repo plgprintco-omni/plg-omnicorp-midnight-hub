@@ -1,21 +1,37 @@
-MIT License
+PLG OMNIcorp Inc. Source-Available & Security Audit License v1.0
+Copyright (c) 2026 PLG OMNIcorp Inc. (Rondu A. Bethea II / DigiWonka — www.plgomni.com)
+All Rights Reserved.
 
-Copyright (c) 2026 PLG OMNIcorp Inc. (Rondu Bethea / DigiWonka)
+1. GRANT OF LIMITED AUDIT & PERSONAL EVALUATION LICENSE
+Subject to the restrictions below, PLG OMNIcorp Inc. ("Licensor") grants you a
+revocable, non-exclusive, non-transferable, royalty-free license strictly to:
+  (a) View, clone, and build the source code locally for security auditing,
+      code review, bench testing, and personal single-user evaluation; and
+  (b) Submit bug reports, security disclosures, or pull requests back to the
+      official upstream repository owned by Licensor.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+2. STRICT PROHIBITIONS (PROPRIETARY OMNIVERSE & SAAS PROTECTION)
+You may NOT, without a separate written commercial license executed by
+PLG OMNIcorp Inc. (contact: plgprintco@gmail.com):
+  (a) Host, offer, or operate the Software (or any derivative work) as a
+      managed service, SaaS, multi-tenant portal, guild/group hub, or public
+      web application;
+  (b) Remove, bypass, disable, or redirect the OMNICorp in-game group gate,
+      DigiWonka Crystal treasury settlement logic, or PLG OMNIcorp Inc.
+      branding, copyright notices, and attribution;
+  (c) Use, extract, or redistribute the OMNIverse / OMNIhub / OMNImd / Phygital
+      NFC Bridge architecture for any commercial purpose, competing product,
+      monetized community tool, or paid service; or
+  (d) Sublicense, sell, lease, or redistribute modified or unmodified copies
+      of the Software to third parties.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+3. OWNERSHIP & TRADEMARKS
+All title, ownership rights, and intellectual property rights in and to the
+Software, the OMNIverse modular software architecture, OMNIhub, OMNImd, and
+PLG OMNIcorp Inc. marks remain the exclusive property of PLG OMNIcorp Inc.
 
+4. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL LICENSOR BE
+LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE.
