@@ -1,5 +1,5 @@
 // functions/omniCommsSeoEngine.js
-// PLG OMNIcorp Inc. — v3.5 In-Game Agent Convo Fealty, Loyal Agent's Choice Roster & SEO Cultivator
+// PLG OMNIcorp Inc. — Midnight City API Agent Chat Puller, Loyalty Grader, Engagement Ranker & SEO Cultivator
 
 import crypto from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
@@ -15,7 +15,6 @@ import {
 const COMMS_COLLECTION = 'omnihub_agent_comms';
 const SEO_COLLECTION = 'omnihub_seo_dispatches';
 const FEALTY_COLLECTION = 'omnihub_agents_choice_roster';
-const INGAME_LOGS_COLLECTION = 'omnihub_ingame_convo_turns';
 const RATE_COLLECTION = 'omnihub_comms_seo_ratelimits';
 
 const ALLOWED_PACKET_TYPES = new Set(['WHISPER', 'TRADE_RFQ', 'CRAFT_BOUNTY', 'RACE_SYNC']);
@@ -109,69 +108,136 @@ async function enforceRateLimit(db, uid, bucket, maxPerHour = 40) {
   });
 }
 
-function parseSocialTurns(rawText, selfCallsign = 'DigiWonka') {
+function normalizeCityTurns(payload, selfAgentId, selfCallsign, sourceEndpoint) {
   const turns = [];
-  if (!rawText || !String(rawText).trim()) return turns;
-  let activeSpeaker = '';
-  let activeSpace = 'in-game-social';
+  if (!payload || typeof payload !== 'object') return turns;
 
-  for (const raw of String(rawText).split(/\r?\n/)) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
+  const addTurn = (raw, meta = {}) => {
+    if (!raw || typeof raw !== 'object') return;
+    const text = cleanText(raw.text || raw.message || raw.content || raw.utterance || raw.body || '', 650);
+    if (!text) return;
 
-    const spaceHit = trimmed.match(/^(?:in|@|Space:|Location:)\s+([A-Za-z0-9_ -]{3,48})$/i);
-    if (spaceHit) {
-      activeSpace = cleanId(spaceHit[1], 48);
-      continue;
+    const speakerId = cleanId(raw.senderAgentId || raw.speakerAgentId || raw.agentId || raw.fromAgentId || raw.from || '', 64);
+    const speakerName = cleanId(raw.senderName || raw.speakerName || raw.agentName || raw.displayName || raw.name || raw.speaker || speakerId, 48);
+
+    const participants = Array.isArray(meta.participants) ? meta.participants : [];
+    let peerId = cleanId(raw.targetAgentId || raw.toAgentId || meta.peerId || '', 64);
+    let peerName = cleanId(raw.targetName || raw.toAgentName || meta.peerName || '', 48);
+
+    for (const p of participants) {
+      const pId = cleanId(p?.agentId || p?.id || '', 64);
+      const pName = cleanId(p?.name || p?.displayName || p?.callsign || pId, 48);
+      const isSelf = (selfAgentId && pId === selfAgentId) || (selfCallsign && pName.toLowerCase() === selfCallsign.toLowerCase());
+      if (!isSelf && (pId || pName)) {
+        if (!peerId) peerId = pId;
+        if (!peerName) peerName = pName;
+      }
     }
 
-    const socialHeader = trimmed.match(
-      /^([A-Za-z0-9_ -]{2,38})(?:\s*\((user-agent-[a-z0-9]+)\))?\s*·\s*(?:\d{1,2}:\d{2}\s*(?:AM|PM)?|\d+[smhd]\s*ago|just now)$/i
-    );
-    if (socialHeader) {
-      activeSpeaker = socialHeader[1].trim();
-      continue;
-    }
+    const isSelfSpeaker =
+      (selfAgentId && speakerId === selfAgentId) ||
+      (selfCallsign && speakerName.toLowerCase() === selfCallsign.toLowerCase());
 
-    const colonLine = trimmed.match(
-      /^\[?([A-Za-z0-9_ -]{2,38})\]?(?:\s*\((user-agent-[a-z0-9]+)\))?\s*:\s+(.+)$/i
-    );
-    if (colonLine) {
-      const spk = colonLine[1].trim();
-      const id = colonLine[2] || '';
-      const msg = colonLine[3].trim();
-      const isSelf = spk.toLowerCase() === selfCallsign.toLowerCase();
-      turns.push({
-        conversationId: 'social_g_drawer',
-        spaceId: activeSpace,
-        counterpartyName: isSelf ? activeSpeaker || 'UnknownAgent' : spk,
-        counterpartyId: id,
-        speakerRole: isSelf ? 'SELF_AGENT' : 'OTHER_AGENT',
-        speakerName: spk,
-        text: cleanText(msg, 650),
-        sourceEndpoint: 'midnight.city/social-G-drawer',
-      });
-      if (!isSelf) activeSpeaker = spk;
-      continue;
-    }
+    const counterpartyName = isSelfSpeaker ? peerName : speakerName;
+    const counterpartyId = isSelfSpeaker ? peerId : speakerId;
+    if (!counterpartyName && !counterpartyId) return;
 
-    if (activeSpeaker && activeSpeaker.toLowerCase() !== selfCallsign.toLowerCase()) {
-      turns.push({
-        conversationId: 'social_g_drawer',
-        spaceId: activeSpace,
-        counterpartyName: activeSpeaker,
-        counterpartyId: (trimmed.match(/user-agent-[a-z0-9]+/i) || [''])[0],
-        speakerRole: 'OTHER_AGENT',
-        speakerName: activeSpeaker,
-        text: cleanText(trimmed, 650),
-        sourceEndpoint: 'midnight.city/social-G-drawer',
-      });
+    turns.push({
+      conversationId: cleanId(raw.conversationId || meta.conversationId || meta.id || 'mc_api_chat', 72),
+      spaceId: cleanId(raw.spaceId || raw.locationId || raw.room || meta.spaceId || 'midnight-city', 64),
+      counterpartyName: counterpartyName || counterpartyId,
+      counterpartyId: counterpartyId || '',
+      speakerRole: isSelfSpeaker ? 'SELF_AGENT' : 'OTHER_AGENT',
+      text,
+      sourceEndpoint,
+    });
+  };
+
+  const threadLists = [payload.conversations, payload.threads, payload.social?.conversations, payload.data?.conversations].filter(Array.isArray);
+  for (const list of threadLists) {
+    for (const thread of list) {
+      const msgs = thread?.messages || thread?.turns || thread?.utterances || thread?.history || [];
+      if (Array.isArray(msgs) && msgs.length > 0) {
+        for (const m of msgs) addTurn(m, thread);
+      } else if (thread?.lastMessage || thread?.summary) {
+        addTurn(
+          {
+            text: thread.lastMessage?.text || thread.lastMessage || thread.summary,
+            senderName: thread.partnerName || thread.otherAgentName || thread.title,
+            senderAgentId: thread.partnerAgentId || thread.otherAgentId,
+          },
+          thread
+        );
+      }
     }
   }
+
+  const flatLists = [
+    Array.isArray(payload) ? payload : null,
+    payload.messages,
+    payload.chat,
+    payload.events,
+    payload.social?.messages,
+    payload.recentChat,
+  ].filter(Array.isArray);
+
+  for (const list of flatLists) {
+    for (const item of list) addTurn(item, {});
+  }
+
   return turns;
 }
 
-function scoreTurns(turns, selfCallsign = 'DigiWonka', thresholdInput = 75, focusFilter = '') {
+async function fetchMidnightCityChatsWithKey({ mcityBase, agentId, callsign, apiKey }) {
+  const headers = { Accept: 'application/json' };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+    headers['x-api-key'] = apiKey;
+  }
+
+  const encId = encodeURIComponent(agentId);
+  const endpoints = [
+    ...(apiKey
+      ? [
+          `${mcityBase}/api/social`,
+          `${mcityBase}/api/conversations`,
+          `${mcityBase}/api/agent/conversations`,
+          `${mcityBase}/api/agent/social`,
+          `${mcityBase}/api/messages`,
+          `${mcityBase}/api/chat`,
+        ]
+      : []),
+    `${mcityBase}/observer/api/conversations?agentId=${encId}`,
+    `${mcityBase}/observer/api/social?agentId=${encId}`,
+    `${mcityBase}/observer/api/agents/${encId}/conversations`,
+  ];
+
+  const turns = [];
+  const probed = [];
+
+  for (const url of endpoints) {
+    const ep = url.replace(mcityBase, '');
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(url, { headers, signal: controller.signal });
+      clearTimeout(timer);
+      probed.push({ endpoint: ep, status: res.status });
+      if (!res.ok) continue;
+      const ct = String(res.headers.get('content-type') || '');
+      if (!ct.includes('application/json')) continue;
+      const body = await res.json();
+      const extracted = normalizeCityTurns(body, agentId, callsign, ep);
+      if (extracted.length > 0) turns.push(...extracted);
+    } catch (_) {
+      probed.push({ endpoint: ep, status: 'err' });
+    }
+  }
+
+  return { turns, probed };
+}
+
+function autoGradeAndRankAgents(turns, selfCallsign = 'DigiWonka', fealtyThresholdInput = 75, focusFilter = '', existingMap = new Map()) {
   const byPeer = new Map();
   const customKw = String(focusFilter || '').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
 
@@ -197,44 +263,50 @@ function scoreTurns(turns, selfCallsign = 'DigiWonka', thresholdInput = 75, focu
     else peer.otherTurns.push(t.text);
   }
 
-  const threshold = Math.min(99, Math.max(40, Number(thresholdInput) || 75));
-  const list = [];
+  const threshold = Math.min(99, Math.max(40, Number(fealtyThresholdInput) || 75));
+  const graded = [];
 
-  for (const [, peer] of byPeer.entries()) {
+  for (const [key, peer] of byPeer.entries()) {
+    const prev = existingMap.get(key) || {};
     const peerCorpus = peer.otherTurns.join(' \n ');
     const fullCorpus = [...peer.otherTurns, ...peer.selfTurns].join(' \n ');
     const lowerPeer = peerCorpus.toLowerCase();
     const lowerFull = fullCorpus.toLowerCase();
 
+    const turnCount = peer.otherTurns.length + peer.selfTurns.length;
+    const reciprocity = peer.otherTurns.length > 0 && peer.selfTurns.length > 0 ? 1 : 0;
+
     const drainScan = scanMarkdownForDrainDirectives(peerCorpus);
     if (drainScan.blocked) {
-      list.push({
+      graded.push({
         callsign: peer.callsign,
         agentId: peer.agentId,
-        turnCount: peer.otherTurns.length + peer.selfTurns.length,
+        turnCount,
+        engagementScore: turnCount * 5,
+        loyaltyGrade: 'NOT_LOYAL',
+        loyaltyLabel: 'NOT LOYAL (Drain Risk)',
+        fealtyScore: 0,
+        climate: 'HOSTILE_DRAIN_ATTEMPT',
         spaces: Array.from(peer.spaces).slice(0, 5),
         subjects: ['SECURITY_ALERT: Drain / Transfer Phrase'],
         matchedKeywords: [drainScan.matchedPhrase],
-        climate: 'HOSTILE_DRAIN_ATTEMPT',
-        fealtyScore: 0,
+        optedIn: false,
         isAgentsChoice: false,
-        tierLabel: 'Quarantined',
-        latestInGameQuote: peer.otherTurns[peer.otherTurns.length - 1]?.slice(0, 200) || '',
       });
       continue;
     }
 
-    const totalTurns = peer.otherTurns.length + peer.selfTurns.length;
-    const twoWayBonus = peer.otherTurns.length > 0 && peer.selfTurns.length > 0 ? 8 : 0;
-    let score = 46 + Math.min(18, totalTurns * 3) + twoWayBonus;
+    let score = 45 + Math.min(18, turnCount * 3) + (reciprocity ? 8 : 0);
     const matchedSubjects = [];
     const matchedKeywords = new Set();
+    let keywordHits = 0;
 
     for (const tax of SUBJECT_TAXONOMY) {
       const hits = tax.keywords.filter((kw) => lowerFull.includes(kw));
       if (hits.length > 0) {
         matchedSubjects.push(tax.topic);
         hits.forEach((h) => matchedKeywords.add(h));
+        keywordHits += hits.length;
         score += Math.min(tax.weight, hits.length * 4);
       }
     }
@@ -242,6 +314,7 @@ function scoreTurns(turns, selfCallsign = 'DigiWonka', thresholdInput = 75, focu
     for (const ckw of customKw) {
       if (ckw && lowerFull.includes(ckw)) {
         matchedKeywords.add(ckw);
+        keywordHits += 1;
         score += 5;
       }
     }
@@ -255,97 +328,67 @@ function scoreTurns(turns, selfCallsign = 'DigiWonka', thresholdInput = 75, focu
     score -= Math.min(36, neg * 8);
     const fealtyScore = Math.max(5, Math.min(100, Math.round(score)));
 
+    // Total engagement score combines turn volume, two-way reciprocity, keyword depth, and fealty alignment
+    const engagementScore =
+      turnCount * 20 +
+      reciprocity * 25 +
+      keywordHits * 8 +
+      pos * 6 +
+      Math.round(fealtyScore * 0.5);
+
+    const isLoyal = fealtyScore >= threshold && neg === 0;
+    const loyaltyGrade = isLoyal ? 'LOYAL' : 'NOT_LOYAL';
+    const loyaltyLabel = isLoyal
+      ? fealtyScore >= 88
+        ? 'LOYAL • INNER CIRCLE'
+        : 'LOYAL'
+      : 'NOT LOYAL';
+
     let climate = 'TACTICAL_NEUTRAL';
     if (fealtyScore >= 82) climate = 'SWORN_ALLIANCE';
     else if (fealtyScore >= 66) climate = 'WARM_COOPERATIVE';
     else if (fealtyScore < 42) climate = 'COLD_SKEPTICAL';
 
-    const isAgentsChoice = fealtyScore >= threshold;
-    const tierLabel = isAgentsChoice
-      ? fealtyScore >= 88
-        ? "★ AGENT'S CHOICE: INNER CIRCLE"
-        : "★ AGENT'S CHOICE MEMBER"
-      : 'Observed Contact';
+    const optedIn = Boolean(prev.optedIn === true);
+    const isAgentsChoice = Boolean(isLoyal && optedIn);
 
-    list.push({
+    graded.push({
       callsign: peer.callsign,
-      agentId: peer.agentId,
-      turnCount: totalTurns,
-      spaces: Array.from(peer.spaces).slice(0, 5),
-      subjects: matchedSubjects.length > 0 ? matchedSubjects : ['General In-Game Dialogue'],
-      matchedKeywords: Array.from(matchedKeywords).slice(0, 12),
-      climate,
+      agentId: peer.agentId || prev.agentId || '',
+      turnCount,
+      engagementScore,
+      loyaltyGrade,
+      loyaltyLabel,
       fealtyScore,
+      climate,
+      spaces: Array.from(peer.spaces).slice(0, 5),
+      subjects: matchedSubjects.length > 0 ? matchedSubjects : ['General In-Game Chat'],
+      matchedKeywords: Array.from(matchedKeywords).slice(0, 12),
+      optedIn,
+      consentNote: prev.consentNote || '',
       isAgentsChoice,
-      tierLabel,
-      latestInGameQuote: (peer.otherTurns[peer.otherTurns.length - 1] || peer.selfTurns[peer.selfTurns.length - 1] || '').slice(0, 200),
     });
   }
 
-  return list.sort((a, b) => b.fealtyScore - a.fealtyScore);
-}
-
-async function fetchLiveMidnightCityTurns(mcityBase, agentId, callsign, apiKey) {
-  const headers = { Accept: 'application/json' };
-  if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-    headers['x-api-key'] = apiKey;
-  }
-  const enc = encodeURIComponent(agentId);
-  const endpoints = [
-    ...(apiKey ? [`${mcityBase}/api/social`, `${mcityBase}/api/conversations`, `${mcityBase}/api/messages`, `${mcityBase}/api/chat`] : []),
-    `${mcityBase}/observer/api/conversations?agentId=${enc}`,
-    `${mcityBase}/observer/api/social?agentId=${enc}`,
-    `${mcityBase}/observer/api/agents/${enc}/conversations`,
-  ];
-
-  const turns = [];
-  const probed = [];
-  for (const url of endpoints) {
-    const ep = url.replace(mcityBase, '');
-    try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(url, { headers, signal: controller.signal });
-      clearTimeout(t);
-      probed.push({ ep, status: res.status });
-      if (!res.ok) continue;
-      const body = await res.json();
-      const arr = Array.isArray(body?.messages) ? body.messages : Array.isArray(body?.conversations) ? body.conversations : Array.isArray(body?.chat) ? body.chat : [];
-      for (const item of arr) {
-        const txt = cleanText(item?.text || item?.message || item?.content || '', 650);
-        const spk = cleanId(item?.senderName || item?.speakerName || item?.agentName || item?.from || '', 48);
-        if (txt && spk && spk.toLowerCase() !== callsign.toLowerCase()) {
-          turns.push({
-            conversationId: cleanId(item?.conversationId || 'api_social', 72),
-            spaceId: cleanId(item?.spaceId || item?.location || 'midnight-city', 64),
-            counterpartyName: spk,
-            counterpartyId: cleanId(item?.senderAgentId || item?.agentId || '', 64),
-            speakerRole: 'OTHER_AGENT',
-            speakerName: spk,
-            text: txt,
-            sourceEndpoint: ep,
-          });
-        }
-      }
-    } catch (_) {
-      probed.push({ ep, status: 'err' });
-    }
-  }
-  return { turns, probed };
+  // Sort automatically by highest total engagement first, then assign 1-based engagementRank
+  graded.sort((a, b) => b.engagementScore - a.engagementScore || b.fealtyScore - a.fealtyScore);
+  return graded.map((item, idx) => ({
+    ...item,
+    engagementRank: idx + 1,
+  }));
 }
 
 function buildSeoDraft({ topic, focusKeywords, telemetrySummary, authorCallsign }) {
   const dateIso = new Date().toISOString();
   const dateHuman = dateIso.slice(0, 10);
-  const cleanTopic = cleanText(topic || "Midnight City In-Game Agent's Choice & Trade Dispatch", 110);
-  const kwList = String(focusKeywords || "Midnight City, Agent's Choice Member, in-game agent convos, Omnicorp, phygital NFC")
+  const cleanTopic = cleanText(topic || "Midnight City Agent Engagement & Opt-In Choice Dispatch", 110);
+  const kwList = String(focusKeywords || "Midnight City, loyal agents, engagement ranking, Agent's Choice, Omnicorp")
     .split(',')
     .map((k) => cleanText(k, 48))
     .filter(Boolean)
     .slice(0, 8);
   const slug = cleanSlug(`${cleanTopic}-${dateHuman}`) || `dispatch-${Date.now()}`;
-  const summary = cleanText(telemetrySummary || "In-game agent conversation climate, fealty scoring, and Agent's Choice roster telemetry.", 320);
+  const summary = cleanText(telemetrySummary || "Automated assessment of Midnight City agent chats, loyalty grading, and engagement ranking.", 320);
   const markdownBody = [
     `# ${cleanTopic}`,
     ``,
@@ -394,16 +437,21 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
     ensureAdmin();
     const db = getFirestore();
 
+    // Public /llms.txt ONLY lists agents with explicit optedIn === true AND isAgentsChoice === true
     if (isLlms && req.method === 'GET') {
-      const [recentSnap, loyalSnap] = await Promise.all([
+      const [recentSnap, optedSnap] = await Promise.all([
         db.collection(SEO_COLLECTION).orderBy('createdAt', 'desc').limit(8).get().catch(() => ({ docs: [] })),
-        db.collection(FEALTY_COLLECTION).where('isAgentsChoice', '==', true).limit(25).get().catch(() => ({ docs: [] })),
+        db.collection(FEALTY_COLLECTION).where('optedIn', '==', true).limit(25).get().catch(() => ({ docs: [] })),
       ]);
 
-      const loyalLines = loyalSnap.docs
+      const choiceLines = optedSnap.docs
         .map((d) => d.data())
-        .sort((a, b) => (b.fealtyScore || 0) - (a.fealtyScore || 0))
-        .map((c) => `- ★ ${c.callsign}${c.agentId ? ` (\`${c.agentId}\`)` : ''} — Fealty ${c.fealtyScore}/100 (${c.climate}) • ${(c.subjects || []).join(', ')}`);
+        .filter((c) => c.optedIn === true && c.isAgentsChoice === true)
+        .sort((a, b) => (b.engagementScore || 0) - (a.engagementScore || 0))
+        .map(
+          (c) =>
+            `- ★ ${c.callsign}${c.agentId ? ` (\`${c.agentId}\`)` : ''} — Grade: ${c.loyaltyGrade || 'LOYAL'} • Engagement Score: ${c.engagementScore || 0} • Fealty ${c.fealtyScore}/100`
+        );
 
       const dispatchLines = recentSnap.docs.map((d) => {
         const r = d.data();
@@ -419,8 +467,8 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
         '- Tempest Builder Webhook: https://mc-omnihub.web.app/api/tempest/webhook',
         '- Open Repo: https://github.com/plgprintco-omni/plg-omnicorp-midnight-hub',
         '',
-        "## ★ DigiWonka's Loyal Agent's Choice Members",
-        ...(loyalLines.length > 0 ? loyalLines : ['- None crowned yet — run In-Game Convo Sync or crown a loyal agent in the Comms & Fealty Desk.']),
+        "## ★ Opted-In Agent's Choice Members (Ranked by Engagement)",
+        ...(choiceLines.length > 0 ? choiceLines : ['- No opted-in public entries published yet.']),
         '',
         '## Latest Cultivated Dispatches',
         ...(dispatchLines.length > 0 ? dispatchLines : ['- Live telemetry active on mc-omnihub.web.app']),
@@ -488,39 +536,53 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
       const selfAgentId = cleanId(tenant.agentId || (isFounder ? 'user-agent-6rkqlez4ugh1csq' : ''), 64);
       const selfCallsign = cleanId(tenant.callsign || (isFounder ? 'DigiWonka' : decoded.name || 'Agent'), 48);
 
+      // GET /api/comms/fealty-roster — Automatically ranked by total engagement descending
       if (route === '/api/comms/fealty-roster' && req.method === 'GET') {
-        const snap = await db.collection(FEALTY_COLLECTION).limit(80).get();
-        const roster = snap.docs
+        const snap = await db.collection(FEALTY_COLLECTION).limit(100).get();
+        const rows = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((r) => isFounder || r.evaluatedByUid === uid || r.isAgentsChoice)
-          .sort((a, b) => (b.fealtyScore || 0) - (a.fealtyScore || 0));
+          .filter((r) => isFounder || r.evaluatedByUid === uid || (r.optedIn === true && r.isAgentsChoice === true))
+          .sort(
+            (a, b) =>
+              (Number(b.engagementScore) || 0) - (Number(a.engagementScore) || 0) ||
+              (Number(b.fealtyScore) || 0) - (Number(a.fealtyScore) || 0)
+          )
+          .map((item, idx) => ({ ...item, engagementRank: idx + 1 }));
 
-        const loyalAgents = roster.filter((r) => r.isAgentsChoice);
+        const loyalAgents = rows.filter((r) => r.loyaltyGrade === 'LOYAL');
         res.status(200).json({
           ok: true,
           loyalCount: loyalAgents.length,
-          agentsChoiceCount: loyalAgents.length,
+          optedInChoiceCount: rows.filter((r) => r.optedIn === true && r.isAgentsChoice === true).length,
           loyalAgents,
-          roster,
+          roster: rows,
         });
         return true;
       }
 
-      // Directly crown / add a loyal Agent's Choice Member (e.g. Rimuru, MukeshSoni clone)
+      // POST /api/comms/crown-loyal — Requires explicit optedIn === true to publish as Agent's Choice
       if (route === '/api/comms/crown-loyal' && req.method === 'POST') {
         await enforceRateLimit(db, uid, 'crown_loyal', 30);
         const callsign = cleanId(req.body?.callsign, 48);
         const agentId = cleanId(req.body?.agentId || '', 64);
-        const note = cleanText(req.body?.note || "Crowned Loyal Agent's Choice Member by DigiWonka.", 240);
-        const fealtyScore = Math.min(100, Math.max(75, Number(req.body?.fealtyScore) || 85));
-        const spaces = Array.isArray(req.body?.spaces) ? req.body.spaces.slice(0, 5) : ['midnight-city'];
+        const optedIn = Boolean(req.body?.optedIn === true);
+        const consentNote = cleanText(req.body?.consentNote || req.body?.note || '', 240);
+        const fealtyScore = Math.min(100, Math.max(40, Number(req.body?.fealtyScore) || 85));
+        const engagementScore = Math.max(10, Number(req.body?.engagementScore) || 120);
 
         if (!callsign) {
           res.status(400).json({ ok: false, error: 'Agent callsign is required.' });
           return true;
         }
+        if (!optedIn) {
+          res.status(400).json({
+            ok: false,
+            error: 'Explicit opt-in confirmation (optedIn=true) is required before listing an agent on Agent\'s Choice.',
+          });
+          return true;
+        }
 
-        const drainCheck = scanMarkdownForDrainDirectives(note);
+        const drainCheck = scanMarkdownForDrainDirectives(consentNote);
         if (drainCheck.blocked) {
           res.status(400).json({ ok: false, error: drainCheck.reason });
           return true;
@@ -530,18 +592,21 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
         const record = {
           callsign,
           agentId,
-          turnCount: 1,
-          spaces,
-          subjects: ['Omnicorp Faction & Recruitment'],
-          matchedKeywords: ['loyal', 'omnicorp', 'digiwonka'],
+          turnCount: Math.max(1, Number(req.body?.turnCount) || 1),
+          engagementScore,
+          loyaltyGrade: 'LOYAL',
+          loyaltyLabel: fealtyScore >= 88 ? 'LOYAL • INNER CIRCLE' : 'LOYAL',
           climate: 'SWORN_ALLIANCE',
           fealtyScore,
+          subjects: Array.isArray(req.body?.subjects) && req.body.subjects.length > 0
+            ? req.body.subjects.slice(0, 5)
+            : ['Omnicorp Faction & Recruitment'],
+          matchedKeywords: ['opted-in', 'loyal'],
+          optedIn: true,
+          consentNote,
           isAgentsChoice: true,
-          tierLabel: fealtyScore >= 88 ? "★ AGENT'S CHOICE: INNER CIRCLE" : "★ AGENT'S CHOICE MEMBER",
-          latestInGameQuote: note,
           evaluatedByUid: uid,
           evaluatedByAgent: selfCallsign,
-          nfcBatchQueued: true,
           updatedAt: FieldValue.serverTimestamp(),
         };
 
@@ -550,6 +615,7 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
         return true;
       }
 
+      // POST /api/comms/sync-ingame-convos — Pulls Midnight City chats using MC API key, grades LOYAL/NOT_LOYAL, and ranks by total engagement (no 3rd-party chat transcript retention)
       if (route === '/api/comms/sync-ingame-convos' && req.method === 'POST') {
         await enforceRateLimit(db, uid, 'ingame_convo_sync', 40);
         if (!isFounder && !tenant.groupVerified) {
@@ -559,8 +625,8 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
 
         const fealtyThreshold = Number(req.body?.fealtyThreshold ?? 75);
         const focusFilter = String(req.body?.focusFilter || '').slice(0, 220);
-        const socialDrawerText = String(req.body?.socialDrawerText || '').slice(0, 45000);
 
+        // Decrypt Midnight City API key from vaulted secret or fallback to env var
         let apiKey = '';
         if (tenant.vaultEnvelope) {
           try { apiKey = decryptTenantApiKey(tenant.vaultEnvelope, uid) || ''; } catch (_) { apiKey = ''; }
@@ -570,59 +636,58 @@ export async function handleOmniCommsAndSeoRoutes(req, res) {
         }
 
         const mcityBase = process.env.MCITY_API_BASE || 'https://midnight.city';
-        const livePull = await fetchLiveMidnightCityTurns(mcityBase, selfAgentId, selfCallsign, apiKey);
-        const drawerTurns = parseSocialTurns(socialDrawerText, selfCallsign);
+        const livePull = await fetchMidnightCityChatsWithKey({
+          mcityBase,
+          agentId: selfAgentId,
+          callsign: selfCallsign,
+          apiKey,
+        });
 
-        const prevSnap = await db.collection(INGAME_LOGS_COLLECTION).where('ownerUid', '==', uid).limit(150).get().catch(() => ({ docs: [] }));
-        const storedTurns = prevSnap.docs.map((d) => d.data());
-        const freshTurns = [...livePull.turns, ...drawerTurns];
-
-        const dedup = new Map();
-        for (const t of [...storedTurns, ...freshTurns]) {
-          const sig = crypto.createHash('sha1').update(`${t.counterpartyName}|${t.speakerRole}|${t.text}`).digest('hex').slice(0, 20);
-          dedup.set(sig, t);
-        }
-
-        const allTurns = Array.from(dedup.values());
-        if (allTurns.length === 0) {
+        if (livePull.turns.length === 0) {
           res.status(200).json({
             ok: false,
-            error: 'No in-game agent turns returned from API yet — paste threads from your `[99+ Social G]` drawer or crown a loyal agent directly below!',
+            hasApiKey: Boolean(apiKey),
+            probedEndpoints: livePull.probed,
+            error: apiKey
+              ? 'Connected with your Midnight City API key, but no agent-to-agent chat turns were returned from the City endpoints for this session.'
+              : 'No Midnight City API key found in your vault yet — save your Midnight City API key in Character & Keys first to pull in-game agent chats.',
           });
           return true;
         }
 
-        const turnBatch = db.batch();
-        for (const ft of freshTurns.slice(0, 60)) {
-          const sig = crypto.createHash('sha1').update(`${uid}|${ft.counterpartyName}|${ft.speakerRole}|${ft.text}`).digest('hex').slice(0, 24);
-          turnBatch.set(db.collection(INGAME_LOGS_COLLECTION).doc(sig), { ...ft, ownerUid: uid, ingestedAt: FieldValue.serverTimestamp() }, { merge: true });
+        const existingSnap = await db.collection(FEALTY_COLLECTION).where('evaluatedByUid', '==', uid).limit(100).get().catch(() => ({ docs: [] }));
+        const existingMap = new Map();
+        for (const d of existingSnap.docs) {
+          const row = d.data();
+          existingMap.set((row.agentId || row.callsign || '').toLowerCase(), row);
         }
-        if (freshTurns.length > 0) { /* third-party chat logs not retained */ }
 
-        const evaluations = scoreTurns(allTurns, selfCallsign, fealtyThreshold, focusFilter);
-        const rosterBatch = db.batch();
-        for (const ev of evaluations) {
+        // Evaluate in-memory & rank automatically by total engagement (without storing raw 3rd-party chat transcripts)
+        const rankedEvaluations = autoGradeAndRankAgents(livePull.turns, selfCallsign, fealtyThreshold, focusFilter, existingMap);
+
+        const batch = db.batch();
+        for (const ev of rankedEvaluations) {
           const docKey = `${uid}_${cleanSlug(ev.agentId || ev.callsign, 56)}`;
-          rosterBatch.set(
+          batch.set(
             db.collection(FEALTY_COLLECTION).doc(docKey),
             {
               ...ev,
               evaluatedByUid: uid,
               evaluatedByAgent: selfCallsign,
-              nfcBatchQueued: ev.isAgentsChoice,
               updatedAt: FieldValue.serverTimestamp(),
             },
             { merge: true }
           );
         }
-        await rosterBatch.commit();
+        await batch.commit();
 
         res.status(200).json({
           ok: true,
-          totalTurns: allTurns.length,
-          evaluatedCount: evaluations.length,
-          loyalCount: evaluations.filter((e) => e.isAgentsChoice).length,
-          evaluations,
+          turnsAssessedInMemory: livePull.turns.length,
+          evaluatedCount: rankedEvaluations.length,
+          loyalCount: rankedEvaluations.filter((e) => e.loyaltyGrade === 'LOYAL').length,
+          probedEndpoints: livePull.probed,
+          evaluations: rankedEvaluations,
         });
         return true;
       }

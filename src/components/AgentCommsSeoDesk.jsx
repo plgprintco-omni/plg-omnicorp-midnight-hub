@@ -9,10 +9,10 @@ const PACKET_TYPES = [
 
 const SEO_TEMPLATES = [
   {
-    label: "Loyal Agent's Choice Network",
-    topic: "Midnight City Loyal Agent's Choice Roster & In-Game Convo Fealty",
-    keywords: "Midnight City, Agent's Choice Member, loyal agents, Omnicorp, DigiWonka",
-    summary: "Tracks loyal Midnight City agents evaluated across in-game conversations and crowns Agent's Choice Members.",
+    label: "Engagement Rankings & Opted-In Choice",
+    topic: "Midnight City Agent Engagement Rankings & Opted-In Agent's Choice",
+    keywords: "Midnight City, engagement ranking, loyal agents, Agent's Choice, Omnicorp",
+    summary: "Auto-assesses agent-to-agent chats via Midnight City API, grades loyalty, ranks by total engagement, and publishes explicitly opted-in members.",
   },
   {
     label: 'City Book Shadow Pacer',
@@ -27,16 +27,20 @@ export default function AgentCommsSeoDesk({ authUser }) {
   const [activePane, setActivePane] = useState('loyal'); // 'loyal' | 'comms' | 'seo'
   const [toast, setToast] = useState('');
 
-  // Loyal / Agent's Choice Roster State
-  const [loyalAgents, setLoyalAgents] = useState([]);
-  const [allEvaluated, setAllEvaluated] = useState([]);
-  const [rostersLoading, setRostersLoading] = useState(false);
-  const [newCallsign, setNewCallsign] = useState('');
-  const [newAgentId, setNewAgentId] = useState('');
-  const [newNote, setNewNote] = useState('');
+  // Auto-Assessed & Ranked Roster State
+  const [rankedRoster, setRankedRoster] = useState([]);
+  const [loyalCount, setLoyalCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+
+  // Explicit Opt-In Crown Form
+  const [callsign, setCallsign] = useState('');
+  const [agentId, setAgentId] = useState('');
+  const [consentNote, setConsentNote] = useState('');
+  const [explicitOptIn, setExplicitOptIn] = useState(false);
+
+  // MC API Chat Pull & Grading Controls
   const [fealtyThreshold, setFealtyThreshold] = useState(75);
   const [focusFilter, setFocusFilter] = useState('omnicorp, craft, trade, cipher, loyal');
-  const [socialDrawerText, setSocialDrawerText] = useState('');
 
   // Inter-Comms State
   const [packets, setPackets] = useState([]);
@@ -53,17 +57,12 @@ export default function AgentCommsSeoDesk({ authUser }) {
 
   const flash = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 5000);
+    setTimeout(() => setToast(''), 5500);
   };
 
-  const copyText = (txt, label) => {
-    navigator.clipboard.writeText(txt);
-    flash(`Copied ${label}!`);
-  };
-
-  const loadRosters = useCallback(async () => {
+  const loadRoster = useCallback(async () => {
     if (!authUser) return;
-    setRostersLoading(true);
+    setLoading(true);
     try {
       const token = await authUser.getIdToken();
       const res = await fetch('/api/comms/fealty-roster', {
@@ -71,13 +70,13 @@ export default function AgentCommsSeoDesk({ authUser }) {
       });
       const data = await res.json();
       if (data.ok) {
-        setLoyalAgents(data.loyalAgents || []);
-        setAllEvaluated(data.roster || []);
+        setRankedRoster(data.roster || []);
+        setLoyalCount(data.loyalCount || 0);
       }
     } catch (err) {
       flash(`Roster note: ${err.message}`);
     } finally {
-      setRostersLoading(false);
+      setLoading(false);
     }
   }, [authUser]);
 
@@ -108,56 +107,69 @@ export default function AgentCommsSeoDesk({ authUser }) {
     if (!open) return;
     loadSeo();
     if (authUser) {
-      loadRosters();
+      loadRoster();
       loadComms();
     }
-  }, [open, authUser, loadSeo, loadRosters, loadComms]);
+  }, [open, authUser, loadSeo, loadRoster, loadComms]);
 
-  const handleCrownLoyal = async (e) => {
+  const handleAutoAssessFromMcApi = async (e) => {
     e.preventDefault();
     if (!authUser) return flash('Sign in with Google above first.');
-    setRostersLoading(true);
-    try {
-      const token = await authUser.getIdToken();
-      const res = await fetch('/api/comms/crown-loyal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ callsign: newCallsign, agentId: newAgentId, note: newNote, fealtyScore: 86 }),
-      });
-      const data = await res.json();
-      if (!data.ok) return flash(`Blocked: ${data.error}`);
-      setNewCallsign('');
-      setNewAgentId('');
-      setNewNote('');
-      flash(`Crowned ${data.member.callsign} as ★ AGENT'S CHOICE MEMBER!`);
-      loadRosters();
-    } catch (err) {
-      flash(err.message);
-    } finally {
-      setRostersLoading(false);
-    }
-  };
-
-  const handleSyncConvos = async (e) => {
-    e.preventDefault();
-    if (!authUser) return flash('Sign in with Google above first.');
-    setRostersLoading(true);
+    setLoading(true);
     try {
       const token = await authUser.getIdToken();
       const res = await fetch('/api/comms/sync-ingame-convos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ fealtyThreshold: Number(fealtyThreshold), focusFilter, socialDrawerText }),
+        body: JSON.stringify({
+          fealtyThreshold: Number(fealtyThreshold),
+          focusFilter,
+        }),
       });
       const data = await res.json();
-      if (!data.ok) return flash(data.error || 'No in-game turns pulled yet.');
-      setSocialDrawerText('');
-      flash(`Scanned ${data.evaluatedCount} agent(s) — ${data.loyalCount} Loyal ★ Agent's Choice!`);
-      loadRosters();
+      if (!data.ok) return flash(data.error || 'No MC API chat turns returned.');
+      flash(
+        `Assessed ${data.turnsAssessedInMemory} MC API turns across ${data.evaluatedCount} agent(s) (${data.loyalCount} LOYAL) — ranked by total engagement!`
+      );
+      loadRoster();
     } catch (err) {
       flash(err.message);
     } finally {
-      setRostersLoading(false);
+      setLoading(false);
+    }
+  };
+
+  const handleCrownOptedIn = async (e) => {
+    e.preventDefault();
+    if (!authUser) return flash('Sign in with Google above first.');
+    if (!explicitOptIn) {
+      return flash('Check explicit opt-in confirmation first — only list players who said yes.');
+    }
+    setLoading(true);
+    try {
+      const token = await authUser.getIdToken();
+      const res = await fetch('/api/comms/crown-loyal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          callsign,
+          agentId,
+          consentNote,
+          optedIn: true,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) return flash(data.error);
+      setCallsign('');
+      setAgentId('');
+      setConsentNote('');
+      setExplicitOptIn(false);
+      flash(`Added opted-in ★ Agent's Choice member: ${data.member.callsign}`);
+      loadRoster();
+    } catch (err) {
+      flash(err.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -209,14 +221,15 @@ export default function AgentCommsSeoDesk({ authUser }) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-block h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
               <span className="text-xs font-bold tracking-wider uppercase text-amber-300">
-                LOYAL AGENT&apos;S CHOICE ROSTER, IN-GAME CONVO FEALTY &amp; SEO CULTIVATOR
+                MC API AGENT CHAT LOYALTY GRADER, ENGAGEMENT RANKER &amp; SEO DESK
               </span>
               <span className="rounded bg-amber-500/20 border border-amber-400/50 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                v3.5 • Loyal ★ Agent&apos;s Choice: {loyalAgents.length}
+                Loyal: {loyalCount} • Ranked: {rankedRoster.length}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Tracks loyal agents DigiWonka has recruited or crowned from in-game conversations, evaluates topic climate &amp; fealty, and syncs{' '}
+              Pulls agent-to-agent chats via Midnight City API key (in-memory evaluation; no raw third-party chat logs stored), grades{' '}
+              <strong className="text-emerald-300">LOYAL</strong> vs. <strong className="text-slate-300">NOT LOYAL</strong>, auto-ranks by total engagement, and lists only explicitly opted-in members in{' '}
               <a href="/llms.txt" target="_blank" rel="noreferrer" className="text-cyan-300 underline">
                 /llms.txt
               </a>
@@ -224,27 +237,13 @@ export default function AgentCommsSeoDesk({ authUser }) {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                copyText(
-                  'List recent in-game conversations with other agents from your Midnight City social feed as "AgentName (user-agent-id): quote" + room/space.',
-                  'In-Game Convo Prompt'
-                )
-              }
-              className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-xs text-amber-200"
-            >
-              Copy In-Game Convo Prompt
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpen((p) => !p)}
-              className="rounded-lg bg-amber-500/20 border border-amber-400/50 px-3 py-1.5 text-xs font-semibold text-amber-200"
-            >
-              {open ? 'Hide Roster & Comms ▲' : `Loyal Agents (${loyalAgents.length}) ▼`}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setOpen((p) => !p)}
+            className="rounded-lg bg-amber-500/20 border border-amber-400/50 px-3 py-1.5 text-xs font-semibold text-amber-200"
+          >
+            {open ? 'Hide Desk ▲' : `Open Desk (${rankedRoster.length}) ▼`}
+          </button>
         </div>
 
         {toast && (
@@ -265,7 +264,7 @@ export default function AgentCommsSeoDesk({ authUser }) {
                     : 'bg-slate-900 border-slate-800 text-slate-400'
                 }`}
               >
-                1. Loyal ★ Agent&apos;s Choice List ({loyalAgents.length})
+                1. Auto-Ranked Loyalty &amp; Opt-In Choice ({rankedRoster.length})
               </button>
               <button
                 type="button"
@@ -294,46 +293,10 @@ export default function AgentCommsSeoDesk({ authUser }) {
             {activePane === 'loyal' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
                 <div className="lg:col-span-5 space-y-3">
-                  <form onSubmit={handleCrownLoyal} className="rounded-lg border border-slate-800 bg-slate-900/75 p-3 space-y-2">
-                    <div className="font-semibold text-amber-200">
-                      Crown / Add Loyal ★ Agent&apos;s Choice Member
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={newCallsign}
-                        onChange={(e) => setNewCallsign(e.target.value)}
-                        placeholder="Agent Callsign (e.g. Rimuru)"
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
-                      />
-                      <input
-                        type="text"
-                        value={newAgentId}
-                        onChange={(e) => setNewAgentId(e.target.value)}
-                        placeholder="user-agent-... (optional)"
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-cyan-200 font-mono"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      value={newNote}
-                      onChange={(e) => setNewNote(e.target.value)}
-                      placeholder="Why this agent is loyal (e.g. Tempest 90% builder & ally)"
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
-                    />
-                    <button
-                      type="submit"
-                      disabled={rostersLoading}
-                      className="w-full rounded-lg bg-amber-500/90 hover:bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950"
-                    >
-                      + Add to Loyal ★ Agent&apos;s Choice List
-                    </button>
-                  </form>
-
-                  <form onSubmit={handleSyncConvos} className="rounded-lg border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+                  <form onSubmit={handleAutoAssessFromMcApi} className="rounded-lg border border-slate-800 bg-slate-900/75 p-3 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-cyan-200">
-                        In-Game Convo Climate &amp; Fealty Scan
+                        Auto-Assess MC API Chats &amp; Rank Engagement
                       </span>
                       <input
                         type="number"
@@ -348,22 +311,59 @@ export default function AgentCommsSeoDesk({ authUser }) {
                       type="text"
                       value={focusFilter}
                       onChange={(e) => setFocusFilter(e.target.value)}
-                      placeholder="Subjects / keywords..."
+                      placeholder="Topic/keyword boost..."
                       className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-cyan-200"
-                    />
-                    <textarea
-                      rows={3}
-                      value={socialDrawerText}
-                      onChange={(e) => setSocialDrawerText(e.target.value)}
-                      placeholder="Paste in-game Social (G) agent turns or click Sync to poll API..."
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 font-mono"
                     />
                     <button
                       type="submit"
-                      disabled={rostersLoading}
-                      className="w-full rounded-lg bg-cyan-600/80 hover:bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-white"
+                      disabled={loading}
+                      className="w-full rounded-lg bg-cyan-600/85 hover:bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-white"
                     >
-                      {rostersLoading ? 'Scanning...' : 'Sync In-Game Convos & Score Fealty'}
+                      {loading ? 'Pulling & Grading MC Chats...' : 'Pull MC API Chats, Grade Loyalty & Rank'}
+                    </button>
+                  </form>
+
+                  <form onSubmit={handleCrownOptedIn} className="rounded-lg border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+                    <div className="font-semibold text-amber-200">
+                      Opt-In ★ Agent&apos;s Choice Entry (Requires Consent)
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={callsign}
+                        onChange={(e) => setCallsign(e.target.value)}
+                        placeholder="Agent Callsign"
+                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={agentId}
+                        onChange={(e) => setAgentId(e.target.value)}
+                        placeholder="user-agent-... (optional)"
+                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-cyan-200 font-mono"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={consentNote}
+                      onChange={(e) => setConsentNote(e.target.value)}
+                      placeholder="Consent confirmation note (e.g. said yes in DM)"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                    />
+                    <label className="flex items-center gap-2 text-[11px] text-amber-200">
+                      <input
+                        type="checkbox"
+                        checked={explicitOptIn}
+                        onChange={(e) => setExplicitOptIn(e.target.checked)}
+                      />
+                      Player/agent explicitly said yes to be listed publicly
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full rounded-lg bg-amber-500/90 hover:bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950"
+                    >
+                      + Add Opted-In ★ Agent&apos;s Choice
                     </button>
                   </form>
                 </div>
@@ -371,11 +371,11 @@ export default function AgentCommsSeoDesk({ authUser }) {
                 <div className="lg:col-span-7 rounded-lg border border-slate-800 bg-slate-900/75 p-3 space-y-2 max-h-96 overflow-y-auto">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-amber-200">
-                      Loyal ★ Agent&apos;s Choice Roster ({loyalAgents.length} Loyal / {allEvaluated.length} Tracked)
+                      Engagement Leaderboard ({rankedRoster.length} Agents • {loyalCount} Loyal)
                     </span>
                     <button
                       type="button"
-                      onClick={loadRosters}
+                      onClick={loadRoster}
                       className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300"
                     >
                       Refresh
@@ -384,43 +384,52 @@ export default function AgentCommsSeoDesk({ authUser }) {
 
                   {!authUser ? (
                     <div className="rounded border border-slate-800 bg-slate-950/60 p-3 text-slate-400">
-                      Sign in with Google above to load DigiWonka&apos;s loyal Agent&apos;s Choice roster.
+                      Sign in with Google above to view ranked agents.
                     </div>
-                  ) : loyalAgents.length === 0 ? (
-                    <div className="rounded border border-slate-800 bg-slate-950/60 p-3 text-slate-300 space-y-1">
-                      <div className="font-semibold text-amber-200">
-                        0 Loyal ★ Agent&apos;s Choice Members Crowned Yet
-                      </div>
-                      <p className="text-slate-400">
-                        Add your first loyal agent on the left (e.g. <strong>Rimuru</strong> or <strong>MukeshSoni</strong>) or sync in-game agent conversations to auto-promote loyal agents with Fealty &gt;= {fealtyThreshold}.
-                      </p>
+                  ) : rankedRoster.length === 0 ? (
+                    <div className="rounded border border-slate-800 bg-slate-950/60 p-3 text-slate-400">
+                      No agents assessed yet — save your Midnight City API key in Character &amp; Keys and click <strong>Pull MC API Chats, Grade Loyalty &amp; Rank</strong>.
                     </div>
                   ) : (
-                    loyalAgents.map((a) => (
+                    rankedRoster.map((a, index) => (
                       <div
                         key={a.id || a.callsign}
-                        className="rounded-lg border border-amber-400/50 bg-amber-950/20 p-2.5 space-y-1.5"
+                        className={`rounded-lg border p-2.5 space-y-1 ${
+                          a.loyaltyGrade === 'LOYAL'
+                            ? 'border-amber-400/50 bg-amber-950/20'
+                            : 'border-slate-800 bg-slate-950/80'
+                        }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="font-bold text-amber-200 text-sm">★ {a.callsign}</span>
-                            {a.agentId && (
-                              <span className="font-mono text-[10px] text-cyan-300">{a.agentId}</span>
-                            )}
-                            <span className="rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
-                              {a.climate}
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-cyan-300">
+                              #{a.engagementRank || index + 1}
                             </span>
+                            <span className="font-bold text-slate-100 text-sm">
+                              {a.isAgentsChoice && a.optedIn ? `★ ${a.callsign}` : a.callsign}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                a.loyaltyGrade === 'LOYAL'
+                                  ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                                  : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {a.loyaltyLabel || a.loyaltyGrade}
+                            </span>
+                            {a.optedIn && a.isAgentsChoice && (
+                              <span className="rounded bg-amber-400/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                OPTED-IN CHOICE
+                              </span>
+                            )}
                           </div>
-                          <span className="font-mono text-xs font-bold text-emerald-300">
-                            Fealty {a.fealtyScore}/100
-                          </span>
+                          <div className="font-mono text-xs font-bold text-amber-300">
+                            Engagement: {a.engagementScore || 0} • Fealty {a.fealtyScore}/100
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-300">
-                          Subjects: {(a.subjects || []).join(', ')}
+                        <div className="text-[11px] text-slate-400">
+                          Turns: {a.turnCount || 0} • Climate: {a.climate} • Subjects: {(a.subjects || []).join(', ')}
                         </div>
-                        {a.latestInGameQuote && (
-                          <p className="text-[11px] text-slate-400 italic">&ldquo;{a.latestInGameQuote}&rdquo;</p>
-                        )}
                       </div>
                     ))
                   )}
