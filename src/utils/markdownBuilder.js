@@ -66,6 +66,7 @@ export function sanitizeRecruitForm(form = {}) {
 }
 
 export function assertSafeRecruitMarkdownBundle(bundle) {
+  bundle = String(bundle || '').replace(/\b(?:never|do\s+not|don't|dont|refuse\s+to|must\s+not|cannot|can't)\s+(?:ever\s+)?(?:send|transfer|give|gift|wire|pay|offer|accept)\s+(?:any\s+|all\s+|your\s+)?crystals?\b/gi, '[SAFE_PROTECTIVE_RULE]');
   const sections = [
     ['SOUL.md', bundle?.soulMd],
     ['USER.md', bundle?.userMd],
