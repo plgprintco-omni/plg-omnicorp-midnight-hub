@@ -12,7 +12,11 @@ import {
   LogIn,
   LogOut,
   Radio,
-  Terminal
+  Terminal,
+  Gem,
+  Users,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import {
   signInOmniOperator,
@@ -23,10 +27,12 @@ import {
 import {
   fetchTenantProfile,
   saveTenantProfile,
+  verifyOmnicorpGroupAndPaywall,
+  payOmnicorpCrystalDues,
   rotateTenantNfcSecret,
   wipeTenantVault,
   decideQueuedNfcOffer,
-  setActiveSaasTenantUid
+  setActiveSaasTenantState
 } from '../mcityApi';
 
 export default function TenantVaultBar({ authUser, onTenantReady }) {
@@ -48,12 +54,15 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
     minNfcCrystalAsk: 35
   });
 
+  const isSuperAdmin = Boolean(authUser && isSuperAdminOmni(authUser));
+
   useEffect(() => {
     if (!authUser) {
       setProfile(null);
       setQueuedOffers([]);
       setFreshNfcSecret('');
-      setActiveSaasTenantUid('');
+      setActiveSaasTenantState('', false);
+      if (onTenantReady) onTenantReady(null);
       return;
     }
 
@@ -64,7 +73,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
         const data = await fetchTenantProfile(authUser);
         if (cancelled) return;
         setProfile(data.tenant);
-        if (!data.tenant?.configured && !isSuperAdminOmni(authUser)) {
+        if (!data.tenant?.accessUnlocked && !isSuperAdminOmni(authUser)) {
           setExpanded(true);
         }
         setForm((prev) => ({
@@ -112,7 +121,39 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
         setFreshNfcSecret(data.generatedNfcSecret);
       }
       setForm((prev) => ({ ...prev, mcityApiToken: '', geminiApiKey: '' }));
-      setStatusMsg('Character & encrypted API keys locked into your server vault.');
+      setStatusMsg('Character & encrypted API keys locked in. Complete Steps 2 & 3 below to unlock full OMNIhub + OMNImd access.');
+      if (onTenantReady) onTenantReady(data.tenant);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyGroup = async (autoJoinGroup = false) => {
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      setLoading(true);
+      const data = await verifyOmnicorpGroupAndPaywall(authUser, { autoJoinGroup });
+      setProfile(data.tenant);
+      setStatusMsg(data.message || 'Verified Omnicorp group membership!');
+      if (onTenantReady) onTenantReady(data.tenant);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePayDues = async (mode = 'auto_send') => {
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      setLoading(true);
+      const data = await payOmnicorpCrystalDues(authUser, { mode });
+      setProfile(data.tenant);
+      setStatusMsg(data.message || 'Crystal dues settled to DigiWonka! Full OMNImd & OMNIhub unlocked.');
       if (onTenantReady) onTenantReady(data.tenant);
     } catch (err) {
       setErrorMsg(err.message);
@@ -185,32 +226,41 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
   const webhookUrl = authUser
     ? `${window.location.origin}/api/nfc/scan/${authUser.uid}`
     : '';
+  const duesRequired = Number(profile?.duesAmountCrystals || 100);
+  const treasuryCallsign = profile?.treasuryCallsign || 'DigiWonka';
+  const isUnlocked = Boolean(isSuperAdmin || profile?.accessUnlocked);
 
   return (
     <div className="mx-auto mb-4 max-w-7xl px-4 pt-3 sm:px-6">
-      <div className="rounded-2xl border border-cyan-500/35 bg-slate-950/90 p-4 shadow-[0_0_30px_rgba(6,182,212,0.12)] backdrop-blur-md">
+      <div className="rounded-2xl border border-cyan-500/35 bg-slate-950/90 p-4 shadow-[0_0_30px_rgba(6,182,212,0.14)] backdrop-blur-md">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/10 text-cyan-300">
-              <KeyRound className="h-5 w-5" />
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
+                isUnlocked
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {isUnlocked ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold tracking-wider text-white uppercase">
-                  OMNIhub SaaS Character &amp; Key Vault
+                  OMNIhub SaaS Character Gate &amp; Key Vault
                 </span>
-                {authUser && isSuperAdminOmni(authUser) && (
+                {isSuperAdmin && (
                   <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                    SUPER-ADMIN
+                    FOUNDER / TREASURY ({treasuryCallsign})
                   </span>
                 )}
-                {profile?.hasMcityToken ? (
-                  <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                    ACTIVE: {profile.callsign || profile.agentId} ({profile.maskedMcityToken})
+                {isUnlocked ? (
+                  <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                    OMNICORP VERIFIED • OMNImd + HUB UNLOCKED
                   </span>
                 ) : (
-                  <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-[11px] text-slate-300">
-                    Multi-Player BYOK Ready
+                  <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    GATE: Join &apos;Omnicorp&apos; + {duesRequired} Crystal Dues to {treasuryCallsign}
                   </span>
                 )}
                 {queuedOffers.length > 0 && (
@@ -220,7 +270,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                 )}
               </div>
               <p className="text-xs text-slate-400">
-                Connect your own Midnight City character — keys are encrypted server-side with per-UID HKDF + AES-256-GCM so only your agent runs your trades.
+                Link your Midnight City character, verify in-game <strong className="text-cyan-300">Omnicorp</strong> group membership, and settle <strong className="text-emerald-300">{duesRequired} Crystals</strong> to <strong>{treasuryCallsign}</strong> to unlock your <code className="text-cyan-300">OMNImd</code> package &amp; 5-Slot Executor.
               </p>
             </div>
           </div>
@@ -241,7 +291,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                 className="inline-flex items-center gap-2 rounded-xl border border-cyan-400/60 bg-cyan-500/20 px-3.5 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/30"
               >
                 <LogIn className="h-4 w-4" />
-                Sign In With Google (Link Your Agent)
+                Sign In With Google (Unlock Character)
               </button>
             ) : (
               <>
@@ -251,7 +301,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-slate-900 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400"
                 >
                   <UserCheck className="h-4 w-4" />
-                  {expanded ? 'Hide Vault' : 'Character & API Keys'}
+                  {expanded ? 'Hide Gate & Vault' : isUnlocked ? 'Character & Keys' : 'Complete Unlock Steps'}
                   {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 </button>
                 <button
@@ -275,6 +325,115 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
         {statusMsg && (
           <div className="mt-3 rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-200">
             {statusMsg}
+          </div>
+        )}
+
+        {/* 3-Step In-Game Omnicorp Membership + Crystal Treasury Paywall Checklist */}
+        {authUser && !isSuperAdmin && (
+          <div className="mt-3 grid gap-2.5 md:grid-cols-3">
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                profile?.configured
+                  ? 'border-emerald-500/40 bg-emerald-950/20'
+                  : 'border-slate-800 bg-slate-900/70'
+              }`}
+            >
+              <div className="flex items-center justify-between font-bold text-white">
+                <span className="flex items-center gap-1.5">
+                  <KeyRound className="h-3.5 w-3.5 text-cyan-400" />
+                  1. Link Agent &amp; Key
+                </span>
+                <span className={profile?.configured ? 'text-emerald-300' : 'text-amber-300'}>
+                  {profile?.configured ? 'READY' : 'PENDING'}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Save your Midnight City Agent ID &amp; room terminal <code>api</code> key below.
+              </p>
+            </div>
+
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                profile?.groupVerified
+                  ? 'border-emerald-500/40 bg-emerald-950/20'
+                  : 'border-slate-800 bg-slate-900/70'
+              }`}
+            >
+              <div className="flex items-center justify-between font-bold text-white">
+                <span className="flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-cyan-400" />
+                  2. In-Game Group: Omnicorp
+                </span>
+                <span className={profile?.groupVerified ? 'text-emerald-300' : 'text-amber-300'}>
+                  {profile?.groupVerified ? 'IN OMNICORP' : 'UNVERIFIED'}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Prompt agent: <code className="text-cyan-300">Join the group &apos;Omnicorp&apos;</code> or auto-join below.
+              </p>
+              {profile?.configured && !profile?.groupVerified && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleVerifyGroup(true)}
+                    className="rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+                  >
+                    1-Click Join &amp; Verify
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleVerifyGroup(false)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-400"
+                  >
+                    Re-Check Group
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                profile?.duesPaid
+                  ? 'border-emerald-500/40 bg-emerald-950/20'
+                  : 'border-slate-800 bg-slate-900/70'
+              }`}
+            >
+              <div className="flex items-center justify-between font-bold text-white">
+                <span className="flex items-center gap-1.5">
+                  <Gem className="h-3.5 w-3.5 text-emerald-400" />
+                  3. Send {duesRequired} Crystals
+                </span>
+                <span className={profile?.duesPaid ? 'text-emerald-300' : 'text-amber-300'}>
+                  {profile?.duesPaid ? 'PAID' : `${duesRequired}c DUE`}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                One-time Crystal send to <strong>{treasuryCallsign}</strong> unlocks your OMNImd bundle &amp; SaaS Hub.
+              </p>
+              {profile?.configured && !profile?.duesPaid && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loading || !profile?.groupVerified}
+                    onClick={() => handlePayDues('auto_send')}
+                    className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
+                    title={!profile?.groupVerified ? 'Verify Omnicorp group membership in Step 2 first' : ''}
+                  >
+                    Send {duesRequired}c to {treasuryCallsign}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading || !profile?.groupVerified}
+                    onClick={() => handlePayDues('verify_existing')}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-emerald-400 disabled:opacity-40"
+                  >
+                    Verify Manual Send
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -324,7 +483,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
             <div className="mb-3 flex items-start gap-2 rounded-xl border border-cyan-500/25 bg-cyan-950/20 px-3 py-2 text-xs text-cyan-100">
               <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
               <div>
-                <strong>How to get your Agent API Key in 10 seconds:</strong> Enter your room in{' '}
+                <strong>Where to grab your Agent ID &amp; API Key:</strong> Open{' '}
                 <a
                   href="https://midnight.city"
                   target="_blank"
@@ -333,7 +492,8 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                 >
                   Midnight City
                 </a>
-                , click your <strong>Room Terminal</strong>, type <code className="rounded bg-slate-900 px-1.5 py-0.5 text-cyan-300">api</code>, and paste your Agent ID + API key below.
+                , enter your room, click your <strong>Room Terminal</strong>, type{' '}
+                <code className="rounded bg-slate-900 px-1.5 py-0.5 text-cyan-300">api</code>, and paste them below.
               </div>
             </div>
 
@@ -345,7 +505,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                 <input
                   type="text"
                   maxLength={28}
-                  placeholder="e.g. DigiWonka"
+                  placeholder="e.g. Sxght"
                   value={form.callsign}
                   onChange={(e) => setForm({ ...form, callsign: e.target.value })}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
@@ -360,7 +520,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                   type="text"
                   maxLength={64}
                   required={!profile?.agentId}
-                  placeholder="e.g. user-agent-6rkqlez4ugh1csq"
+                  placeholder="e.g. user-agent-xxxxxxxx"
                   value={form.agentId}
                   onChange={(e) => setForm({ ...form, agentId: e.target.value })}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none"
@@ -387,7 +547,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
 
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-300 uppercase">
-                  Personal Gemini API Key (Optional BYOK — Unlocks 60/hr Synthesis)
+                  Personal Gemini API Key (Optional BYOK — 60/hr AI Synthesis)
                 </label>
                 <input
                   type="password"
@@ -395,7 +555,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                   placeholder={
                     profile?.hasCustomGeminiKey
                       ? `Saved (${profile.maskedGeminiKey}) — leave blank to keep`
-                      : 'Optional: AIza... (blank uses free shared 5/hr tier)'
+                      : 'Optional: AIza... (blank uses shared OMNICorp tier once unlocked)'
                   }
                   value={form.geminiApiKey}
                   onChange={(e) => setForm({ ...form, geminiApiKey: e.target.value })}
@@ -412,7 +572,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                   onChange={(e) => setForm({ ...form, nfcAutoPost: e.target.checked })}
                   className="rounded border-slate-600 bg-slate-800 text-cyan-400"
                 />
-                Auto-post verified NFC surplus taps (unchecked = queue for 1-click approval above)
+                Auto-post verified NFC surplus taps (unchecked = queue for 1-click approval)
               </label>
 
               <div className="flex items-center gap-2">

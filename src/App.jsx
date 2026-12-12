@@ -59,9 +59,9 @@ import {
   fetchAgentTradeOffers,
   submitAgentTradeAction,
   sendCloudNfcTap,
-  connectTradeOffersWebSocket
-} from './mcityApi';
+  connectTradeOffersWebSocket, isSaasAccessUnlocked } from './mcityApi';
 import TenantVaultBar from './components/TenantVaultBar';
+import NightCasinoManager from './components/NightCasinoManager';
 
 function parseCsvRow(line) {
   const cols = [];
@@ -88,7 +88,7 @@ function parseCsvRow(line) {
 }
 
 function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
+  const blob = (authUser?.email?.toLowerCase() !== OMNI_ADMIN_EMAIL.toLowerCase() && !isSaasAccessUnlocked() ? (() => { alert('Omnicorp Access Gate: Join the Omnicorp group in Midnight City and settle Crystal dues to DigiWonka in the top Vault bar to download OMNImd files.'); throw new Error('Paywall locked'); })() : null) || new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -851,6 +851,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           })}
         </div>
       </header>
+      <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.accessUnlocked) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
+      <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
       <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.configured) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">

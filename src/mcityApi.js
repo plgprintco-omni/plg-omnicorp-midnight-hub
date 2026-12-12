@@ -1,7 +1,13 @@
 let activeSaasTenantUid = '';
+let activeTenantAccessUnlocked = false;
 
-export function setActiveSaasTenantUid(uid = '') {
+export function setActiveSaasTenantState(uid = '', unlocked = false) {
   activeSaasTenantUid = String(uid || '').trim();
+  activeTenantAccessUnlocked = Boolean(unlocked);
+}
+
+export function isSaasAccessUnlocked() {
+  return activeTenantAccessUnlocked;
 }
 
 export async function checkBackendHealth() {
@@ -20,7 +26,10 @@ export async function fetchTenantProfile(authUser) {
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `Tenant profile HTTP ${res.status}`);
   }
-  setActiveSaasTenantUid(data.tenant?.hasNfcSecret ? authUser.uid : '');
+  setActiveSaasTenantState(
+    data.tenant?.hasNfcSecret ? authUser.uid : '',
+    Boolean(data.tenant?.accessUnlocked)
+  );
   return data;
 }
 
@@ -39,7 +48,54 @@ export async function saveTenantProfile(authUser, payload) {
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `Save tenant profile HTTP ${res.status}`);
   }
-  setActiveSaasTenantUid(data.tenant?.hasNfcSecret ? authUser.uid : '');
+  setActiveSaasTenantState(
+    data.tenant?.hasNfcSecret ? authUser.uid : '',
+    Boolean(data.tenant?.accessUnlocked)
+  );
+  return data;
+}
+
+export async function verifyOmnicorpGroupAndPaywall(authUser, { autoJoinGroup = false } = {}) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/verify-membership', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ autoJoinGroup })
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Group verification HTTP ${res.status}`);
+  }
+  setActiveSaasTenantState(
+    data.tenant?.hasNfcSecret ? authUser.uid : '',
+    Boolean(data.tenant?.accessUnlocked)
+  );
+  return data;
+}
+
+export async function payOmnicorpCrystalDues(authUser, { mode = 'auto_send' } = {}) {
+  if (!authUser) throw new Error('Sign in with Google first.');
+  const token = await authUser.getIdToken();
+  const res = await fetch('/api/tenant/pay-dues', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ mode })
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Crystal dues settlement HTTP ${res.status}`);
+  }
+  setActiveSaasTenantState(
+    data.tenant?.hasNfcSecret ? authUser.uid : '',
+    Boolean(data.tenant?.accessUnlocked)
+  );
   return data;
 }
 
@@ -54,7 +110,7 @@ export async function rotateTenantNfcSecret(authUser) {
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `Rotate NFC secret HTTP ${res.status}`);
   }
-  setActiveSaasTenantUid(authUser.uid);
+  setActiveSaasTenantState(authUser.uid, Boolean(data.tenant?.accessUnlocked));
   return data;
 }
 
@@ -69,7 +125,7 @@ export async function wipeTenantVault(authUser) {
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `Wipe tenant vault HTTP ${res.status}`);
   }
-  setActiveSaasTenantUid('');
+  setActiveSaasTenantState('', false);
   return data;
 }
 

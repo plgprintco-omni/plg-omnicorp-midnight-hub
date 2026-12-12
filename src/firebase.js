@@ -67,8 +67,6 @@ export function isSuperAdminOmni(user) {
   );
 }
 
-// Unlocks SaaS character trade controls for any verified Google operator;
-// server routes isolate all agent actions strictly to request.auth.uid's encrypted vault.
 export function isAuthorizedOmniAdmin(user) {
   return isVerifiedGoogleOperator(user);
 }
@@ -87,21 +85,16 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
   if (!auth) {
     throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
   }
-  if (auth.currentUser) {
+  if (auth.currentUser && !auth.currentUser.isAnonymous) {
     return auth.currentUser.getIdToken();
   }
-  try {
+  if (!allowInteractiveFallback) {
+    if (auth.currentUser) return auth.currentUser.getIdToken();
     const anonCred = await signInAnonymously(auth);
-    return await anonCred.user.getIdToken();
-  } catch {
-    if (!allowInteractiveFallback || !googleProvider) {
-      throw new Error(
-        'Enable Anonymous Sign-In in Firebase Console -> Authentication, or sign in with Google first.'
-      );
-    }
-    const googleCred = await signInWithPopup(auth, googleProvider);
-    return await googleCred.user.getIdToken();
+    return anonCred.user.getIdToken();
   }
+  const googleCred = await signInWithPopup(auth, googleProvider);
+  return googleCred.user.getIdToken();
 }
 
 export async function signInOmniOperator() {

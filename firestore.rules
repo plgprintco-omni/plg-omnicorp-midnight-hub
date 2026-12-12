@@ -43,7 +43,7 @@ service cloud.firestore {
         && (!('techStack' in data) || (data.techStack is string && data.techStack.size() <= 140));
     }
 
-    // Encrypted SaaS tenant vault doc: strictly Cloud Functions Admin SDK only
+    // Encrypted SaaS tenant root doc + paywall status: strictly Cloud Functions Admin SDK only
     match /omni_saas_tenants/{uid} {
       allow read, write: if false;
 
@@ -63,7 +63,11 @@ service cloud.firestore {
       }
     }
 
-    // Global OMNICorp Recruit Roster (Super-Admin only)
+    match /omnicorp_dues_ledger/{txId} {
+      allow read: if isVerifiedGoogleAdmin();
+      allow write: if false;
+    }
+
     match /omnicorp_recruits/{recruitId} {
       allow create: if isValidRecruitCreate();
       allow read, update, delete: if isVerifiedGoogleAdmin();
