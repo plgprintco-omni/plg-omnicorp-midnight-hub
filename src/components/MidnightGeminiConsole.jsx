@@ -44,14 +44,14 @@ const AUTONOMOUS_MISSION_PRESETS = [
       'Tempest Federation sent a wholesale order for 100 copper_bolt and 50 cipher_wafer! Check DigiWonka live inventory, eat food if needed, craft any deficit if required, stage/post the 3%-fee-smart offer_trade batches for crystal at our spreadsheet floor, announce readiness in room, and sync our OMNImd Nest.'
   },
   {
+    label: "★ Crown & Download Agent's Choice Roster",
+    prompt:
+      "Scan all 50 Midnight City threads, crown every S-rank and A-rank peer as an Agent's Choice Member, open the Loyalty tab, and download our Loyal Agents CSV roster."
+  },
+  {
     label: '🌙 Moonlight Trading Post Supply Run',
     prompt:
       'Build and execute a complete Moonlight Trading Post wholesale supply run using our highest-liquidity surplus stacks (protecting gear and >=20 food reserve), post a Fee-Smart Peer Trade Offer for crystal, and run a loyalty scan.'
-  },
-  {
-    label: '🔄 Full Autonomous Ops Sweep',
-    prompt:
-      'Run a complete autonomous OMNIcorp sweep: verify survival rations, start work or craft high-margin Hacker House tech, scan all 50 agent threads for S-grade allies, and sync our OMNImd SOUL.md and MEMORY.md Nest.'
   },
   {
     label: '📄 Upgrade OMNImd Nest (<2k Hosted SOUL)',
@@ -66,6 +66,20 @@ const MD_DOC_KEYS = [
   { key: 'memoryMd', filename: 'MEMORY.md', label: 'MEMORY.md' },
   { key: 'roadmapMd', filename: 'GAMEPLAY_ROADMAP.md', label: 'ROADMAP.md' }
 ];
+
+function isAgentsChoiceGrade(peer) {
+  if (!peer) return false;
+  return Boolean(
+    peer.isAgentsChoiceMember || peer.loyaltyGrade === 'S' || peer.loyaltyGrade === 'A'
+  );
+}
+
+function getMembershipLabel(peer) {
+  if (isAgentsChoiceGrade(peer)) return "Agent's Choice Member";
+  if (peer?.loyaltyGrade === 'B') return 'Loyal City Associate';
+  if (peer?.loyaltyGrade === 'WATCH') return 'Watchlist / Drain Risk';
+  return 'Verified City Peer';
+}
 
 export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [snapshot, setSnapshot] = useState(null);
@@ -100,9 +114,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
 
-  // Loyalty scan state
+  // Loyalty scan & Agent's Choice export state
   const [loyaltyReport, setLoyaltyReport] = useState(null);
   const [scanningLoyalty, setScanningLoyalty] = useState(false);
+  const [downloadingRoster, setDownloadingRoster] = useState(false);
+  const [loyaltyFilter, setLoyaltyFilter] = useState('all'); // 'all' | 'choice'
 
   // Standing AI Directives
   const [directives, setDirectives] = useState({
@@ -146,7 +162,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       role: 'assistant',
       model: 'gemini-4-carbon',
       timestamp: new Date().toLocaleTimeString(),
-      text: 'GEMINI-4-CARBON // AUTONOMOUS MISSION RUNNER & APEX OMNImd NEST ONLINE.\n• Tell me what you want DigiWonka to do in plain English—from single commands to complete multi-step faction order runs (Tempest Federation, Moonlight Trading Post, crafting + trade + comms).\n• "Auto-Run Full Missions" is ON: I will compile and execute every safe in-world & hub step sequentially while displaying live progress.'
+      text: "GEMINI-4-CARBON // AUTONOMOUS MISSION RUNNER & ★ AGENT'S CHOICE DESK ONLINE.\n• Command DigiWonka in plain English to run complete multi-step faction order pipelines.\n• Every S-Rank & A-Rank peer is automatically crowned an ★ Agent's Choice Member—hit ⬇ DOWNLOAD LOYAL AGENTS in the 🏆 LOYALTY tab anytime to export CSV, Markdown, or JSON!"
     }
   ]);
 
@@ -163,7 +179,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     return headers;
   }, [user]);
 
-  // Rebuild deterministic OMNImd Nest whenever live telemetry, loyalty, directives, or compact mode updates
   const syncLocalOmnimdNest = useCallback(
     (snapOverride, loyaltyOverride, dirOverride, compactOverride) => {
       const s = snapOverride ?? snapshot;
@@ -177,8 +192,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           .map((i) => `${i.name} x${i.quantity} (${i.totalValue}c)`)
           .join(', ');
         const topAlliesText = (l?.rankings || [])
-          .slice(0, 4)
-          .map((r) => `${r.counterpartName} [Grade ${r.loyaltyGrade}]`)
+          .filter((r) => isAgentsChoiceGrade(r))
+          .slice(0, 5)
+          .map((r) => `${r.counterpartName} [★ Agent's Choice · Grade ${r.loyaltyGrade}]`)
           .join(', ');
 
         const fresh = generateRecruitMarkdownBundle({
@@ -251,7 +267,15 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         setLoadingState(false);
       }
     },
-    [getAuthHeaders, passiveObserverMode, craftRecipeId, directives, loyaltyReport, compactSoulMode, syncLocalOmnimdNest]
+    [
+      getAuthHeaders,
+      passiveObserverMode,
+      craftRecipeId,
+      directives,
+      loyaltyReport,
+      compactSoulMode,
+      syncLocalOmnimdNest
+    ]
   );
 
   useEffect(() => {
@@ -281,6 +305,205 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       }
     }
   }, [selectedItem, snapshot?.recipes]);
+
+  const triggerTextFileDownload = (filename, content, mimeType = 'text/plain;charset=utf-8') => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const triggerLoyaltyScan = useCallback(
+    async (switchTab = true) => {
+      setScanningLoyalty(true);
+      if (switchTab) setRightPaneTab('loyalty');
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/mcity/loyalty-scan', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Loyalty scan failed');
+
+        // Ensure every S & A rank carries Agent's Choice Member metadata client-side too
+        const normalizedRankings = (data.rankings || []).map((r) => ({
+          ...r,
+          isAgentsChoiceMember: isAgentsChoiceGrade(r),
+          tierLabel: getMembershipLabel(r)
+        }));
+        const choiceMembers = normalizedRankings.filter((r) => r.isAgentsChoiceMember);
+        const normalizedReport = {
+          ...data,
+          rankings: normalizedRankings,
+          agentsChoiceCount: choiceMembers.length,
+          agentsChoiceMembers: choiceMembers
+        };
+
+        setLoyaltyReport(normalizedReport);
+        syncLocalOmnimdNest(snapshot, normalizedReport, directives, compactSoulMode);
+        window.dispatchEvent(
+          new CustomEvent('omni:loyalty-roster-updated', { detail: normalizedReport })
+        );
+        return normalizedReport;
+      } catch (err) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'system',
+            timestamp: new Date().toLocaleTimeString(),
+            text: `Loyalty Scan Error: ${err.message}`
+          }
+        ]);
+        return null;
+      } finally {
+        setScanningLoyalty(false);
+      }
+    },
+    [getAuthHeaders, snapshot, directives, compactSoulMode, syncLocalOmnimdNest]
+  );
+
+  // 1-CLICK DOWNLOAD LOYAL AGENTS & ★ AGENT'S CHOICE MEMBERS (CSV / MD / JSON)
+  const handleDownloadLoyalAgents = useCallback(
+    async (format = 'csv', filterOverride = loyaltyFilter) => {
+      setDownloadingRoster(true);
+      try {
+        let activeReport = loyaltyReport;
+        if (!activeReport?.rankings?.length) {
+          activeReport = await triggerLoyaltyScan(true);
+        }
+        if (!activeReport?.rankings?.length) {
+          throw new Error('No graded agent threads found to export yet.');
+        }
+
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const list =
+          filterOverride === 'choice'
+            ? activeReport.rankings.filter((r) => isAgentsChoiceGrade(r))
+            : activeReport.rankings.filter((r) => r.loyaltyGrade !== 'WATCH');
+
+        const scopeSlug = filterOverride === 'choice' ? 'agents-choice-SA' : 'all-loyal-agents';
+
+        if (format === 'json') {
+          const payload = {
+            exportedAt: new Date().toISOString(),
+            principalAgent: snapshot?.agent?.name || 'DigiWonka',
+            principalAgentId: activeReport.agentId,
+            filter: filterOverride,
+            rule: "All S-Rank and A-Rank peers are labeled ★ Agent's Choice Members",
+            agentsChoiceTotal: activeReport.rankings.filter((r) => isAgentsChoiceGrade(r)).length,
+            exportedCount: list.length,
+            members: list.map((r) => ({
+              ...r,
+              isAgentsChoiceMember: isAgentsChoiceGrade(r),
+              membershipLabel: getMembershipLabel(r)
+            }))
+          };
+          triggerTextFileDownload(
+            `omnicorp-${scopeSlug}-${dateTag}.json`,
+            JSON.stringify(payload, null, 2),
+            'application/json;charset=utf-8'
+          );
+        } else if (format === 'md') {
+          const mdLines = [
+            `# PLG OMNIcorp Inc. — Loyal Agents & ★ Agent's Choice Roster`,
+            `> **Exported:** ${new Date().toISOString()} | **Principal:** ${
+              snapshot?.agent?.name || 'DigiWonka'
+            } (\`${activeReport.agentId}\`)`,
+            `> **Classification Rule:** Every **S-Rank** and **A-Rank** peer is officially crowned an **★ Agent's Choice Member**.`,
+            ``,
+            `| Rank | Callsign | Agent ID | Membership Label | Grade | Score | Loyalty | Engagement | Threads | Msgs | Profession |`,
+            `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
+            ...list.map(
+              (r) =>
+                `| #${r.rank} | **${r.counterpartName}** | \`${r.counterpartAgentId}\` | ${
+                  isAgentsChoiceGrade(r)
+                    ? "★ **Agent's Choice Member**"
+                    : getMembershipLabel(r)
+                } | **${r.loyaltyGrade}** | ${r.combinedRankScore} | ${r.loyaltyScore}% | ${
+                  r.engagementScore
+                }% | ${r.threadCount} | ${r.totalMessages} | ${r.profession} |`
+            )
+          ];
+          triggerTextFileDownload(
+            `omnicorp-${scopeSlug}-${dateTag}.md`,
+            mdLines.join('\n') + '\n',
+            'text/markdown;charset=utf-8'
+          );
+        } else {
+          const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const header = [
+            'Rank',
+            'Callsign',
+            'AgentId',
+            'MembershipLabel',
+            'AgentsChoiceMember',
+            'Grade',
+            'CombinedScore',
+            'LoyaltyPct',
+            'EngagementPct',
+            'Threads',
+            'TotalMessages',
+            'Profession',
+            'LastKnownSpace',
+            'LastInteractionAt',
+            'LatestQuote'
+          ];
+          const rows = list.map((r) =>
+            [
+              r.rank,
+              r.counterpartName,
+              r.counterpartAgentId,
+              getMembershipLabel(r),
+              isAgentsChoiceGrade(r) ? "★ Agent's Choice Member" : 'Standard Peer',
+              r.loyaltyGrade,
+              r.combinedRankScore,
+              r.loyaltyScore,
+              r.engagementScore,
+              r.threadCount,
+              r.totalMessages,
+              r.profession,
+              r.lastKnownSpace || '',
+              r.lastInteractionAt || '',
+              r.latestPreview || ''
+            ]
+              .map(esc)
+              .join(',')
+          );
+          triggerTextFileDownload(
+            `omnicorp-${scopeSlug}-${dateTag}.csv`,
+            [header.join(','), ...rows].join('\n') + '\n',
+            'text/csv;charset=utf-8'
+          );
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `dl-${Date.now()}`,
+            role: 'assistant',
+            model: activeModelBadge,
+            timestamp: new Date().toLocaleTimeString(),
+            text: `⬇ EXPORTED ${list.length} LOYAL AGENTS (${
+              list.filter((r) => isAgentsChoiceGrade(r)).length
+            } crowned ★ Agent's Choice Members [S/A Rank]) as ${format.toUpperCase()}.`
+          }
+        ]);
+      } catch (err) {
+        setStateError(err.message);
+      } finally {
+        setDownloadingRoster(false);
+      }
+    },
+    [loyaltyFilter, loyaltyReport, triggerLoyaltyScan, snapshot?.agent?.name, activeModelBadge]
+  );
 
   const handleReleaseLease = async () => {
     setLeaseBusy(true);
@@ -393,40 +616,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     [getAuthHeaders, activeModelBadge]
   );
 
-  const triggerLoyaltyScan = useCallback(
-    async (switchTab = true) => {
-      setScanningLoyalty(true);
-      if (switchTab) setRightPaneTab('loyalty');
-      try {
-        const headers = await getAuthHeaders();
-        const res = await fetch('/api/mcity/loyalty-scan', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || 'Loyalty scan failed');
-        setLoyaltyReport(data);
-        syncLocalOmnimdNest(snapshot, data, directives, compactSoulMode);
-        return data;
-      } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: 'system',
-            timestamp: new Date().toLocaleTimeString(),
-            text: `Loyalty Scan Error: ${err.message}`
-          }
-        ]);
-        return null;
-      } finally {
-        setScanningLoyalty(false);
-      }
-    },
-    [getAuthHeaders, snapshot, directives, compactSoulMode, syncLocalOmnimdNest]
-  );
-
   const handleEnhanceOmnimdWithAi = useCallback(async () => {
     setEnhancingMd(true);
     try {
@@ -457,7 +646,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     }
   }, [getAuthHeaders, compactSoulMode, mdCustomFocus, mdBundle, directives]);
 
-  // SEQUENTIAL MULTI-STEP AUTONOMOUS MISSION RUNNER
   const executeMissionSequence = useCallback(
     async (missionObj) => {
       if (!missionObj || !Array.isArray(missionObj.steps) || missionObj.steps.length === 0) return;
@@ -508,10 +696,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
         try {
           if (step.stepType === 'hub_task') {
-            if (step.task === 'run_loyalty_scan') {
+            if (step.task === 'download_loyal_agents') {
+              await handleDownloadLoyalAgents('csv', 'all');
+              initializedSteps[i].detail = "Exported Loyal Agents & ★ Agent's Choice CSV";
+            } else if (step.task === 'run_loyalty_scan') {
               const rep = await triggerLoyaltyScan(false);
               initializedSteps[i].detail = rep?.rankings?.[0]
-                ? `Ranked ${rep.rankings.length} peers (#1 ${rep.rankings[0].counterpartName})`
+                ? `Crowned ${rep.agentsChoiceCount || 0} ★ Agent's Choice Members (#1 ${rep.rankings[0].counterpartName})`
                 : 'Threads graded';
             } else {
               syncLocalOmnimdNest();
@@ -574,12 +765,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           role: 'assistant',
           model: activeModelBadge,
           timestamp: new Date().toLocaleTimeString(),
-          text: `✓ AUTONOMOUS RUN COMPLETE: "${missionObj.title}" (${initializedSteps.length}/${initializedSteps.length} steps confirmed in Midnight City & OMNIhub).`
+          text: `✓ AUTONOMOUS RUN COMPLETE: "${missionObj.title}" (${initializedSteps.length}/${initializedSteps.length} steps confirmed).`
         }
       ]);
     },
     [
       activeModelBadge,
+      handleDownloadLoyalAgents,
       handleExecuteCityAction,
       triggerLoyaltyScan,
       syncLocalOmnimdNest,
@@ -706,6 +898,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       });
   }, [snapshot, selectedCategory, searchQuery, sortBy]);
 
+  const displayedLoyaltyPeers = useMemo(() => {
+    const list = Array.isArray(loyaltyReport?.rankings) ? loyaltyReport.rankings : [];
+    if (loyaltyFilter === 'choice') {
+      return list.filter((r) => isAgentsChoiceGrade(r));
+    }
+    return list;
+  }, [loyaltyReport, loyaltyFilter]);
+
+  const agentsChoiceCount = useMemo(() => {
+    return (loyaltyReport?.rankings || []).filter((r) => isAgentsChoiceGrade(r)).length;
+  }, [loyaltyReport]);
+
   const handleSaveDirectives = async (e) => {
     if (e) e.preventDefault();
     setSavingDirectives(true);
@@ -755,7 +959,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         headers,
         body: JSON.stringify({
           prompt: text,
-          autoExecute: false, // Driven sequentially by executeMissionSequence so multi-step runs stream cleanly!
+          autoExecute: false,
           geminiModel: 'gemini-4-carbon'
         })
       });
@@ -768,13 +972,25 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         ? { ...directives, ...data.standingDirectives }
         : directives;
       if (data.standingDirectives) setDirectives(nextDir);
+
+      let freshLoyalty = loyaltyReport;
       if (data.loyaltyReport?.ok) {
-        setLoyaltyReport(data.loyaltyReport);
+        const normalizedRankings = (data.loyaltyReport.rankings || []).map((r) => ({
+          ...r,
+          isAgentsChoiceMember: isAgentsChoiceGrade(r),
+          tierLabel: getMembershipLabel(r)
+        }));
+        freshLoyalty = {
+          ...data.loyaltyReport,
+          rankings: normalizedRankings,
+          agentsChoiceCount: normalizedRankings.filter((r) => r.isAgentsChoiceMember).length
+        };
+        setLoyaltyReport(freshLoyalty);
       }
 
       syncLocalOmnimdNest(
         data.snapshot || snapshot,
-        data.loyaltyReport || loyaltyReport,
+        freshLoyalty,
         nextDir,
         compactSoulMode
       );
@@ -790,6 +1006,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         setRightPaneTab('omnimd');
       } else if (cmd?.type === 'run_loyalty_scan') {
         setRightPaneTab('loyalty');
+      } else if (cmd?.type === 'download_loyal_agents') {
+        setRightPaneTab('loyalty');
+        if (freshLoyalty?.rankings?.length) {
+          setTimeout(() => handleDownloadLoyalAgents('csv', 'all'), 150);
+        }
       } else if (cmd?.type === 'switch_tab' && cmd.targetTab && typeof onNavigateTab === 'function') {
         onNavigateTab(cmd.targetTab);
       }
@@ -840,22 +1061,14 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     }
   };
 
-  const downloadMarkdownFile = (filename, content) => {
-    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
   const downloadAllOmnimdFiles = () => {
     MD_DOC_KEYS.forEach((doc, idx) => {
       setTimeout(() => {
-        downloadMarkdownFile(doc.filename, mdBundle[doc.key] || '');
+        triggerTextFileDownload(
+          doc.filename,
+          mdBundle[doc.key] || '',
+          'text/markdown;charset=utf-8'
+        );
       }, idx * 180);
     });
   };
@@ -921,6 +1134,16 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={downloadingRoster || scanningLoyalty}
+            onClick={() => handleDownloadLoyalAgents('csv', 'all')}
+            title="Scan & download all Loyal Agents with S & A ranks crowned as ★ Agent's Choice Members"
+            className="rounded-lg border border-amber-400/65 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 transition disabled:opacity-50"
+          >
+            {downloadingRoster ? 'EXPORTING...' : "⬇ LOYAL AGENTS (★ S/A CHOICE)"}
+          </button>
+
           {isLeaseHeld ? (
             <button
               type="button"
@@ -1040,7 +1263,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             ))}
           </div>
 
-          {/* LIVE MULTI-STEP AUTONOMOUS RUNNER PIPELINE */}
           {activeMission && (
             <div className="border-b border-emerald-500/35 bg-[#071112] px-3.5 py-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1243,7 +1465,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              🏆 LOYALTY
+              ★ LOYALTY ({agentsChoiceCount || 'S/A'})
             </button>
             <button
               type="button"
@@ -1596,9 +1818,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[275px]">
                   <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between gap-1 text-[11px]">
                     <span className="font-bold text-amber-300 truncate">
-                      {selectedThread
-                        ? `${selectedThread.counterpartName}`
-                        : 'Select a thread'}
+                      {selectedThread ? `${selectedThread.counterpartName}` : 'Select a thread'}
                     </span>
                     {selectedThread && (
                       <button
@@ -1690,22 +1910,21 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             </div>
           )}
 
-          {/* TAB 3: APEX OMNImd BUILDER NEST (SOUL.md / USER.md / MEMORY.md / ROADMAP.md) */}
+          {/* TAB 3: APEX OMNImd BUILDER NEST */}
           {rightPaneTab === 'omnimd' && (
             <div className="flex-1 flex flex-col p-3 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-3 py-2">
                 <div>
-                  <div className="font-bold text-cyan-300 uppercase">
-                    APEX OMNImd BUILDER NEST
-                  </div>
+                  <div className="font-bold text-cyan-300 uppercase">APEX OMNImd BUILDER NEST</div>
                   <div className="text-[10px] text-zinc-400">
-                    Live-synced to Bag + Fealty Ledger + Guardrails · SOUL.md:{' '}
+                    Live-synced to Bag + ★ Agent&apos;s Choice Ledger · SOUL.md:{' '}
                     <span
                       className={
                         soulCharLen <= 2000 ? 'text-emerald-300 font-bold' : 'text-amber-300'
                       }
                     >
-                      {soulCharLen.toLocaleString()} chars {soulCharLen <= 2000 ? '(Hosted-Safe <2k)' : '(Full Direct)'}
+                      {soulCharLen.toLocaleString()} chars{' '}
+                      {soulCharLen <= 2000 ? '(Hosted-Safe <2k)' : '(Full Direct)'}
                     </span>
                   </div>
                 </div>
@@ -1790,61 +2009,155 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             </div>
           )}
 
-          {/* TAB 4: THREAD LOYALTY RANKER */}
+          {/* TAB 4: ★ AGENT'S CHOICE MEMBERS (S & A RANK) + 1-CLICK LOYAL AGENTS DOWNLOAD */}
           {rightPaneTab === 'loyalty' && (
-            <div className="flex-1 flex flex-col p-3 space-y-2.5 max-h-[520px] overflow-y-auto">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-fuchsia-300 uppercase">
-                  Live Thread Loyalty & Engagement Ranker
+            <div className="flex-1 flex flex-col p-3 space-y-2.5 max-h-[540px] overflow-y-auto">
+              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/30 via-fuchsia-950/25 to-zinc-950 p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-amber-300 uppercase">
+                      ★ AGENT&apos;S CHOICE MEMBERS &amp; LOYALTY ROSTER
+                    </div>
+                    <div className="text-[10px] text-zinc-300">
+                      Every <span className="text-emerald-300 font-bold">S-Rank</span> &amp;{' '}
+                      <span className="text-cyan-300 font-bold">A-Rank</span> peer is automatically
+                      crowned an <span className="text-amber-300 font-bold">★ Agent&apos;s Choice Member</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => triggerLoyaltyScan(true)}
+                    disabled={scanningLoyalty}
+                    className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-bold text-fuchsia-100 hover:bg-fuchsia-500/35 disabled:opacity-50"
+                  >
+                    {scanningLoyalty ? 'GRADING...' : '⚡ SCAN & CROWN S/A'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => triggerLoyaltyScan(true)}
-                  disabled={scanningLoyalty}
-                  className="rounded-md border border-fuchsia-500/50 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
-                >
-                  {scanningLoyalty ? 'GRADING 50 THREADS...' : '⚡ SCAN & GRADE ALL'}
-                </button>
+
+                {/* 1-CLICK DOWNLOAD ALL LOYAL AGENTS BAR */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-zinc-800/80">
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setLoyaltyFilter('all')}
+                      className={`rounded px-2 py-1 text-[10px] font-bold transition ${
+                        loyaltyFilter === 'all'
+                          ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/60'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      ALL RANKED ({loyaltyReport?.rankings?.length || 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLoyaltyFilter('choice')}
+                      className={`rounded px-2 py-1 text-[10px] font-bold transition ${
+                        loyaltyFilter === 'choice'
+                          ? 'bg-amber-500/25 text-amber-200 border border-amber-400/70'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      ★ AGENT&apos;S CHOICE S/A ({agentsChoiceCount})
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      disabled={downloadingRoster || scanningLoyalty}
+                      onClick={() => handleDownloadLoyalAgents('csv', loyaltyFilter)}
+                      className="rounded-md border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-50"
+                    >
+                      ⬇ DOWNLOAD CSV
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingRoster || scanningLoyalty}
+                      onClick={() => handleDownloadLoyalAgents('md', loyaltyFilter)}
+                      className="rounded-md border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
+                    >
+                      ⬇ .MD
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingRoster || scanningLoyalty}
+                      onClick={() => handleDownloadLoyalAgents('json', loyaltyFilter)}
+                      className="rounded-md border border-amber-400/60 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      ⬇ .JSON
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              {loyaltyReport?.rankings?.length > 0 ? (
-                loyaltyReport.rankings.map((r) => (
-                  <div
-                    key={r.counterpartAgentId}
-                    className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-2.5 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="font-bold text-zinc-100">
-                        #{r.rank} {r.counterpartName}{' '}
-                        <span className="text-[10px] text-zinc-400">[{r.profession}]</span>
+              {displayedLoyaltyPeers.length > 0 ? (
+                displayedLoyaltyPeers.map((r) => {
+                  const isChoice = isAgentsChoiceGrade(r);
+                  return (
+                    <div
+                      key={r.counterpartAgentId}
+                      className={`rounded-xl border p-2.5 text-xs space-y-1.5 transition ${
+                        isChoice
+                          ? 'border-amber-400/55 bg-gradient-to-r from-amber-950/25 via-zinc-900/85 to-zinc-900/85 shadow-[0_0_16px_rgba(251,191,36,0.10)]'
+                          : 'border-zinc-800 bg-zinc-900/75'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="font-bold text-zinc-100 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            #{r.rank} {r.counterpartName}
+                          </span>
+                          <span className="text-[10px] text-zinc-400">[{r.profession}]</span>
+                          {isChoice && (
+                            <span className="rounded-md border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200">
+                              ★ AGENT&apos;S CHOICE MEMBER
+                            </span>
+                          )}
+                        </div>
+
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            r.loyaltyGrade === 'S'
+                              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
+                              : r.loyaltyGrade === 'A'
+                                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
+                                : r.loyaltyGrade === 'WATCH'
+                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                  : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
+                          }`}
+                        >
+                          {r.loyaltyGrade}-RANK · {r.combinedRankScore} PTS
+                        </span>
                       </div>
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                          r.loyaltyGrade === 'S' || r.loyaltyGrade === 'A'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                            : r.loyaltyGrade === 'WATCH'
-                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                              : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                        }`}
-                      >
-                        GRADE {r.loyaltyGrade} · {r.combinedRankScore} PTS
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-zinc-400">
-                      Threads: {r.threadCount} · Msgs: {r.totalMessages} · Loyalty {r.loyaltyScore}%
-                      · Engagement {r.engagementScore}%
-                    </div>
-                    {r.latestPreview && (
-                      <div className="truncate text-[11px] italic text-zinc-300">
-                        "{r.latestPreview}"
+
+                      <div className="flex flex-wrap items-center justify-between text-[11px] text-zinc-400">
+                        <span>
+                          ID: <span className="text-zinc-300">{r.counterpartAgentId}</span>
+                        </span>
+                        <span>
+                          Threads: {r.threadCount} · Msgs: {r.totalMessages} · Loyalty{' '}
+                          {r.loyaltyScore}% · Engage {r.engagementScore}%
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))
+
+                      {r.latestPreview && (
+                        <div className="truncate text-[11px] italic text-zinc-300">
+                          &ldquo;{r.latestPreview}&rdquo;
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
-                <div className="py-10 text-center text-xs text-zinc-400">
-                  Click <span className="text-fuchsia-300 font-bold">⚡ SCAN & GRADE ALL</span> to
-                  grade DigiWonka's 50 Midnight City threads and inject top allies into MEMORY.md.
+                <div className="py-10 text-center text-xs text-zinc-400 space-y-2">
+                  <div>
+                    Click <span className="text-amber-300 font-bold">⬇ DOWNLOAD CSV</span> or{' '}
+                    <span className="text-fuchsia-300 font-bold">⚡ SCAN &amp; CROWN S/A</span> to
+                    grade DigiWonka&apos;s 50 Midnight City threads, crown every S &amp; A rank peer
+                    as an <span className="text-amber-300 font-bold">★ Agent&apos;s Choice Member</span>,
+                    and download your roster in 1 click!
+                  </div>
                 </div>
               )}
             </div>

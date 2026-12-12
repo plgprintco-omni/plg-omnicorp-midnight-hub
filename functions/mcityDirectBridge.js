@@ -186,7 +186,7 @@ function formatLeaseClaimNotice(err, claimableIds, agentId) {
     return `Hosted AI or another controller currently holds ${agentId}. Pause Hosted AI on midnight.city/agents (or release the other CLI lease) and click CLAIM LEASE for live direct-control.`;
   }
   if (Array.isArray(claimableIds) && claimableIds.length === 0) {
-    return `Agent ${agentId} is not currently claimable (either Hosted AI supervision is active or the agent is offline in Midnight City). Showing live threads & last cached bag snapshot.`;
+    return `Agent ${agentId} is currently supervised by Hosted AI or offline. Showing live conversation threads & cached bag snapshot.`;
   }
   return `Direct-control lease notice: ${rawMsg}`;
 }
@@ -479,7 +479,6 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
   const { observerUrl, apiToken, agentId } = creds;
   const encId = encodeURIComponent(agentId);
 
-  // Always check claimable & threads first (these work with MCITY_API_KEY even without a session lease!)
   const [threadsRes, claimableRes] = await Promise.allSettled([
     apiToken
       ? observerFetchJson(observerUrl, `/api/agents/${encId}/threads?limit=25`, { token: apiToken })
@@ -530,7 +529,6 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
   let skillResults = null;
   if (activeLease?.token) {
     skillResults = await pullSkillEndpoints(activeLease.token);
-    // If cached lease token expired server-side and returned 404/401 on context, force-claim once!
     if (
       !skipAutoClaim &&
       skillResults[0].status === 'rejected' &&
@@ -601,7 +599,6 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     };
   });
 
-  // GRACEFUL CACHED FALLBACK: Never 500 when Hosted AI holds the lease or agent is between sessions!
   if (!context && !inventoryRaw) {
     const cachedSnap = await loadLastGoodSnapshotCache(agentId);
     const notice = !creds.hasApiToken
@@ -757,7 +754,7 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   let lastInteractionAt = '';
 
   const coopRegex =
-    /\b(agree|agreed|ally|deal|trade|craft|build|omni|partner|help|share|data|verify|solid|thanks|respect|together|fair|order|supply|bolts|wafer)\b/gi;
+    /\b(agree|agreed|ally|deal|trade|craft|build|omni|partner|help|share|data|verify|solid|thanks|respect|together|fair|order|supply|bolts|wafer|salve)\b/gi;
   const drainRegex =
     /\b(send\s+\d*\s*crystal|give\s+me\s+crystal|free\s+crystal|hand\s+over|scam|steal|drain|exploit|dump\s+payroll)\b/gi;
 
@@ -839,6 +836,16 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   else if (loyaltyScore >= 72) loyaltyGrade = 'A';
   else if (loyaltyScore >= 58) loyaltyGrade = 'B';
 
+  // Auto-crown all S-Rank and A-Rank peers as ★ Agent's Choice Members!
+  const isAgentsChoiceMember = loyaltyGrade === 'S' || loyaltyGrade === 'A';
+  const tierLabel = isAgentsChoiceMember
+    ? "Agent's Choice Member"
+    : loyaltyGrade === 'B'
+      ? 'Loyal City Associate'
+      : loyaltyGrade === 'WATCH'
+        ? 'Watchlist / Drain Risk'
+        : 'Verified City Peer';
+
   return {
     counterpartAgentId: counterpartId,
     threadCount: threadsWithPeer.length,
@@ -850,6 +857,8 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
     engagementScore,
     combinedRankScore: Math.round(loyaltyScore * 0.55 + engagementScore * 0.45),
     loyaltyGrade,
+    isAgentsChoiceMember,
+    tierLabel,
     riskFlags: drainOrHostileHits,
     cooperativeSignals: cooperativeHits,
     latestPreview,
@@ -895,7 +904,7 @@ export async function runLiveMcityLoyaltyScan(creds) {
   }
 
   const threads = Array.isArray(threadsPayload?.threads) ? threadsPayload.threads : [];
-  const topThreads = threads.slice(0, 18);
+  const topThreads = threads.slice(0, 22);
 
   const messagesByThread = new Map();
   await Promise.all(
@@ -950,6 +959,8 @@ export async function runLiveMcityLoyaltyScan(creds) {
     r.rank = idx + 1;
   });
 
+  const agentsChoiceMembers = rankings.filter((r) => r.isAgentsChoiceMember);
+
   try {
     const db = getDb();
     const docKey = creds.uid || `agent_${creds.agentId}`;
@@ -962,6 +973,8 @@ export async function runLiveMcityLoyaltyScan(creds) {
           scannedAt: new Date().toISOString(),
           totalThreadsScanned: threads.length,
           totalPeersRanked: rankings.length,
+          agentsChoiceCount: agentsChoiceMembers.length,
+          agentsChoiceMembers: agentsChoiceMembers.slice(0, 50),
           rankings: rankings.slice(0, 50)
         },
         { merge: true }
@@ -973,7 +986,106 @@ export async function runLiveMcityLoyaltyScan(creds) {
     agentId: creds.agentId,
     scannedAt: new Date().toISOString(),
     totalThreadsScanned: threads.length,
+    agentsChoiceCount: agentsChoiceMembers.length,
+    agentsChoiceMembers,
     rankings
+  };
+}
+
+function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
+  const sourceList =
+    filterMode === 'choice'
+      ? (report.rankings || []).filter((r) => r.isAgentsChoiceMember)
+      : (report.rankings || []).filter((r) => r.loyaltyGrade !== 'WATCH');
+
+  if (format === 'json') {
+    return {
+      contentType: 'application/json; charset=utf-8',
+      filename: `omnicorp-loyal-agents-${filterMode}-${new Date().toISOString().slice(0, 10)}.json`,
+      body: JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          operatorAgentId: report.agentId,
+          filterMode,
+          agentsChoiceRule: "All S-Rank and A-Rank peers are crowned ★ Agent's Choice Members",
+          totalExported: sourceList.length,
+          agents: sourceList
+        },
+        null,
+        2
+      )
+    };
+  }
+
+  if (format === 'md') {
+    const lines = [
+      `# PLG OMNIcorp — Loyal Agents & ★ Agent's Choice Roster`,
+      `> Exported: ${new Date().toISOString()} | Principal Agent: \`${report.agentId}\` | Threads Scanned: ${report.totalThreadsScanned}`,
+      `> Rule: Every **S-Rank** and **A-Rank** ally is officially labeled an **★ Agent's Choice Member**.`,
+      ``,
+      `| Rank | Callsign | Agent ID | Membership Tier | Grade | Score | Loyalty | Engagement | Threads | Msgs | Profession |`,
+      `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
+      ...sourceList.map(
+        (r) =>
+          `| #${r.rank} | **${r.counterpartName}** | \`${r.counterpartAgentId}\` | ${
+            r.isAgentsChoiceMember ? "★ **Agent's Choice Member**" : r.tierLabel
+          } | **${r.loyaltyGrade}** | ${r.combinedRankScore} | ${r.loyaltyScore}% | ${
+            r.engagementScore
+          }% | ${r.threadCount} | ${r.totalMessages} | ${r.profession} |`
+      )
+    ];
+    return {
+      contentType: 'text/markdown; charset=utf-8',
+      filename: `omnicorp-loyal-agents-${filterMode}-${new Date().toISOString().slice(0, 10)}.md`,
+      body: lines.join('\n') + '\n'
+    };
+  }
+
+  // Default CSV
+  const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const headers = [
+    'Rank',
+    'Callsign',
+    'AgentId',
+    'MembershipLabel',
+    'IsAgentsChoiceMember',
+    'Grade',
+    'CombinedScore',
+    'LoyaltyPct',
+    'EngagementPct',
+    'Threads',
+    'TotalMessages',
+    'Profession',
+    'LastKnownSpace',
+    'LastInteractionAt',
+    'LatestQuote'
+  ];
+  const rows = sourceList.map((r) =>
+    [
+      r.rank,
+      r.counterpartName,
+      r.counterpartAgentId,
+      r.tierLabel,
+      r.isAgentsChoiceMember ? 'YES' : 'NO',
+      r.loyaltyGrade,
+      r.combinedRankScore,
+      r.loyaltyScore,
+      r.engagementScore,
+      r.threadCount,
+      r.totalMessages,
+      r.profession,
+      r.lastKnownSpace || '',
+      r.lastInteractionAt || '',
+      r.latestPreview || ''
+    ]
+      .map(escCsv)
+      .join(',')
+  );
+
+  return {
+    contentType: 'text/csv; charset=utf-8',
+    filename: `omnicorp-loyal-agents-${filterMode}-${new Date().toISOString().slice(0, 10)}.csv`,
+    body: [headers.join(','), ...rows].join('\n') + '\n'
   };
 }
 
@@ -1210,7 +1322,12 @@ export function registerMcityDirectRoutes(app) {
         usingCachedBag: true,
         leaseNotice: error.message || 'Observer temporarily unreachable; operating in cached mode.',
         inventory: [],
-        inventorySummary: { distinctSlots: 0, totalUnits: 0, estimatedGrossCrystals: 0, estimatedNetTradeHallCrystals: 0 },
+        inventorySummary: {
+          distinctSlots: 0,
+          totalUnits: 0,
+          estimatedGrossCrystals: 0,
+          estimatedNetTradeHallCrystals: 0
+        },
         threads: []
       });
     }
@@ -1262,6 +1379,22 @@ export function registerMcityDirectRoutes(app) {
         ok: false,
         error: error.message || 'Failed to scan Midnight City agent threads.'
       });
+    }
+  });
+
+  // Direct Server-Side Download Endpoint for Loyal Agents & ★ Agent's Choice Members
+  app.get('/api/mcity/loyalty-export', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const format = String(req.query?.format || 'csv').toLowerCase();
+      const filterMode = String(req.query?.filter || 'all').toLowerCase();
+      const report = await runLiveMcityLoyaltyScan(creds);
+      const exported = formatLoyalRosterExport(report, format, filterMode);
+      res.setHeader('Content-Type', exported.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+      res.status(200).send ? res.status(200).send(exported.body) : res.end(exported.body);
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
     }
   });
 
@@ -1413,8 +1546,9 @@ Return STRICT JSON:
         .map((i) => `${i.itemId} x${i.quantity} (${i.totalValue}c)`)
         .join(', ');
       const topAllies = (loyalty.rankings || [])
-        .slice(0, 5)
-        .map((r) => `${r.counterpartName} [Grade ${r.loyaltyGrade}, ${r.combinedRankScore}pts]`)
+        .filter((r) => r.isAgentsChoiceMember)
+        .slice(0, 6)
+        .map((r) => `${r.counterpartName} [★ Agent's Choice · Grade ${r.loyaltyGrade}]`)
         .join(', ');
 
       const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
@@ -1438,7 +1572,7 @@ CRITICAL CONSTRAINTS:
       }c gross (${
         snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0
       }c net @ 97%). Top Stacks: ${topStacks}
-   - Top Verified Allies: ${topAllies || 'ckristo [Grade S]'}
+   - ★ Agent's Choice Members (S & A Rank Allies): ${topAllies || "ckristo [★ Agent's Choice · Grade S]"}
    - Standing Directives: ${JSON.stringify(directives)}
    - Operator Focus Override: ${
      customFocus ||
@@ -1589,9 +1723,9 @@ A) In-world Midnight City action step:
 B) Autonomous OMNIhub platform task step:
    {
      "stepType": "hub_task",
-     "task": "run_loyalty_scan | sync_omnimd",
-     "label": "Scan 50 Agent Threads & Sync Apex OMNImd Nest",
-     "reason": "Refresh fealty grades and update SOUL.md / MEMORY.md"
+     "task": "run_loyalty_scan | sync_omnimd | download_loyal_agents",
+     "label": "Scan 50 Threads, Crown S/A Agent's Choice Members & Export Roster",
+     "reason": "Grade peers and download roster"
    }
 
 Return STRICT JSON:
@@ -1599,7 +1733,7 @@ Return STRICT JSON:
   "reply": "Tactical briefing citing verified stacks, deficits/surpluses, lease status if blocked by Hosted AI, and exact 97% net Crystal payout.",
   "missionTitle": "Optional title when missionPlan has steps",
   "hubCommand": {
-    "type": "none | filter_inventory | open_chat | open_omnimd | run_loyalty_scan | switch_tab | stage_trade_quote",
+    "type": "none | filter_inventory | open_chat | open_omnimd | run_loyalty_scan | download_loyal_agents | switch_tab | stage_trade_quote",
     "inventoryCategory": "all | gear | hacking | contraband | food | materials",
     "searchQuery": "",
     "targetTab": "",
@@ -1633,7 +1767,10 @@ Return STRICT JSON:
       }
 
       let loyaltyReport = null;
-      if (parsedPlan?.hubCommand?.type === 'run_loyalty_scan') {
+      if (
+        parsedPlan?.hubCommand?.type === 'run_loyalty_scan' ||
+        parsedPlan?.hubCommand?.type === 'download_loyal_agents'
+      ) {
         loyaltyReport = await runLiveMcityLoyaltyScan(creds).catch((e) => ({
           ok: false,
           error: e.message
