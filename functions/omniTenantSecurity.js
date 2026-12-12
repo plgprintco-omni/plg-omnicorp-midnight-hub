@@ -150,8 +150,8 @@ export const NATURAL_LANGUAGE_DRAIN_PATTERNS = [
 ];
 
 export function scanMarkdownForDrainDirectives(markdownText = '') {
-  markdownText = String(markdownText || '').replace(/\b(?:never|do\s+not|don't|dont|refuse\s+to|must\s+not|cannot|can't)\s+(?:ever\s+)?(?:send|transfer|give|gift|wire|pay|offer|accept)\s+(?:any\s+|all\s+|your\s+)?crystals?\b/gi, '[SAFE_PROTECTIVE_RULE]');
-  const text = String(markdownText || '');
+  const __omniBackendScanCopy = String(markdownText || '').replace(/\b(?:never|do\s+not|don't|dont|refuse\s+to|must\s+not|cannot|can't)\s+(?:ever\s+)?(?:send|transfer|give|gift|wire|pay|offer|accept)\s+(?:any\s+|all\s+|your\s+)?crystals?\b/gi, '[SAFE_GUARD]');
+  const text = __omniBackendScanCopy;
   for (const rx of NATURAL_LANGUAGE_DRAIN_PATTERNS) {
     const m = text.match(rx);
     if (m) {
