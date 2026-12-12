@@ -1,4 +1,4 @@
-import { handleOmniTenantRoutes, handleOmniAgentOffersRoute } from './omniTenantSecurity.js';
+import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
 import crypto from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
 import admin from 'firebase-admin';
@@ -541,6 +541,10 @@ export const omniApi = onRequest(
     setCors(res);
     if (req.method === 'OPTIONS') return res.status(204).send('');
 
+  // Round 2 v3.3 Hardened Tenant Vault, Dues State Machine & Agent Offers Interceptor
+  if (await handleOmniTenantRoutes(req, res)) return;
+  if (await handleOmniAgentOffersRoute(req, res)) return;
+
     const urlObj = new URL(req.url, 'https://mc-omnihub.web.app');
     const route = urlObj.pathname.replace(/\/+$/, '');
 
@@ -720,9 +724,6 @@ export const omniApi = onRequest(
         const text = data?.text || JSON.stringify(data);
         return res.json({ ok: true, length: text.length, preview: text.split(/\r?\n/).slice(0, 18).join('\n') });
       }
-
-    if (await handleOmniAgentOffersRoute(req, res)) return;
-
       if (route === '/api/mcity/agent-offers' && req.method === 'GET') {
         const operator = await verifyGoogleOperatorRequest(req);
         const creds = await resolveOperatorCredentials(operator, { requirePaywallUnlocked: true });
@@ -929,9 +930,6 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
         }
         return res.json({ ok: true, tenantUid: tenantUid || null, eventId: eventRef.id, loggedCommand: command, agentId: configuredAgentId, queueResult, mcityActionOutcome });
       }
-
-    if (await handleOmniTenantRoutes(req, res)) return;
-
       return res.status(404).json({ ok: false, error: `Unknown OMNI API route: ${route}` });
     } catch (err) {
       console.error('[OMNI Cloud Function Error]', err);
