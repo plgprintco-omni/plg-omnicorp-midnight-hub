@@ -1,4 +1,4 @@
-import { handleOmniTenantRoutes } from './omniTenantSecurity.js';
+import { handleOmniTenantRoutes, handleOmniAgentOffersRoute } from './omniTenantSecurity.js';
 import crypto from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
 import admin from 'firebase-admin';
@@ -720,6 +720,8 @@ export const omniApi = onRequest(
         const text = data?.text || JSON.stringify(data);
         return res.json({ ok: true, length: text.length, preview: text.split(/\r?\n/).slice(0, 18).join('\n') });
       }
+
+    if (await handleOmniAgentOffersRoute(req, res)) return;
 
       if (route === '/api/mcity/agent-offers' && req.method === 'GET') {
         const operator = await verifyGoogleOperatorRequest(req);

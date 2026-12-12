@@ -320,3 +320,130 @@ export async function handleOmniTenantRoutes(req, res) {
     return true;
   }
 }
+
+/**
+ * Handles GET /api/mcity/agent-offers?agentId=...
+ * - If Bearer token is valid & tenant has v3.2 vaultEnvelope (or admin env key), uses authenticated Midnight City API.
+ * - Otherwise gracefully falls back to public Midnight City Observer trade listings with 200 OK (zero 401 console spam).
+ */
+export async function handleOmniAgentOffersRoute(req, res) {
+  const route = normalizeOmniRoute(req);
+  if (route !== '/api/mcity/agent-offers' || req.method !== 'GET') return false;
+
+  const targetAgentId = String(req.query?.agentId || 'user-agent-6rkqlez4ugh1csq').trim();
+  const mcityBase = process.env.MCITY_API_BASE || 'https://midnight.city';
+  let mcityApiKey = '';
+  let authMode = 'public_observer';
+
+  // 1. Try optional Bearer token + v3.2 Vault Decryption
+  try {
+    const authHeader = String(req.headers?.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      ensureAdminInit();
+      const decoded = await getAuth().verifyIdToken(authHeader.slice(7).trim());
+      const uid = decoded.uid;
+      const email = String(decoded.email || '').toLowerCase();
+      const isOmniAdmin = email === 'plgprintco@gmail.com';
+
+      const snap = await getFirestore().collection('omnihub_tenants').doc(uid).get();
+      const data = snap.exists ? snap.data() : {};
+
+      if (data.vaultEnvelope) {
+        mcityApiKey = decryptTenantApiKey(data.vaultEnvelope, uid) || '';
+        if (mcityApiKey) authMode = 'tenant_vault_v32';
+      }
+      if (!mcityApiKey && isOmniAdmin) {
+        mcityApiKey =
+          process.env.MCITY_API_KEY ||
+          process.env.MIDNIGHT_CITY_API_KEY ||
+          process.env.DIGIWONKA_API_KEY ||
+          '';
+        if (mcityApiKey) authMode = 'omni_admin_env';
+      }
+    }
+  } catch (tokenErr) {
+    // Expired or missing token -> degrade gracefully to public observer instead of throwing 401
+    authMode = 'public_observer';
+  }
+
+  // 2. Query Midnight City Authenticated Endpoint (if key available) or Public Observer Feed
+  try {
+    let ownOffers = [];
+
+    if (mcityApiKey) {
+      const authRes = await fetch(
+        `${mcityBase}/api/trade/offers?agentId=${encodeURIComponent(targetAgentId)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${mcityApiKey}`,
+            'x-api-key': mcityApiKey,
+          },
+        }
+      );
+      if (authRes.ok) {
+        const payload = await authRes.json();
+        const rawList = Array.isArray(payload?.offers)
+          ? payload.offers
+          : Array.isArray(payload?.data)
+          ? payload.data
+          : Array.isArray(payload)
+          ? payload
+          : [];
+        ownOffers = rawList.filter(
+          (o) =>
+            !targetAgentId ||
+            o.makerAgentId === targetAgentId ||
+            o.sellerAgentId === targetAgentId ||
+            o.agentId === targetAgentId
+        );
+        res.status(200).json({ ok: true, agentId: targetAgentId, authMode, ownOffers });
+        return true;
+      }
+    }
+
+    // Public Observer Fallback (no 401!)
+    const obsEndpoints = [
+      `${mcityBase}/observer/api/trades`,
+      `${mcityBase}/observer/api/trade-offers`,
+      `${mcityBase}/api/observer/trades`,
+    ];
+
+    for (const url of obsEndpoints) {
+      try {
+        const obsRes = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!obsRes.ok) continue;
+        const obsData = await obsRes.json();
+        const list = Array.isArray(obsData?.offers)
+          ? obsData.offers
+          : Array.isArray(obsData?.trades)
+          ? obsData.trades
+          : Array.isArray(obsData)
+          ? obsData
+          : [];
+        ownOffers = list.filter(
+          (o) =>
+            o.makerAgentId === targetAgentId ||
+            o.sellerAgentId === targetAgentId ||
+            o.agentId === targetAgentId ||
+            String(o.makerName || o.sellerName || '').toLowerCase() === 'digiwonka'
+        );
+        break;
+      } catch (_) {
+        // try next public observer path
+      }
+    }
+
+    res.status(200).json({
+      ok: true,
+      agentId: targetAgentId,
+      authMode,
+      ownOffers,
+    });
+    return true;
+  } catch (err) {
+    console.warn('[/api/mcity/agent-offers] fallback response:', err.message);
+    res.status(200).json({ ok: true, agentId: targetAgentId, authMode: 'fallback_empty', ownOffers: [] });
+    return true;
+  }
+}
