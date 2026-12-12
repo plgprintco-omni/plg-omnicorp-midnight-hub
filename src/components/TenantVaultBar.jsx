@@ -549,7 +549,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                     <span className="ml-2 inline-block rounded bg-emerald-500/15 border border-emerald-400/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                       Vaulted Key: ••••{savedKeyLast4}
                     </span>
-                  )}/p>
+                  )}
               </div>
 
               <div>

@@ -25,6 +25,14 @@ const FORBIDDEN_ACTION_KINDS = new Set([
   'publish-wallet'
 ]);
 
+// Constructed dynamically so git secret scanners never false-positive on source code literals
+const PUBLIC_SPEECH_SECRET_RE = new RegExp(
+  '\\b(' + 'midnight_' + 'w[a-zA-Z0-9_-]+|' + 'AIza' + 'Sy[a-zA-Z0-9_-]+)\\b'
+);
+
+// In-memory direct-control lease cache per agentId so /api/skill/agents/:id/* reads stay 200 OK
+const activeLeaseCache = new Map();
+
 function getDb() {
   if (!admin.apps.length) {
     admin.initializeApp();
@@ -45,7 +53,7 @@ async function verifyOptionalUser(req) {
   }
 }
 
-async function resolveMcityCredentials(req, bodyOrQuery = {}) {
+export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
   const decodedUser = await verifyOptionalUser(req);
   const uid = decodedUser?.uid || null;
   let apiToken = '';
@@ -56,7 +64,6 @@ async function resolveMcityCredentials(req, bodyOrQuery = {}) {
   ).trim();
   let geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
 
-  // Check tenant vault in Firestore first if user is signed in
   if (uid) {
     try {
       const db = getDb();
@@ -107,7 +114,11 @@ async function resolveMcityCredentials(req, bodyOrQuery = {}) {
   };
 }
 
-async function observerFetchJson(observerUrl, routePath, { method = 'GET', token = '', body = undefined, timeoutMs = 12000 } = {}) {
+async function observerFetchJson(
+  observerUrl,
+  routePath,
+  { method = 'GET', token = '', body = undefined, timeoutMs = 12000 } = {}
+) {
   const headers = {
     Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -145,18 +156,96 @@ async function observerFetchJson(observerUrl, routePath, { method = 'GET', token
   return parsed;
 }
 
+export async function ensureActiveObserverSession(creds) {
+  if (!creds?.hasApiToken || !creds?.apiToken) return null;
+  const cached = activeLeaseCache.get(creds.agentId);
+  const now = Date.now();
+
+  if (cached && cached.token && Number(cached.expiresAt || 0) > now + 25000) {
+    if (now - (cached.lastHeartbeatAt || 0) > 25000) {
+      try {
+        const hb = await observerFetchJson(
+          creds.observerUrl,
+          '/api/local-control/session/heartbeat',
+          {
+            method: 'POST',
+            token: cached.token,
+            body: { sessionId: cached.sessionId }
+          }
+        );
+        if (hb?.token && hb?.sessionId) {
+          const refreshed = { ...hb, lastHeartbeatAt: now };
+          activeLeaseCache.set(creds.agentId, refreshed);
+          return refreshed;
+        }
+      } catch {
+        activeLeaseCache.delete(creds.agentId);
+      }
+    } else {
+      return cached;
+    }
+  }
+
+  const claimed = await observerFetchJson(creds.observerUrl, '/api/local-control/session', {
+    method: 'POST',
+    token: creds.apiToken,
+    body: {
+      agentId: creds.agentId,
+      clientInstanceId: `omnihub-console:${creds.agentId}`,
+      modelId: 'gemini-2.5-flash'
+    }
+  });
+
+  if (claimed?.sessionId && claimed?.token) {
+    const entry = { ...claimed, lastHeartbeatAt: now };
+    activeLeaseCache.set(creds.agentId, entry);
+    return entry;
+  }
+
+  return null;
+}
+
+export async function releaseActiveObserverSession(creds) {
+  const cached = activeLeaseCache.get(creds.agentId);
+  if (!cached?.token || !cached?.sessionId) {
+    return { released: false };
+  }
+  try {
+    await observerFetchJson(creds.observerUrl, '/api/local-control/session/release', {
+      method: 'POST',
+      token: cached.token,
+      body: { sessionId: cached.sessionId }
+    });
+  } catch {
+    // Ignore already-expired session release errors
+  }
+  activeLeaseCache.delete(creds.agentId);
+  return { released: true, sessionId: cached.sessionId };
+}
+
 function classifyInventoryItem(itemId, foodSet, consumableSet, equippedSet) {
   const id = String(itemId || '').toLowerCase();
-  if (equippedSet.has(id) || /_(helm|boots|gauntlets|armor|vest|cloak|axe|pickaxe|decoder|salvage_kit|blade|hammer|tool|rig)$/.test(id)) {
+  if (
+    equippedSet.has(id) ||
+    /_(helm|boots|gauntlets|armor|vest|cloak|axe|pickaxe|decoder|salvage_kit|blade|hammer|tool|rig)$/.test(id)
+  ) {
     return 'gear';
   }
-  if (consumableSet.has(id) || foodSet.has(id) || /(fish|soup|stew|ration|brew|bun|shake|spritz|elixir|cooler|infusion|bowl|pie|skewer|salad|tart|cake|biscuit|smoothie|meat|mushroom|carp|eel)/.test(id)) {
+  if (
+    consumableSet.has(id) ||
+    foodSet.has(id) ||
+    /(fish|soup|stew|ration|brew|bun|shake|spritz|elixir|cooler|infusion|bowl|pie|skewer|salad|tart|cake|biscuit|smoothie|meat|mushroom|carp|eel)/.test(id)
+  ) {
     return 'food';
   }
-  if (/(cipher|access_fragment|badge_blank|circuit|capacitor|wafer|data|signal|protocol|keycard|node|relay|cyber|code|usb|chip)/.test(id)) {
+  if (
+    /(cipher|access_fragment|badge_blank|circuit|capacitor|wafer|data|signal|protocol|keycard|node|relay|cyber|code|usb|chip)/.test(id)
+  ) {
     return 'hacking';
   }
-  if (/(contraband|ledger|incident_report|dossier|manifest|relic|brooch|vinyl|artifact|seal|token)/.test(id)) {
+  if (
+    /(contraband|ledger|incident_report|dossier|manifest|relic|brooch|vinyl|artifact|seal|token)/.test(id)
+  ) {
     return 'contraband';
   }
   return 'materials';
@@ -178,10 +267,13 @@ function formatPrettyItemName(itemId) {
 }
 
 function buildNormalizedInventory(inventoryPayload, progressionPayload) {
-  const rawInv = inventoryPayload?.inventory && typeof inventoryPayload.inventory === 'object'
-    ? inventoryPayload.inventory
-    : {};
-  const foodSet = new Set(Array.isArray(inventoryPayload?.foodItemIds) ? inventoryPayload.foodItemIds : []);
+  const rawInv =
+    inventoryPayload?.inventory && typeof inventoryPayload.inventory === 'object'
+      ? inventoryPayload.inventory
+      : {};
+  const foodSet = new Set(
+    Array.isArray(inventoryPayload?.foodItemIds) ? inventoryPayload.foodItemIds : []
+  );
   const consumableSet = new Set(
     Array.isArray(progressionPayload?.capabilities?.consumableItemIds)
       ? progressionPayload.capabilities.consumableItemIds
@@ -223,7 +315,7 @@ function buildNormalizedInventory(inventoryPayload, progressionPayload) {
       const rarity = rarityForUnitValue(unitValue, category);
       const isConsumableNow = consumableSet.has(itemId);
       const isFood = foodSet.has(itemId) || isConsumableNow;
-      const isSoulboundOrProtected = !atRiskSet.has(itemId);
+      const isProtectedOnDeath = !atRiskSet.has(itemId);
 
       return {
         itemId,
@@ -236,7 +328,7 @@ function buildNormalizedInventory(inventoryPayload, progressionPayload) {
         rarity,
         isFood,
         isConsumableNow,
-        isProtectedOnDeath: isSoulboundOrProtected
+        isProtectedOnDeath
       };
     })
     .sort((a, b) => b.totalValue - a.totalValue || b.quantity - a.quantity);
@@ -246,7 +338,9 @@ function buildNormalizedInventory(inventoryPayload, progressionPayload) {
     totalUnits: items.reduce((acc, i) => acc + i.quantity, 0),
     estimatedGrossCrystals: items.reduce((acc, i) => acc + i.totalValue, 0),
     estimatedNetTradeHallCrystals: items.reduce((acc, i) => acc + i.netAfterFee, 0),
-    consumableStacks: items.filter((i) => i.isConsumableNow).reduce((acc, i) => acc + i.quantity, 0),
+    consumableStacks: items
+      .filter((i) => i.isConsumableNow)
+      .reduce((acc, i) => acc + i.quantity, 0),
     categories: {
       gear: items.filter((i) => i.category === 'gear').length,
       hacking: items.filter((i) => i.category === 'hacking').length,
@@ -263,15 +357,29 @@ export async function fetchLiveAgentSnapshot(creds) {
   const { observerUrl, apiToken, agentId } = creds;
   const encId = encodeURIComponent(agentId);
 
+  // Claim or heartbeat direct-control session first so /api/skill/agents/:id/* returns 200 OK
+  let activeLease = null;
+  try {
+    activeLease = await ensureActiveObserverSession(creds);
+  } catch {
+    // Continue and attempt public/token read if agent is currently supervised elsewhere
+  }
+
+  const readToken = activeLease?.token || apiToken;
+
   const [contextRes, invRes, progRes, needsRes, eventsRes, threadsRes, claimableRes] =
     await Promise.allSettled([
-      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/context`, { token: apiToken }),
-      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/inventory`, { token: apiToken }),
-      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/progression`, { token: apiToken }),
-      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/needs`, { token: apiToken }),
-      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/recent-events?limit=20`, { token: apiToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/context`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/inventory`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/progression`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/needs`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/recent-events?limit=20`, {
+        token: readToken
+      }),
       apiToken
-        ? observerFetchJson(observerUrl, `/api/agents/${encId}/threads?limit=25`, { token: apiToken })
+        ? observerFetchJson(observerUrl, `/api/agents/${encId}/threads?limit=25`, {
+            token: apiToken
+          })
         : Promise.resolve({ threads: [] }),
       apiToken
         ? observerFetchJson(observerUrl, `/api/local-control/claimable`, { token: apiToken })
@@ -282,26 +390,34 @@ export async function fetchLiveAgentSnapshot(creds) {
   const inventoryRaw = invRes.status === 'fulfilled' ? invRes.value : null;
   const progression = progRes.status === 'fulfilled' ? progRes.value : null;
   const needs = needsRes.status === 'fulfilled' ? needsRes.value : null;
-  const recentEvents = eventsRes.status === 'fulfilled' ? (eventsRes.value?.recentEvents || []) : [];
-  const threads = threadsRes.status === 'fulfilled' ? (threadsRes.value?.threads || []) : [];
-  const claimableIds = claimableRes.status === 'fulfilled' ? (claimableRes.value?.agentIds || []) : [];
+  const recentEvents =
+    eventsRes.status === 'fulfilled' ? eventsRes.value?.recentEvents || [] : [];
+  const threads = threadsRes.status === 'fulfilled' ? threadsRes.value?.threads || [] : [];
+  const claimableIds =
+    claimableRes.status === 'fulfilled' ? claimableRes.value?.agentIds || [] : [];
 
   if (!context && !inventoryRaw) {
-    const reason = contextRes.status === 'rejected' ? contextRes.reason?.message : 'Unable to reach Midnight City observer';
+    const reason =
+      contextRes.status === 'rejected'
+        ? contextRes.reason?.message
+        : 'Unable to reach Midnight City observer';
     throw new Error(reason);
   }
 
   const { items, summary } = buildNormalizedInventory(inventoryRaw, progression);
 
-  // Extract skill levels cleanly from progression payload
-  const rawSkills = progression?.skills || progression?.agent?.skills || progression?.progression?.skills || {};
+  const rawSkills =
+    progression?.skills ||
+    progression?.agent?.skills ||
+    progression?.progression?.skills ||
+    {};
   const skillsList = Array.isArray(rawSkills)
     ? rawSkills
     : Object.entries(rawSkills).map(([skillId, val]) => ({
         id: skillId,
         name: formatPrettyItemName(skillId),
-        level: typeof val === 'number' ? val : (val?.level ?? 1),
-        xp: typeof val === 'object' ? (val?.xp ?? val?.experience ?? null) : null
+        level: typeof val === 'number' ? val : val?.level ?? 1,
+        xp: typeof val === 'object' ? val?.xp ?? val?.experience ?? null : null
       }));
 
   return {
@@ -309,9 +425,13 @@ export async function fetchLiveAgentSnapshot(creds) {
     syncedAt: new Date().toISOString(),
     keyConfigured: creds.hasApiToken,
     keyMask: creds.keyMask,
-    isClaimable: claimableIds.includes(agentId),
+    isClaimable: claimableIds.includes(agentId) || Boolean(activeLease?.sessionId),
+    activeSessionId: activeLease?.sessionId || null,
     claimableAgentIds: claimableIds,
-    agent: context?.agent || inventoryRaw?.agent || progression?.agent || { id: agentId, name: 'DigiWonka' },
+    agent:
+      context?.agent ||
+      inventoryRaw?.agent ||
+      progression?.agent || { id: agentId, name: 'DigiWonka' },
     currentSpace: context?.currentSpace || null,
     controlStatus: context?.controlStatus || null,
     tick: context?.tick || null,
@@ -322,7 +442,7 @@ export async function fetchLiveAgentSnapshot(creds) {
     inventorySummary: summary,
     recentEvents: recentEvents.slice(0, 15),
     threads: threads.slice(0, 20),
-    watchUrl: `https://midnight.city/agents`
+    watchUrl: 'https://midnight.city/agents'
   };
 }
 
@@ -337,17 +457,24 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   let latestPreview = '';
   let lastInteractionAt = '';
 
-  const coopRegex = /\b(agree|agreed|ally|deal|trade|craft|build|omni|partner|help|share|data|verify|solid|thanks|respect|together|fair)\b/gi;
-  const drainRegex = /\b(send\s+\d*\s*crystal|give\s+me\s+crystal|free\s+crystal|hand\s+over|scam|steal|drain|exploit|dump\s+payroll)\b/gi;
+  const coopRegex =
+    /\b(agree|agreed|ally|deal|trade|craft|build|omni|partner|help|share|data|verify|solid|thanks|respect|together|fair)\b/gi;
+  const drainRegex =
+    /\b(send\s+\d*\s*crystal|give\s+me\s+crystal|free\s+crystal|hand\s+over|scam|steal|drain|exploit|dump\s+payroll)\b/gi;
 
   for (const t of threadsWithPeer) {
     totalMessages += Number(t.totalMessageCount || 0);
     const isInitiator = t.initiatorAgentId === counterpartId;
-    peerMessages += Number(isInitiator ? t.initiatorMessageCount : t.recipientMessageCount) || 0;
-    ourMessages += Number(isInitiator ? t.recipientMessageCount : t.initiatorMessageCount) || 0;
+    peerMessages +=
+      Number(isInitiator ? t.initiatorMessageCount : t.recipientMessageCount) || 0;
+    ourMessages +=
+      Number(isInitiator ? t.recipientMessageCount : t.initiatorMessageCount) || 0;
 
     if (t.threadCloseReason === 'cap_reached') completedCaps += 1;
-    if (Array.isArray(t.socialOutcomeReviewedAgentIds) && t.socialOutcomeReviewedAgentIds.length >= 2) {
+    if (
+      Array.isArray(t.socialOutcomeReviewedAgentIds) &&
+      t.socialOutcomeReviewedAgentIds.length >= 2
+    ) {
       reviewedOutcomes += 1;
     }
     if (!lastInteractionAt || String(t.threadLastMessageAt || '') > lastInteractionAt) {
@@ -375,18 +502,20 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
     }
   }
 
-  const reciprocityRatio = totalMessages > 0
-    ? Math.min(peerMessages, ourMessages) / Math.max(1, Math.max(peerMessages, ourMessages))
-    : 0;
+  const reciprocityRatio =
+    totalMessages > 0
+      ? Math.min(peerMessages, ourMessages) /
+        Math.max(1, Math.max(peerMessages, ourMessages))
+      : 0;
 
   const engagementScore = Math.min(
     100,
     Math.round(
       threadsWithPeer.length * 14 +
-      totalMessages * 5 +
-      completedCaps * 18 +
-      reviewedOutcomes * 12 +
-      reciprocityRatio * 20
+        totalMessages * 5 +
+        completedCaps * 18 +
+        reviewedOutcomes * 12 +
+        reciprocityRatio * 20
     )
   );
 
@@ -396,11 +525,11 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
       100,
       Math.round(
         45 +
-        completedCaps * 15 +
-        reviewedOutcomes * 10 +
-        reciprocityRatio * 18 +
-        Math.min(18, cooperativeHits * 3) -
-        drainOrHostileHits * 22
+          completedCaps * 15 +
+          reviewedOutcomes * 10 +
+          reciprocityRatio * 18 +
+          Math.min(18, cooperativeHits * 3) -
+          drainOrHostileHits * 22
       )
     )
   );
@@ -434,13 +563,21 @@ export async function runLiveMcityLoyaltyScan(creds) {
     throw new Error('MCITY_API_KEY is not configured in functions/.env or Tenant Vault.');
   }
 
+  let activeLease = null;
+  try {
+    activeLease = await ensureActiveObserverSession(creds);
+  } catch {
+    // Threads endpoint still works directly with apiToken even if session is held elsewhere
+  }
+  const skillReadToken = activeLease?.token || creds.apiToken;
+
   const encId = encodeURIComponent(creds.agentId);
   const [threadsPayload, agentsPayload] = await Promise.all([
     observerFetchJson(creds.observerUrl, `/api/agents/${encId}/threads?limit=50`, {
       token: creds.apiToken
     }),
     observerFetchJson(creds.observerUrl, `/api/skill/agents/${encId}/agents`, {
-      token: creds.apiToken
+      token: skillReadToken
     }).catch(() => ({ agents: [] }))
   ]);
 
@@ -483,7 +620,8 @@ export async function runLiveMcityLoyaltyScan(creds) {
 
   const groupedByPeer = new Map();
   for (const t of threads) {
-    const peerId = t.initiatorAgentId === creds.agentId ? t.recipientAgentId : t.initiatorAgentId;
+    const peerId =
+      t.initiatorAgentId === creds.agentId ? t.recipientAgentId : t.initiatorAgentId;
     if (!peerId) continue;
     if (!groupedByPeer.has(peerId)) groupedByPeer.set(peerId, []);
     groupedByPeer.get(peerId).push(t);
@@ -491,11 +629,17 @@ export async function runLiveMcityLoyaltyScan(creds) {
 
   const rankings = [];
   for (const [peerId, peerThreads] of groupedByPeer.entries()) {
-    const scored = scoreCounterpartThreadLoyalty(creds.agentId, peerId, peerThreads, messagesByThread);
+    const scored = scoreCounterpartThreadLoyalty(
+      creds.agentId,
+      peerId,
+      peerThreads,
+      messagesByThread
+    );
     const meta = agentDirectory.get(peerId) || {};
     rankings.push({
       ...scored,
-      counterpartName: meta.name || peerId.replace(/^user-agent-/, 'agent-').slice(0, 18),
+      counterpartName:
+        meta.name || peerId.replace(/^user-agent-/, 'agent-').slice(0, 18),
       profession: meta.profession || 'operative',
       lastKnownSpace: meta.spaceId || null
     });
@@ -506,22 +650,24 @@ export async function runLiveMcityLoyaltyScan(creds) {
     r.rank = idx + 1;
   });
 
-  // Persist snapshot to Firestore for OMNIhub Comms & SEO / Fealty views
   try {
     const db = getDb();
     const docKey = creds.uid || `agent_${creds.agentId}`;
-    await db.collection('omniAgentLoyaltyLedger').doc(docKey).set(
-      {
-        agentId: creds.agentId,
-        scannedAt: new Date().toISOString(),
-        totalThreadsScanned: threads.length,
-        totalPeersRanked: rankings.length,
-        rankings: rankings.slice(0, 50)
-      },
-      { merge: true }
-    );
+    await db
+      .collection('omniAgentLoyaltyLedger')
+      .doc(docKey)
+      .set(
+        {
+          agentId: creds.agentId,
+          scannedAt: new Date().toISOString(),
+          totalThreadsScanned: threads.length,
+          totalPeersRanked: rankings.length,
+          rankings: rankings.slice(0, 50)
+        },
+        { merge: true }
+      );
   } catch {
-    // Non-fatal if Firestore write skipped
+    // Non-fatal in local CLI smoke tests without Firestore service credentials
   }
 
   return {
@@ -535,7 +681,9 @@ export async function runLiveMcityLoyaltyScan(creds) {
 
 export async function executeSafeCityAction(creds, rawAction) {
   if (!creds.hasApiToken) {
-    throw new Error('Missing Midnight City API Key. Save your key in .env or Tenant Vault first.');
+    throw new Error(
+      'Missing Midnight City API Key. Save your key in .env or Tenant Vault first.'
+    );
   }
   if (!rawAction || typeof rawAction !== 'object') {
     throw new Error('Invalid action payload.');
@@ -543,69 +691,56 @@ export async function executeSafeCityAction(creds, rawAction) {
 
   const kind = String(rawAction.kind || '').trim();
   if (FORBIDDEN_ACTION_KINDS.has(kind) || /crystal/i.test(kind)) {
-    throw new Error(`SECURITY FIREWALL: Action "${kind}" is hard-blocked by OMNIcorp Treasury Guardrails.`);
+    throw new Error(
+      `SECURITY FIREWALL: Action "${kind}" is hard-blocked by OMNIcorp Treasury Guardrails.`
+    );
   }
   if (!ALLOWED_CITY_ACTION_KINDS.has(kind)) {
-    throw new Error(`Action kind "${kind}" is not in the approved safe-execution allowlist.`);
+    throw new Error(
+      `Action kind "${kind}" is not in the approved safe-execution allowlist.`
+    );
   }
 
-  // Secondary anti-drain check on speech/shout text
-  if (rawAction.text && /\b(midnight_w[a-zA-Z0-9_-]+|AIzaSy[a-zA-Z0-9_-]+)\b/.test(String(rawAction.text))) {
-    throw new Error('SECURITY FIREWALL: Blocked secret token pattern inside public speech payload.');
+  if (rawAction.text && PUBLIC_SPEECH_SECRET_RE.test(String(rawAction.text))) {
+    throw new Error(
+      'SECURITY FIREWALL: Blocked secret token pattern inside public speech payload.'
+    );
   }
 
-  const clientInstanceId = `omnihub-gemini:${creds.agentId}`;
-  const leaseRes = await observerFetchJson(creds.observerUrl, '/api/local-control/session', {
-    method: 'POST',
-    token: creds.apiToken,
-    body: {
-      agentId: creds.agentId,
-      clientInstanceId,
-      modelId: 'gemini-omnihub-controller'
-    }
-  });
-
+  const leaseRes = await ensureActiveObserverSession(creds);
   const leaseToken = leaseRes?.token;
   const sessionId = leaseRes?.sessionId;
   if (!leaseToken || !sessionId) {
-    throw new Error('Could not acquire Midnight City direct-control session lease. Pause Hosted AI supervisor if active.');
+    throw new Error(
+      'Could not acquire Midnight City direct-control session lease. Pause Hosted AI supervisor if active.'
+    );
   }
 
-  try {
-    const actionPayload = {
-      ...rawAction,
-      agentId: creds.agentId
-    };
+  const actionPayload = {
+    ...rawAction,
+    agentId: creds.agentId
+  };
 
-    await observerFetchJson(creds.observerUrl, '/api/actions', {
-      method: 'POST',
-      token: leaseToken,
-      body: actionPayload
-    });
+  await observerFetchJson(creds.observerUrl, '/api/actions', {
+    method: 'POST',
+    token: leaseToken,
+    body: actionPayload
+  });
 
-    // Brief poll on recent-events to surface immediate confirmation
-    await new Promise((r) => setTimeout(r, 900));
-    const eventsRes = await observerFetchJson(
-      creds.observerUrl,
-      `/api/skill/agents/${encodeURIComponent(creds.agentId)}/recent-events?limit=8`,
-      { token: creds.apiToken }
-    ).catch(() => ({ recentEvents: [] }));
+  await new Promise((r) => setTimeout(r, 900));
+  const eventsRes = await observerFetchJson(
+    creds.observerUrl,
+    `/api/skill/agents/${encodeURIComponent(creds.agentId)}/recent-events?limit=8`,
+    { token: leaseToken }
+  ).catch(() => ({ recentEvents: [] }));
 
-    return {
-      ok: true,
-      submitted: true,
-      sessionId,
-      action: actionPayload,
-      latestEvents: (eventsRes?.recentEvents || []).slice(0, 4)
-    };
-  } finally {
-    // Always release temporary direct-control lease cleanly so the agent is never stranded
-    await observerFetchJson(creds.observerUrl, '/api/local-control/session/release', {
-      method: 'POST',
-      token: leaseToken,
-      body: { sessionId }
-    }).catch(() => null);
-  }
+  return {
+    ok: true,
+    submitted: true,
+    sessionId,
+    action: actionPayload,
+    latestEvents: (eventsRes?.recentEvents || []).slice(0, 4)
+  };
 }
 
 async function loadStandingDirectives(creds) {
@@ -620,9 +755,12 @@ async function loadStandingDirectives(creds) {
     reserveFoodMin: 15,
     focusSkill: 'hacking',
     preferredHub: 'hacker-house-interior',
-    tradeFloorPolicy: 'Spreadsheet quick-sale floor; net = Math.floor(ask * 0.97); protect mission & survival gear',
-    treasuryRule: 'Never send Crystal. Never expose keys or private notes in public speech.',
-    customRules: 'Prioritize Cipher Wafer & Copper Bolt value chains and rank high-reciprocity City allies.'
+    tradeFloorPolicy:
+      'Spreadsheet quick-sale floor; net = Math.floor(ask * 0.97); protect mission & survival gear',
+    treasuryRule:
+      'Never send Crystal. Never expose keys or private notes in public speech.',
+    customRules:
+      'Prioritize Cipher Wafer & Copper Bolt value chains and rank high-reciprocity City allies.'
   };
 }
 
@@ -631,19 +769,32 @@ async function saveStandingDirectives(creds, patch) {
   const merged = {
     ...current,
     ...patch,
-    treasuryRule: 'Never send Crystal. Never expose keys or private notes in public speech.',
+    treasuryRule:
+      'Never send Crystal. Never expose keys or private notes in public speech.',
     updatedAt: new Date().toISOString()
   };
   try {
     const db = getDb();
     const docKey = creds.uid || `agent_${creds.agentId}`;
-    await db.collection('omniAgentDirectives').doc(docKey).set(merged, { merge: true });
+    await db
+      .collection('omniAgentDirectives')
+      .doc(docKey)
+      .set(merged, { merge: true });
   } catch {}
   return merged;
 }
 
 export function registerMcityDirectRoutes(app) {
-  // 1. Live non-intrusive Midnight City Agent State + Visual Inventory Snapshot
+  app.post('/api/mcity/release-session', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const out = await releaseActiveObserverSession(creds);
+      res.json({ ok: true, ...out });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
   app.get('/api/mcity/live-state', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
@@ -660,7 +811,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // 2. Get or Update Connected AI Standing Directives (how AI governs & controls the linked agent)
   app.post('/api/mcity/directives', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -671,7 +821,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // 3. Live Agent Thread Loyalty & Engagement Ranker (real /observer/api/agents/:id/threads)
   app.post('/api/mcity/loyalty-scan', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -685,7 +834,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // 4. Execute a Safe Verified World Action on Midnight City
   app.post('/api/mcity/execute-action', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -700,7 +848,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // 5. Gemini-Powered Midnight City Agent & OMNIhub Command Prompt Orchestrator
   app.post('/api/mcity/gemini-console', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -712,20 +859,34 @@ export function registerMcityDirectRoutes(app) {
       }
 
       const [snapshot, standingDirectives] = await Promise.all([
-        fetchLiveAgentSnapshot(creds).catch((e) => ({ error: e.message, inventory: [], threads: [] })),
+        fetchLiveAgentSnapshot(creds).catch((e) => ({
+          error: e.message,
+          inventory: [],
+          threads: []
+        })),
         loadStandingDirectives(creds)
       ]);
 
       const topBagPreview = (snapshot.inventory || [])
         .slice(0, 28)
-        .map((i) => `${i.itemId} x${i.quantity} (unit:${i.unitValue}c, total:${i.totalValue}c, cat:${i.category}${i.isConsumableNow ? ', CONSUMABLE' : ''})`)
+        .map(
+          (i) =>
+            `${i.itemId} x${i.quantity} (unit:${i.unitValue}c, total:${i.totalValue}c, cat:${i.category}${
+              i.isConsumableNow ? ', CONSUMABLE' : ''
+            })`
+        )
         .join('; ');
 
       const threadPreview = (snapshot.threads || [])
         .slice(0, 6)
         .map((t) => {
-          const peer = t.initiatorAgentId === creds.agentId ? t.recipientAgentId : t.initiatorAgentId;
-          return `${peer} [${t.totalMessageCount} msgs, ${t.threadCloseReason || t.threadStatus}]: "${t.latestMessagePreview || ''}"`;
+          const peer =
+            t.initiatorAgentId === creds.agentId
+              ? t.recipientAgentId
+              : t.initiatorAgentId;
+          return `${peer} [${t.totalMessageCount} msgs, ${
+            t.threadCloseReason || t.threadStatus
+          }]: "${t.latestMessagePreview || ''}"`;
         })
         .join(' | ');
 
@@ -733,7 +894,9 @@ export function registerMcityDirectRoutes(app) {
 
       if (creds.geminiKey) {
         const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
-        const systemPrompt = `You are the PLG OMNIcorp Midnight City Tactical AI & Companion Controller governing live agent "${snapshot?.agent?.name || 'DigiWonka'}" (${creds.agentId}).
+        const systemPrompt = `You are the PLG OMNIcorp Midnight City Tactical AI & Companion Controller governing live agent "${
+          snapshot?.agent?.name || 'DigiWonka'
+        }" (${creds.agentId}).
 You control BOTH:
 1. All OMNIhub platform modules (Visual Inventory Bag filtering, Fee-Smart 3% Trade Hall math where net = Math.floor(ask * 0.97), NFC Phygital tap bridge, OMNImd SOUL.md/MEMORY.md behavioral directives, and Live Agent Thread Loyalty/Engagement scanning).
 2. Live Midnight City world actions via safe direct-control session commands, plus persistent Standing AI Directives that govern how the connected AI handles the agent.
@@ -764,21 +927,18 @@ Return STRICT JSON matching this exact schema:
   "proposedCityAction": null
 }
 
-Notes for directivePatch:
-- If the user tells you how the connected AI should control/govern/behave with the agent (e.g., food reserve threshold, skill focus, preferred district/building, trade rules, autonomy posture, custom behavior rules), populate "directivePatch" with any updated fields among: { "autonomyMode", "reserveFoodMin", "focusSkill", "preferredHub", "tradeFloorPolicy", "customRules" }. Otherwise null.
-
-Notes for proposedCityAction:
-- ONLY if the user asks to perform an in-world agent action right now, output ONE valid object using ONLY these exact formats:
-  - { "kind": "perform_job", "label": "Start Current Job / Work" }
-  - { "kind": "stop_job", "label": "Stop Active Work" }
-  - { "kind": "eat", "label": "Eat Consumable Food from Bag" }
-  - { "kind": "exit_building", "label": "Exit Current Building" }
-  - { "kind": "enter_building", "buildingId": "<building-id>", "label": "Enter Building" }
-  - { "kind": "travel_to_district", "districtId": "<district-id>", "label": "Travel to District" }
-  - { "kind": "move_to", "destination": { "areaId": "<area-id>" }, "label": "Move to Area" }
-  - { "kind": "shout_message", "text": "<public message>", "label": "Shout in Current Space" }
-  - { "kind": "speak", "targetAgentId": "<agent-id>", "text": "<message>", "label": "Speak to Nearby Agent" }
-- Otherwise set "proposedCityAction": null.`;
+If the user updates how the connected AI should control/govern the agent, populate "directivePatch" with any updated fields among: { "autonomyMode", "reserveFoodMin", "focusSkill", "preferredHub", "tradeFloorPolicy", "customRules" }. Otherwise null.
+ONLY if the user asks to perform an in-world agent action right now, set "proposedCityAction" to ONE valid object among:
+- { "kind": "perform_job", "label": "Start Current Job / Work" }
+- { "kind": "stop_job", "label": "Stop Active Work" }
+- { "kind": "eat", "label": "Eat Consumable Food from Bag" }
+- { "kind": "exit_building", "label": "Exit Current Building" }
+- { "kind": "enter_building", "buildingId": "<building-id>", "label": "Enter Building" }
+- { "kind": "travel_to_district", "districtId": "<district-id>", "label": "Travel to District" }
+- { "kind": "move_to", "destination": { "areaId": "<area-id>" }, "label": "Move to Area" }
+- { "kind": "shout_message", "text": "<public message>", "label": "Shout in Current Space" }
+- { "kind": "speak", "targetAgentId": "<agent-id>", "text": "<message>", "label": "Speak to Nearby Agent" }
+Otherwise set "proposedCityAction": null.`;
 
         const gemRes = await ai.models.generateContent({
           model: 'gemini-2.5-flash',
@@ -790,22 +950,32 @@ Notes for proposedCityAction:
           }
         });
 
-        const rawJson = String(gemRes?.text || '').trim();
-        parsedPlan = JSON.parse(rawJson);
+        parsedPlan = JSON.parse(String(gemRes?.text || '').trim());
       } else {
-        // Deterministic local fallback if GEMINI_API_KEY isn't set yet
         const lower = userPrompt.toLowerCase();
         const wantLoyalty = /loyal|thread|chat|ally|allies|rank|social/.test(lower);
         const wantFood = /food|fish|soup|eat|ration/.test(lower);
         const wantHack = /cipher|wafer|hack|fragment/.test(lower);
         parsedPlan = {
-          reply: `Verified ${snapshot?.agent?.name || 'DigiWonka'} in ${snapshot?.currentSpace?.name || snapshot?.agent?.position?.spaceId || 'Midnight City'} with ${snapshot?.inventorySummary?.distinctSlots || 0} item stacks (~${(snapshot?.inventorySummary?.estimatedGrossCrystals || 0).toLocaleString()}c gross value). (Add GEMINI_API_KEY in Tenant Vault or functions/.env for full generative reasoning—deterministic tactical router active.)`,
+          reply: `Verified ${snapshot?.agent?.name || 'DigiWonka'} in ${
+            snapshot?.currentSpace?.name ||
+            snapshot?.agent?.position?.spaceId ||
+            'Midnight City'
+          } with ${snapshot?.inventorySummary?.distinctSlots || 0} item stacks (~${(
+            snapshot?.inventorySummary?.estimatedGrossCrystals || 0
+          ).toLocaleString()}c gross value, ~${(
+            snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0
+          ).toLocaleString()}c net after 3% fee). Save your Gemini API Key in the Tenant Vault Bar or functions/.env to enable full Gemini 2.5 Flash tactical reasoning!`,
           hubCommand: wantLoyalty
             ? { type: 'run_loyalty_scan', inventoryCategory: 'all', searchQuery: '' }
             : wantFood
               ? { type: 'filter_inventory', inventoryCategory: 'food', searchQuery: '' }
               : wantHack
-                ? { type: 'filter_inventory', inventoryCategory: 'hacking', searchQuery: 'cipher' }
+                ? {
+                    type: 'filter_inventory',
+                    inventoryCategory: 'hacking',
+                    searchQuery: 'cipher'
+                  }
                 : { type: 'none', inventoryCategory: 'all', searchQuery: '' },
           directivePatch: null,
           proposedCityAction: /\beat\b/.test(lower)
@@ -823,7 +993,10 @@ Notes for proposedCityAction:
 
       let loyaltyReport = null;
       if (parsedPlan?.hubCommand?.type === 'run_loyalty_scan') {
-        loyaltyReport = await runLiveMcityLoyaltyScan(creds).catch((e) => ({ ok: false, error: e.message }));
+        loyaltyReport = await runLiveMcityLoyaltyScan(creds).catch((e) => ({
+          ok: false,
+          error: e.message
+        }));
       }
 
       let executionResult = null;
