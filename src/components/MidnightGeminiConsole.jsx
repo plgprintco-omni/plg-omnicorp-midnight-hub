@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { generateRecruitMarkdownBundle } from '../utils/markdownBuilder';
 
 const CATEGORY_TABS = [
   { id: 'all', label: 'ALL' },
@@ -12,23 +13,19 @@ const CATEGORY_TABS = [
 const RARITY_STYLES = {
   epic: {
     border: 'border-fuchsia-500/75 hover:border-fuchsia-400',
-    glow: 'shadow-[0_0_16px_rgba(217,70,239,0.22)]',
-    dot: 'bg-fuchsia-400'
+    glow: 'shadow-[0_0_16px_rgba(217,70,239,0.22)]'
   },
   rare: {
     border: 'border-cyan-400/75 hover:border-cyan-300',
-    glow: 'shadow-[0_0_14px_rgba(34,211,238,0.18)]',
-    dot: 'bg-cyan-400'
+    glow: 'shadow-[0_0_14px_rgba(34,211,238,0.18)]'
   },
   uncommon: {
     border: 'border-emerald-500/65 hover:border-emerald-400',
-    glow: 'shadow-[0_0_12px_rgba(16,185,129,0.15)]',
-    dot: 'bg-emerald-400'
+    glow: 'shadow-[0_0_12px_rgba(16,185,129,0.15)]'
   },
   common: {
     border: 'border-zinc-700/80 hover:border-zinc-500',
-    glow: '',
-    dot: 'bg-zinc-400'
+    glow: ''
   }
 };
 
@@ -40,27 +37,34 @@ const ITEM_GLYPHS = {
   materials: '⚙️'
 };
 
-const QUICK_PROMPTS = [
+const AUTONOMOUS_MISSION_PRESETS = [
   {
-    label: 'Audit 70-Stack Bag & Best 97% Net Sales',
+    label: '⚡ Tempest Federation Order Run',
     prompt:
-      'Audit DigiWonka live inventory right now. Name our top-value stacks, what to hold for crafting/survival, and exact 3%-fee-smart Trade Hall pricing.'
+      'Tempest Federation sent a wholesale order for 100 copper_bolt and 50 cipher_wafer! Check DigiWonka live inventory, eat food if needed, craft any deficit if required, stage/post the 3%-fee-smart offer_trade batches for crystal at our spreadsheet floor, announce readiness in room, and sync our OMNImd Nest.'
   },
   {
-    label: 'Scan 50 Agent Threads & Rank Loyalty',
+    label: '🌙 Moonlight Trading Post Supply Run',
     prompt:
-      'Run a live Midnight City thread loyalty scan on DigiWonka conversations and rank our top S/A-grade allies vs watch-list risks.'
+      'Build and execute a complete Moonlight Trading Post wholesale supply run using our highest-liquidity surplus stacks (protecting gear and >=20 food reserve), post a Fee-Smart Peer Trade Offer for crystal, and run a loyalty scan.'
   },
   {
-    label: 'Stage Peer Trade: 100 Copper Bolts',
+    label: '🔄 Full Autonomous Ops Sweep',
     prompt:
-      'Stage a Peer Trade Offer selling 100 copper_bolt for crystal at our 40c spreadsheet floor and show me the net payout.'
+      'Run a complete autonomous OMNIcorp sweep: verify survival rations, start work or craft high-margin Hacker House tech, scan all 50 agent threads for S-grade allies, and sync our OMNImd SOUL.md and MEMORY.md Nest.'
   },
   {
-    label: 'Lock AI Rules: Hacker House + 20 Food',
+    label: '📄 Upgrade OMNImd Nest (<2k Hosted SOUL)',
     prompt:
-      'Update our connected AI standing directives: focus hacking and cipher_wafer crafting in hacker-house-interior, keep >=20 consumable food reserve, and enforce Never send Crystal.'
+      'Open our OMNImd Builder Nest, lock standing directives for autonomous faction order fulfillment in hacker-house-interior with >=20 food reserve and Never send Crystal, and refresh our markdown bundle.'
   }
+];
+
+const MD_DOC_KEYS = [
+  { key: 'soulMd', filename: 'SOUL.md', label: 'SOUL.md' },
+  { key: 'userMd', filename: 'USER.md', label: 'USER.md' },
+  { key: 'memoryMd', filename: 'MEMORY.md', label: 'MEMORY.md' },
+  { key: 'roadmapMd', filename: 'GAMEPLAY_ROADMAP.md', label: 'ROADMAP.md' }
 ];
 
 export default function MidnightGeminiConsole({ user, onNavigateTab }) {
@@ -70,12 +74,14 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [passiveObserverMode, setPassiveObserverMode] = useState(false);
   const [stateError, setStateError] = useState('');
 
+  // Right-pane tabs: 'inventory' | 'chat' | 'omnimd' | 'loyalty' | 'directives'
   const [rightPaneTab, setRightPaneTab] = useState('inventory');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('value');
   const [selectedItem, setSelectedItem] = useState(null);
 
+  // Bag Inspector sub-drawer: 'none' | 'trade' | 'craft'
   const [inspectorMode, setInspectorMode] = useState('none');
   const [tradeGiveQty, setTradeGiveQty] = useState(10);
   const [tradeWantItem, setTradeWantItem] = useState('crystal');
@@ -84,31 +90,53 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [craftRecipeId, setCraftRecipeId] = useState('');
   const [craftQty, setCraftQty] = useState(1);
 
+  // Live In-World Agent Chat Box + AI Auto-Responder
   const [selectedThread, setSelectedThread] = useState(null);
   const [threadMessages, setThreadMessages] = useState([]);
   const [loadingThread, setLoadingThread] = useState(false);
+  const [autoRespondingThread, setAutoRespondingThread] = useState(false);
   const [chatTargetAgentId, setChatTargetAgentId] = useState('');
   const [chatText, setChatText] = useState('');
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
 
+  // Loyalty scan state
   const [loyaltyReport, setLoyaltyReport] = useState(null);
   const [scanningLoyalty, setScanningLoyalty] = useState(false);
 
+  // Standing AI Directives
   const [directives, setDirectives] = useState({
-    autonomyMode: 'tactical_companion',
+    autonomyMode: 'full_autonomous_pipeline',
     aiModel: 'gemini-4-carbon',
-    reserveFoodMin: 15,
+    reserveFoodMin: 20,
     focusSkill: 'hacking',
     preferredHub: 'hacker-house-interior',
     tradeFloorPolicy: 'Spreadsheet quick-sale floor; net = Math.floor(ask * 0.97)',
     treasuryRule: 'Never send Crystal. Never expose keys or private notes in public speech.',
-    customRules: ''
+    customRules:
+      'Auto-fulfill Tempest Federation & Moonlight Trading Post orders end-to-end; maintain >=20 food; prioritize Cipher Wafer & Copper Bolt margins.'
   });
   const [savingDirectives, setSavingDirectives] = useState(false);
 
+  // Apex OMNImd Builder Nest state
+  const [activeMdDoc, setActiveMdDoc] = useState('soulMd');
+  const [compactSoulMode, setCompactSoulMode] = useState(true);
+  const [mdCustomFocus, setMdCustomFocus] = useState(
+    'Tempest Federation & Moonlight Trading Post autonomous order fulfillment + Phygital NFC Bridge + 1-to-99 mastery'
+  );
+  const [mdBundle, setMdBundle] = useState(() =>
+    generateRecruitMarkdownBundle({ compactSoul: true })
+  );
+  const [enhancingMd, setEnhancingMd] = useState(false);
+  const [copiedMd, setCopiedMd] = useState('');
+
+  // Autonomous Multi-Step Mission Queue Runner
+  const [autoRunMissions, setAutoRunMissions] = useState(true);
+  const [activeMission, setActiveMission] = useState(null);
+  const abortMissionRef = useRef(false);
+
+  // Gemini-4-Carbon Chat Prompt state
   const [promptInput, setPromptInput] = useState('');
-  const [autoExecuteWorldActions, setAutoExecuteWorldActions] = useState(false);
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [executingAction, setExecutingAction] = useState(false);
   const [activeModelBadge, setActiveModelBadge] = useState('gemini-4-carbon');
@@ -118,7 +146,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       role: 'assistant',
       model: 'gemini-4-carbon',
       timestamp: new Date().toLocaleTimeString(),
-      text: 'GEMINI-4-CARBON // MIDNIGHT CITY DIRECT-CONTROL COCKPIT ONLINE.\n• Prompt me to control any OMNIhub feature, rewrite connected AI autonomy directives, or execute verified world actions.\n• Use the right HUD for your live 70-stack Visual Inventory (with 1-click Peer Trade & Craft drawers), Live In-World Agent Chat Box, and Thread Loyalty Ledger.'
+      text: 'GEMINI-4-CARBON // AUTONOMOUS MISSION RUNNER & APEX OMNImd NEST ONLINE.\n• Tell me what you want DigiWonka to do in plain English—from single commands to complete multi-step faction order runs (Tempest Federation, Moonlight Trading Post, crafting + trade + comms).\n• "Auto-Run Full Missions" is ON: I will compile and execute every safe in-world & hub step sequentially while displaying live progress.'
     }
   ]);
 
@@ -135,6 +163,57 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     return headers;
   }, [user]);
 
+  // Rebuild deterministic OMNImd Nest whenever live telemetry, loyalty, directives, or compact mode updates
+  const syncLocalOmnimdNest = useCallback(
+    (snapOverride, loyaltyOverride, dirOverride, compactOverride) => {
+      const s = snapOverride ?? snapshot;
+      const l = loyaltyOverride ?? loyaltyReport;
+      const d = dirOverride ?? directives;
+      const isCompact = compactOverride ?? compactSoulMode;
+
+      try {
+        const topItemsText = (s?.inventory || [])
+          .slice(0, 6)
+          .map((i) => `${i.name} x${i.quantity} (${i.totalValue}c)`)
+          .join(', ');
+        const topAlliesText = (l?.rankings || [])
+          .slice(0, 4)
+          .map((r) => `${r.counterpartName} [Grade ${r.loyaltyGrade}]`)
+          .join(', ');
+
+        const fresh = generateRecruitMarkdownBundle({
+          agentName: s?.agent?.name || 'DigiWonka',
+          agentId: s?.agent?.id || 'user-agent-6rkqlez4ugh1csq',
+          focusSkill: d?.focusSkill || 'hacking',
+          preferredHub: d?.preferredHub || 'hacker-house-interior',
+          reserveFoodMin: d?.reserveFoodMin ?? 20,
+          autonomyMode: d?.autonomyMode || 'full_autonomous_pipeline',
+          compactSoul: isCompact,
+          customGoal: mdCustomFocus || d?.customRules || '',
+          liveTelemetry: s?.inventorySummary
+            ? {
+                distinctSlots: s.inventorySummary.distinctSlots,
+                grossCrystals: s.inventorySummary.estimatedGrossCrystals,
+                netCrystals: s.inventorySummary.estimatedNetTradeHallCrystals,
+                topItemsText,
+                topAlliesText
+              }
+            : null
+        });
+        setMdBundle(fresh);
+        window.dispatchEvent(
+          new CustomEvent('omni:directives-updated', {
+            detail: { directives: d, bundle: fresh }
+          })
+        );
+        return fresh;
+      } catch {
+        return null;
+      }
+    },
+    [snapshot, loyaltyReport, directives, compactSoulMode, mdCustomFocus]
+  );
+
   const refreshLiveState = useCallback(
     async (forcePassive = passiveObserverMode) => {
       setLoadingState(true);
@@ -149,35 +228,42 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         }
         setSnapshot(data);
         if (data.geminiModel) setActiveModelBadge(data.geminiModel);
+        const mergedDir = data.standingDirectives
+          ? { ...directives, ...data.standingDirectives }
+          : directives;
         if (data.standingDirectives) {
-          setDirectives((prev) => ({ ...prev, ...data.standingDirectives }));
+          setDirectives(mergedDir);
         }
         if (Array.isArray(data.inventory) && data.inventory.length > 0) {
           setSelectedItem((prev) =>
-            prev ? data.inventory.find((i) => i.itemId === prev.itemId) || data.inventory[0] : data.inventory[0]
+            prev
+              ? data.inventory.find((i) => i.itemId === prev.itemId) || data.inventory[0]
+              : data.inventory[0]
           );
         }
         if (Array.isArray(data.recipes) && data.recipes.length > 0 && !craftRecipeId) {
           setCraftRecipeId(data.recipes[0].recipeId);
         }
+        syncLocalOmnimdNest(data, loyaltyReport, mergedDir, compactSoulMode);
       } catch (err) {
         setStateError(err.message || 'Unable to reach Midnight City observer.');
       } finally {
         setLoadingState(false);
       }
     },
-    [getAuthHeaders, passiveObserverMode, craftRecipeId]
+    [getAuthHeaders, passiveObserverMode, craftRecipeId, directives, loyaltyReport, compactSoulMode, syncLocalOmnimdNest]
   );
 
   useEffect(() => {
     refreshLiveState(passiveObserverMode);
     const timer = setInterval(() => refreshLiveState(passiveObserverMode), 45000);
     return () => clearInterval(timer);
-  }, [refreshLiveState, passiveObserverMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passiveObserverMode]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, activeMission]);
 
   useEffect(() => {
     if (selectedItem) {
@@ -246,7 +332,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           role: 'assistant',
           model: activeModelBadge,
           timestamp: new Date().toLocaleTimeString(),
-          text: `DIRECT-CONTROL LEASE CLAIMED (Session ${String(data.activeSessionId || '').slice(0, 8)}).`
+          text: `DIRECT-CONTROL LEASE CLAIMED (Session ${String(data.activeSessionId || '').slice(0, 8)}). Autonomous execution ready.`
         }
       ]);
     } catch (err) {
@@ -256,47 +342,250 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     }
   };
 
-  const handleExecuteCityAction = async (actionObj) => {
-    if (!actionObj) return null;
-    setExecutingAction(true);
-    setPassiveObserverMode(false);
+  const handleExecuteCityAction = useCallback(
+    async (actionObj, silent = false) => {
+      if (!actionObj) return null;
+      setExecutingAction(true);
+      setPassiveObserverMode(false);
+      try {
+        const headers = await getAuthHeaders();
+        const { label, ...cleanAction } = actionObj;
+        const res = await fetch('/api/mcity/execute-action', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ action: cleanAction })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Execution rejected');
+        if (data.snapshot) setSnapshot(data.snapshot);
+        if (!silent) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `exec-${Date.now()}`,
+              role: 'assistant',
+              model: activeModelBadge,
+              timestamp: new Date().toLocaleTimeString(),
+              text: `EXECUTED IN MIDNIGHT CITY -> [${label || cleanAction.kind}] confirmed on lease ${String(
+                data.sessionId || ''
+              ).slice(0, 8)}.`
+            }
+          ]);
+        }
+        return data;
+      } catch (err) {
+        if (!silent) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `exec-err-${Date.now()}`,
+              role: 'system',
+              timestamp: new Date().toLocaleTimeString(),
+              text: `City Action Blocked/Failed: ${err.message}`
+            }
+          ]);
+        }
+        throw err;
+      } finally {
+        setExecutingAction(false);
+      }
+    },
+    [getAuthHeaders, activeModelBadge]
+  );
+
+  const triggerLoyaltyScan = useCallback(
+    async (switchTab = true) => {
+      setScanningLoyalty(true);
+      if (switchTab) setRightPaneTab('loyalty');
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/mcity/loyalty-scan', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Loyalty scan failed');
+        setLoyaltyReport(data);
+        syncLocalOmnimdNest(snapshot, data, directives, compactSoulMode);
+        return data;
+      } catch (err) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'system',
+            timestamp: new Date().toLocaleTimeString(),
+            text: `Loyalty Scan Error: ${err.message}`
+          }
+        ]);
+        return null;
+      } finally {
+        setScanningLoyalty(false);
+      }
+    },
+    [getAuthHeaders, snapshot, directives, compactSoulMode, syncLocalOmnimdNest]
+  );
+
+  const handleEnhanceOmnimdWithAi = useCallback(async () => {
+    setEnhancingMd(true);
     try {
       const headers = await getAuthHeaders();
-      const { label, ...cleanAction } = actionObj;
-      const res = await fetch('/api/mcity/execute-action', {
+      const res = await fetch('/api/mcity/enhance-omnimd', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ action: cleanAction })
+        body: JSON.stringify({
+          compactSoul: compactSoulMode,
+          customFocus: mdCustomFocus,
+          bundle: mdBundle
+        })
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Execution rejected');
-      if (data.snapshot) setSnapshot(data.snapshot);
+      if (!res.ok || !data.ok) throw new Error(data.error || 'AI OMNImd enhance failed');
+      setMdBundle(data.bundle);
+      window.dispatchEvent(
+        new CustomEvent('omni:directives-updated', {
+          detail: { directives, bundle: data.bundle }
+        })
+      );
+      return data.bundle;
+    } catch (err) {
+      setStateError(`OMNImd AI Enhance: ${err.message}`);
+      return null;
+    } finally {
+      setEnhancingMd(false);
+    }
+  }, [getAuthHeaders, compactSoulMode, mdCustomFocus, mdBundle, directives]);
+
+  // SEQUENTIAL MULTI-STEP AUTONOMOUS MISSION RUNNER
+  const executeMissionSequence = useCallback(
+    async (missionObj) => {
+      if (!missionObj || !Array.isArray(missionObj.steps) || missionObj.steps.length === 0) return;
+      abortMissionRef.current = false;
+
+      const initializedSteps = missionObj.steps.map((s, idx) => ({
+        ...s,
+        id: `step-${idx}`,
+        status: s.status === 'done' ? 'done' : 'pending',
+        detail: s.detail || ''
+      }));
+
+      setActiveMission({
+        title: missionObj.title || 'AUTONOMOUS MULTI-STEP RUN',
+        running: true,
+        steps: initializedSteps
+      });
+
+      for (let i = 0; i < initializedSteps.length; i++) {
+        if (abortMissionRef.current) {
+          setActiveMission((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  running: false,
+                  steps: prev.steps.map((st, idx) =>
+                    idx >= i && st.status === 'pending' ? { ...st, status: 'aborted' } : st
+                  )
+                }
+              : null
+          );
+          return;
+        }
+
+        const step = initializedSteps[i];
+        if (step.status === 'done') continue;
+
+        setActiveMission((prev) =>
+          prev
+            ? {
+                ...prev,
+                steps: prev.steps.map((st, idx) =>
+                  idx === i ? { ...st, status: 'running' } : st
+                )
+              }
+            : null
+        );
+
+        try {
+          if (step.stepType === 'hub_task') {
+            if (step.task === 'run_loyalty_scan') {
+              const rep = await triggerLoyaltyScan(false);
+              initializedSteps[i].detail = rep?.rankings?.[0]
+                ? `Ranked ${rep.rankings.length} peers (#1 ${rep.rankings[0].counterpartName})`
+                : 'Threads graded';
+            } else {
+              syncLocalOmnimdNest();
+              await handleEnhanceOmnimdWithAi();
+              initializedSteps[i].detail = 'Apex OMNImd Nest synced with live telemetry';
+            }
+          } else if (step.action) {
+            const out = await handleExecuteCityAction(
+              { ...step.action, label: step.label },
+              true
+            );
+            initializedSteps[i].detail = `Confirmed on lease ${String(out?.sessionId || '').slice(0, 8)}`;
+          }
+
+          initializedSteps[i].status = 'done';
+          setActiveMission((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  steps: prev.steps.map((st, idx) =>
+                    idx === i
+                      ? { ...st, status: 'done', detail: initializedSteps[i].detail }
+                      : st
+                  )
+                }
+              : null
+          );
+        } catch (stepErr) {
+          initializedSteps[i].status = 'failed';
+          initializedSteps[i].detail = stepErr.message;
+          setActiveMission((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  running: false,
+                  steps: prev.steps.map((st, idx) =>
+                    idx === i ? { ...st, status: 'failed', detail: stepErr.message } : st
+                  )
+                }
+              : null
+          );
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `mfail-${Date.now()}`,
+              role: 'system',
+              timestamp: new Date().toLocaleTimeString(),
+              text: `Mission halted at Step ${i + 1} (${step.label}): ${stepErr.message}`
+            }
+          ]);
+          return;
+        }
+      }
+
+      setActiveMission((prev) => (prev ? { ...prev, running: false } : null));
       setMessages((prev) => [
         ...prev,
         {
-          id: `exec-${Date.now()}`,
+          id: `mdone-${Date.now()}`,
           role: 'assistant',
           model: activeModelBadge,
           timestamp: new Date().toLocaleTimeString(),
-          text: `EXECUTED IN MIDNIGHT CITY -> [${label || cleanAction.kind}] submitted on lease ${String(data.sessionId || '').slice(0, 8)}.`
+          text: `✓ AUTONOMOUS RUN COMPLETE: "${missionObj.title}" (${initializedSteps.length}/${initializedSteps.length} steps confirmed in Midnight City & OMNIhub).`
         }
       ]);
-      return data;
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `exec-err-${Date.now()}`,
-          role: 'system',
-          timestamp: new Date().toLocaleTimeString(),
-          text: `City Action Blocked/Failed: ${err.message}`
-        }
-      ]);
-      return null;
-    } finally {
-      setExecutingAction(false);
-    }
-  };
+    },
+    [
+      activeModelBadge,
+      handleExecuteCityAction,
+      triggerLoyaltyScan,
+      syncLocalOmnimdNest,
+      handleEnhanceOmnimdWithAi
+    ]
+  );
 
   const openThreadTranscript = async (thread) => {
     setSelectedThread(thread);
@@ -306,7 +595,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     setLoadingThread(true);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`/api/mcity/thread/${encodeURIComponent(thread.threadId)}`, { headers });
+      const res = await fetch(`/api/mcity/thread/${encodeURIComponent(thread.threadId)}`, {
+        headers
+      });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Could not load thread');
       setThreadMessages(data.messages || []);
@@ -314,6 +605,59 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       setThreadMessages([{ id: 'err', text: `Failed to load transcript: ${err.message}` }]);
     } finally {
       setLoadingThread(false);
+    }
+  };
+
+  const handleAutoRespondAndFulfillThread = async () => {
+    if (!selectedThread || autoRespondingThread) return;
+    setAutoRespondingThread(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/mcity/auto-respond-thread', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          threadId: selectedThread.threadId,
+          counterpartAgentId: selectedThread.counterpartAgentId,
+          counterpartName: selectedThread.counterpartName,
+          autoDispatch: autoRunMissions
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Auto-respond failed');
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ar-${Date.now()}`,
+          role: 'assistant',
+          model: data.modelUsed || activeModelBadge,
+          timestamp: new Date().toLocaleTimeString(),
+          text: `🤖 THREAD INTAKE [${data.detectedIntent?.toUpperCase()}] w/ ${selectedThread.counterpartName}:\n${data.tacticalSummary}\nDrafted Reply: "${data.replyText}"`
+        }
+      ]);
+
+      if (Array.isArray(data.missionPlan) && data.missionPlan.length > 0) {
+        const steps = data.missionPlan.map((s, idx) =>
+          idx === 0 && data.firstStepExecution?.ok
+            ? { ...s, status: 'done', detail: 'Auto-dispatched speak reply' }
+            : s
+        );
+        const mObj = {
+          title: `${selectedThread.counterpartName.toUpperCase()} THREAD ORDER & FULFILLMENT`,
+          steps
+        };
+        if (autoRunMissions) {
+          executeMissionSequence(mObj);
+        } else {
+          setActiveMission({ ...mObj, running: false });
+        }
+      }
+      openThreadTranscript(selectedThread);
+    } catch (err) {
+      setStateError(`Thread Auto-Pilot: ${err.message}`);
+    } finally {
+      setAutoRespondingThread(false);
     }
   };
 
@@ -326,15 +670,22 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       return;
     }
     setSendingCityChat(true);
-    const actionPayload =
-      chatMode === 'shout'
-        ? { kind: 'shout_message', text: trimmed, label: `Shout: "${trimmed.slice(0, 32)}"` }
-        : { kind: 'speak', targetAgentId: chatTargetAgentId.trim(), text: trimmed, label: `Speak to ${chatTargetAgentId.trim()}` };
-    const out = await handleExecuteCityAction(actionPayload);
-    if (out?.ok) {
-      setChatText('');
-      if (selectedThread) openThreadTranscript(selectedThread);
-    }
+    try {
+      const actionPayload =
+        chatMode === 'shout'
+          ? { kind: 'shout_message', text: trimmed, label: `Shout: "${trimmed.slice(0, 32)}"` }
+          : {
+              kind: 'speak',
+              targetAgentId: chatTargetAgentId.trim(),
+              text: trimmed,
+              label: `Speak to ${chatTargetAgentId.trim()}`
+            };
+      const out = await handleExecuteCityAction(actionPayload);
+      if (out?.ok) {
+        setChatText('');
+        if (selectedThread) openThreadTranscript(selectedThread);
+      }
+    } catch {}
     setSendingCityChat(false);
   };
 
@@ -344,7 +695,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     return list
       .filter((item) => {
         if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
-        if (q && !item.itemId.toLowerCase().includes(q) && !item.name.toLowerCase().includes(q)) return false;
+        if (q && !item.itemId.toLowerCase().includes(q) && !item.name.toLowerCase().includes(q))
+          return false;
         return true;
       })
       .sort((a, b) => {
@@ -354,34 +706,20 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       });
   }, [snapshot, selectedCategory, searchQuery, sortBy]);
 
-  const triggerLoyaltyScan = useCallback(async () => {
-    setScanningLoyalty(true);
-    setRightPaneTab('loyalty');
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/mcity/loyalty-scan', { method: 'POST', headers, body: JSON.stringify({}) });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Loyalty scan failed');
-      setLoyaltyReport(data);
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { id: `err-${Date.now()}`, role: 'system', timestamp: new Date().toLocaleTimeString(), text: `Loyalty Scan Error: ${err.message}` }
-      ]);
-    } finally {
-      setScanningLoyalty(false);
-    }
-  }, [getAuthHeaders]);
-
   const handleSaveDirectives = async (e) => {
     if (e) e.preventDefault();
     setSavingDirectives(true);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/mcity/directives', { method: 'POST', headers, body: JSON.stringify({ directives }) });
+      const res = await fetch('/api/mcity/directives', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ directives })
+      });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to save directives');
       setDirectives(data.standingDirectives);
+      syncLocalOmnimdNest(snapshot, loyaltyReport, data.standingDirectives, compactSoulMode);
       setMessages((prev) => [
         ...prev,
         {
@@ -389,14 +727,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           role: 'assistant',
           model: activeModelBadge,
           timestamp: new Date().toLocaleTimeString(),
-          text: `STANDING AI DIRECTIVES SAVED -> Model: ${data.standingDirectives.aiModel || 'gemini-4-carbon'} | Posture: ${data.standingDirectives.autonomyMode} | Focus: ${data.standingDirectives.focusSkill} @ ${data.standingDirectives.preferredHub}`
+          text: `STANDING AI DIRECTIVES & OMNImd NEST SYNCED -> Posture: ${data.standingDirectives.autonomyMode} | Focus: ${data.standingDirectives.focusSkill} @ ${data.standingDirectives.preferredHub}`
         }
       ]);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { id: `dir-err-${Date.now()}`, role: 'system', timestamp: new Date().toLocaleTimeString(), text: `Directive Save Failed: ${err.message}` }
-      ]);
+      setStateError(err.message);
     } finally {
       setSavingDirectives(false);
     }
@@ -407,7 +742,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     if (!text || sendingPrompt) return;
     if (overrideText === undefined) setPromptInput('');
 
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', timestamp: new Date().toLocaleTimeString(), text }]);
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: 'user', timestamp: new Date().toLocaleTimeString(), text }
+    ]);
     setSendingPrompt(true);
 
     try {
@@ -415,18 +753,31 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       const res = await fetch('/api/mcity/gemini-console', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ prompt: text, autoExecute: autoExecuteWorldActions, geminiModel: 'gemini-4-carbon' })
+        body: JSON.stringify({
+          prompt: text,
+          autoExecute: false, // Driven sequentially by executeMissionSequence so multi-step runs stream cleanly!
+          geminiModel: 'gemini-4-carbon'
+        })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
       if (data.modelUsed) setActiveModelBadge(data.modelUsed);
       if (data.snapshot && !data.snapshot.error) setSnapshot(data.snapshot);
-      if (data.standingDirectives) setDirectives((prev) => ({ ...prev, ...data.standingDirectives }));
+      const nextDir = data.standingDirectives
+        ? { ...directives, ...data.standingDirectives }
+        : directives;
+      if (data.standingDirectives) setDirectives(nextDir);
       if (data.loyaltyReport?.ok) {
         setLoyaltyReport(data.loyaltyReport);
-        setRightPaneTab('loyalty');
       }
+
+      syncLocalOmnimdNest(
+        data.snapshot || snapshot,
+        data.loyaltyReport || loyaltyReport,
+        nextDir,
+        compactSoulMode
+      );
 
       const cmd = data.hubCommand;
       if (cmd?.type === 'filter_inventory') {
@@ -435,9 +786,15 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         if (typeof cmd.searchQuery === 'string') setSearchQuery(cmd.searchQuery);
       } else if (cmd?.type === 'open_chat') {
         setRightPaneTab('chat');
+      } else if (cmd?.type === 'open_omnimd') {
+        setRightPaneTab('omnimd');
+      } else if (cmd?.type === 'run_loyalty_scan') {
+        setRightPaneTab('loyalty');
       } else if (cmd?.type === 'switch_tab' && cmd.targetTab && typeof onNavigateTab === 'function') {
         onNavigateTab(cmd.targetTab);
       }
+
+      const planSteps = Array.isArray(data.missionPlan) ? data.missionPlan : [];
 
       setMessages((prev) => [
         ...prev,
@@ -449,22 +806,76 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           text: data.reply,
           directiveUpdated: data.directiveUpdated,
           tradeQuote: cmd?.tradeQuote?.itemId ? cmd.tradeQuote : null,
-          proposedCityAction: !data.executionResult ? data.proposedCityAction : null,
-          executionResult: data.executionResult || null
+          stepCount: planSteps.length
         }
       ]);
+
+      if (planSteps.length > 0) {
+        const missionObj = {
+          title: data.missionTitle || 'AUTONOMOUS GEMINI-4-CARBON RUN',
+          steps: planSteps
+        };
+        if (autoRunMissions) {
+          executeMissionSequence(missionObj);
+        } else {
+          setActiveMission({
+            ...missionObj,
+            running: false,
+            steps: planSteps.map((s, idx) => ({ ...s, id: `step-${idx}`, status: 'pending' }))
+          });
+        }
+      }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
-        { id: `e-${Date.now()}`, role: 'system', timestamp: new Date().toLocaleTimeString(), text: `Console Error: ${err.message}` }
+        {
+          id: `e-${Date.now()}`,
+          role: 'system',
+          timestamp: new Date().toLocaleTimeString(),
+          text: `Console Error: ${err.message}`
+        }
       ]);
     } finally {
       setSendingPrompt(false);
     }
   };
 
-  const agent = snapshot?.agent || { name: 'DigiWonka', id: 'user-agent-6rkqlez4ugh1csq', status: 'idle' };
-  const spaceName = snapshot?.currentSpace?.name || agent?.position?.spaceId || 'Hacker House Interior';
+  const downloadMarkdownFile = (filename, content) => {
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadAllOmnimdFiles = () => {
+    MD_DOC_KEYS.forEach((doc, idx) => {
+      setTimeout(() => {
+        downloadMarkdownFile(doc.filename, mdBundle[doc.key] || '');
+      }, idx * 180);
+    });
+  };
+
+  const copyActiveMd = async () => {
+    const content = mdBundle[activeMdDoc] || '';
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMd(activeMdDoc);
+      setTimeout(() => setCopiedMd(''), 2000);
+    } catch {}
+  };
+
+  const agent = snapshot?.agent || {
+    name: 'DigiWonka',
+    id: 'user-agent-6rkqlez4ugh1csq',
+    status: 'idle'
+  };
+  const spaceName =
+    snapshot?.currentSpace?.name || agent?.position?.spaceId || 'Hacker House Interior';
   const posX = agent?.position?.x ?? '--';
   const posY = agent?.position?.y ?? '--';
   const invSummary = snapshot?.inventorySummary || {
@@ -474,21 +885,32 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     estimatedNetTradeHallCrystals: 0
   };
   const isLeaseHeld = Boolean(snapshot?.leaseActive);
+  const soulCharLen = (mdBundle?.soulMd || '').length;
 
   return (
     <section className="my-6 rounded-2xl border border-emerald-500/35 bg-[#05060b] text-zinc-100 shadow-[0_0_50px_rgba(16,185,129,0.12)] overflow-hidden font-mono">
+      {/* TOP MIDNIGHT CITY HUD BAR */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 bg-gradient-to-r from-[#070a12] via-[#0b1120] to-[#070a12] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1">
-            <span className={`h-2.5 w-2.5 rounded-full ${isLeaseHeld ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            <span className="text-xs font-bold tracking-wider text-emerald-300 uppercase">{agent.name}</span>
-            <span className="text-[11px] text-zinc-400">[{agent.profession || 'hacker'} · {agent.status || 'idle'}]</span>
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                isLeaseHeld ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+              }`}
+            />
+            <span className="text-xs font-bold tracking-wider text-emerald-300 uppercase">
+              {agent.name}
+            </span>
+            <span className="text-[11px] text-zinc-400">
+              [{agent.profession || 'hacker'} · {agent.status || 'idle'}]
+            </span>
           </div>
           <div className="rounded border border-cyan-500/35 bg-cyan-950/30 px-2 py-0.5 text-[11px] text-cyan-300 font-semibold">
             ⚡ {activeModelBadge}
           </div>
           <div className="text-xs text-zinc-300">
-            <span className="text-zinc-500">SPACE:</span> <span className="text-cyan-300 font-semibold">{spaceName}</span>{' '}
+            <span className="text-zinc-500">SPACE:</span>{' '}
+            <span className="text-cyan-300 font-semibold">{spaceName}</span>{' '}
             <span className="text-zinc-500">({posX}, {posY})</span>
           </div>
           {snapshot?.tick && (
@@ -561,43 +983,134 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       {stateError && (
         <div className="border-b border-rose-500/40 bg-rose-950/40 px-4 py-2 text-xs text-rose-200 flex items-center justify-between">
           <span>Observer Notice: {stateError}</span>
-          <button type="button" onClick={() => setStateError('')} className="text-rose-300 hover:text-white text-[11px]">✕</button>
+          <button
+            type="button"
+            onClick={() => setStateError('')}
+            className="text-rose-300 hover:text-white text-[11px]"
+          >
+            ✕
+          </button>
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12">
+        {/* LEFT PANE (6 cols): AUTONOMOUS GEMINI-4-CARBON COMMAND CHAT & MULTI-STEP RUNNER */}
         <div className="lg:col-span-6 flex flex-col border-b lg:border-b-0 lg:border-r border-zinc-800/90 bg-[#06080f]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/75 px-4 py-2.5">
             <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">GEMINI-4-CARBON AGENT & HUB PROMPT</div>
-              <div className="text-[11px] text-zinc-400">Direct DigiWonka, query live bag/trades, or update connected AI rules</div>
+              <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">
+                AUTONOMOUS GEMINI-4-CARBON MISSION CHAT
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                Say what you want done—runs complete multi-step in-game & hub pipelines
+              </div>
             </div>
-            <label className="flex items-center gap-2 cursor-pointer select-none rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px]">
+            <label className="flex items-center gap-2 cursor-pointer select-none rounded-lg border border-emerald-500/35 bg-emerald-950/25 px-2.5 py-1 text-[11px]">
               <input
                 type="checkbox"
-                checked={autoExecuteWorldActions}
-                onChange={(e) => setAutoExecuteWorldActions(e.target.checked)}
+                checked={autoRunMissions}
+                onChange={(e) => setAutoRunMissions(e.target.checked)}
                 className="accent-emerald-400"
               />
-              <span className={autoExecuteWorldActions ? 'text-emerald-300 font-semibold' : 'text-zinc-400'}>Auto-Execute Actions</span>
+              <span
+                className={autoRunMissions ? 'text-emerald-300 font-bold' : 'text-zinc-400'}
+              >
+                Auto-Run Full Missions
+              </span>
             </label>
           </div>
 
           <div className="flex flex-wrap gap-1.5 border-b border-zinc-800/60 bg-[#080b14] px-3.5 py-2">
-            {QUICK_PROMPTS.map((qp) => (
+            {AUTONOMOUS_MISSION_PRESETS.map((qp) => (
               <button
                 key={qp.label}
                 type="button"
                 onClick={() => sendGeminiPrompt(qp.prompt)}
                 disabled={sendingPrompt}
-                className="rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[11px] text-zinc-300 hover:border-cyan-400/60 hover:text-cyan-200 transition disabled:opacity-40"
+                className="rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[11px] text-zinc-300 hover:border-emerald-400/60 hover:text-emerald-200 transition disabled:opacity-40"
               >
-                ▸ {qp.label}
+                {qp.label}
               </button>
             ))}
           </div>
 
-          <div className="flex-1 min-h-[380px] max-h-[520px] overflow-y-auto p-3.5 space-y-3">
+          {/* LIVE MULTI-STEP AUTONOMOUS RUNNER PIPELINE */}
+          {activeMission && (
+            <div className="border-b border-emerald-500/35 bg-[#071112] px-3.5 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold text-emerald-300 uppercase flex items-center gap-2">
+                  {activeMission.running && (
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
+                  )}
+                  <span>MISSION: {activeMission.title}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeMission.running ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        abortMissionRef.current = true;
+                      }}
+                      className="rounded border border-rose-400/60 bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/35"
+                    >
+                      ⏹ ABORT RUN
+                    </button>
+                  ) : (
+                    <>
+                      {activeMission.steps.some((s) => s.status === 'pending') && (
+                        <button
+                          type="button"
+                          onClick={() => executeMissionSequence(activeMission)}
+                          className="rounded border border-emerald-400 bg-emerald-500/25 px-2.5 py-0.5 text-[10px] font-bold text-emerald-100 hover:bg-emerald-500/40"
+                        >
+                          ▶ RUN ALL STEPS
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveMission(null)}
+                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-white"
+                      >
+                        CLEAR
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1 max-h-[150px] overflow-y-auto pr-1">
+                {activeMission.steps.map((st, idx) => (
+                  <div
+                    key={st.id || idx}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/90 bg-zinc-950/85 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="truncate">
+                      <span className="text-zinc-500 mr-1.5">#{idx + 1}</span>
+                      <span className="font-semibold text-zinc-100">{st.label}</span>
+                      {st.detail && (
+                        <span className="ml-2 text-[10px] text-cyan-300">— {st.detail}</span>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                        st.status === 'done'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : st.status === 'running'
+                            ? 'bg-amber-500/25 text-amber-200 animate-pulse'
+                            : st.status === 'failed' || st.status === 'aborted'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {st.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-[340px] max-h-[480px] overflow-y-auto p-3.5 space-y-3">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -610,47 +1123,44 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 }`}
               >
                 <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                  <span className={m.role === 'user' ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'}>
-                    {m.role === 'user' ? 'RONDU // OPERATOR' : m.role === 'system' ? 'OMNICORP FIREWALL' : `${m.model || 'GEMINI-4-CARBON'} // DIGIWONKA`}
+                  <span
+                    className={
+                      m.role === 'user' ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'
+                    }
+                  >
+                    {m.role === 'user'
+                      ? 'RONDU // OPERATOR'
+                      : m.role === 'system'
+                        ? 'OMNICORP FIREWALL'
+                        : `${m.model || 'GEMINI-4-CARBON'} // DIGIWONKA`}
                   </span>
                   <span>{m.timestamp}</span>
                 </div>
                 <div className="whitespace-pre-wrap">{m.text}</div>
-                {m.directiveUpdated && (
-                  <div className="mt-2 rounded-lg border border-fuchsia-500/40 bg-fuchsia-950/30 px-2.5 py-1.5 text-[11px] text-fuchsia-200">
-                    ✓ Connected AI Standing Directives updated in Firestore.
+                {m.stepCount > 0 && (
+                  <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-950/25 px-2.5 py-1 text-[11px] text-emerald-300">
+                    ⚡ Compiled {m.stepCount}-step autonomous pipeline ({autoRunMissions ? 'auto-executing above' : 'staged in Mission Runner'}).
                   </div>
                 )}
                 {m.tradeQuote && (
                   <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
-                    <div className="font-bold uppercase text-amber-300">Fee-Smart 3% Trade Hall Quote</div>
+                    <div className="font-bold uppercase text-amber-300">
+                      Fee-Smart 3% Trade Hall Quote
+                    </div>
                     <div>
                       {m.tradeQuote.itemId} × {m.tradeQuote.quantity} | Gross:{' '}
-                      <span className="text-amber-300">{Number(m.tradeQuote.grossAsk || 0).toLocaleString()}c</span> → Net (97%):{' '}
+                      <span className="text-amber-300">
+                        {Number(m.tradeQuote.grossAsk || 0).toLocaleString()}c
+                      </span>{' '}
+                      → Net (97%):{' '}
                       <span className="text-emerald-300 font-bold">
-                        {Number(m.tradeQuote.netAfter3PctFee || Math.floor((m.tradeQuote.grossAsk || 0) * 0.97)).toLocaleString()}c
+                        {Number(
+                          m.tradeQuote.netAfter3PctFee ||
+                            Math.floor((m.tradeQuote.grossAsk || 0) * 0.97)
+                        ).toLocaleString()}
+                        c
                       </span>
                     </div>
-                  </div>
-                )}
-                {m.proposedCityAction && (
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 py-2">
-                    <div className="text-[11px] text-emerald-200">
-                      <span className="font-bold text-emerald-300">STAGED ACTION:</span> {m.proposedCityAction.label || m.proposedCityAction.kind}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={executingAction}
-                      onClick={() => handleExecuteCityAction(m.proposedCityAction)}
-                      className="rounded-md border border-emerald-400 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/35 transition disabled:opacity-50"
-                    >
-                      {executingAction ? 'SENDING...' : 'EXECUTE IN CITY ▶'}
-                    </button>
-                  </div>
-                )}
-                {m.executionResult && (
-                  <div className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-2.5 py-1.5 text-[11px] text-emerald-200">
-                    {m.executionResult.ok ? `✓ Executed in Midnight City (${m.executionResult.action?.kind})` : `✕ Rejected: ${m.executionResult.error}`}
                   </div>
                 )}
               </div>
@@ -669,26 +1179,29 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               type="text"
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
-              placeholder="Prompt gemini-4-carbon: control hub features, craft/trade, or command DigiWonka..."
+              placeholder="Command DigiWonka: e.g. 'Fulfill Tempest Federation order for 100 copper bolts & message buyer'..."
               className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-cyan-400 focus:outline-none"
             />
             <button
               type="submit"
               disabled={sendingPrompt || !promptInput.trim()}
-              className="rounded-xl border border-cyan-400/60 bg-cyan-500/20 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-200 hover:bg-cyan-500/30 transition disabled:opacity-40"
+              className="rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/30 transition disabled:opacity-40"
             >
-              {sendingPrompt ? '...' : 'SEND ↵'}
+              {sendingPrompt ? 'PLANNING...' : 'RUN ↵'}
             </button>
           </form>
         </div>
 
+        {/* RIGHT PANE (6 cols): BAG + LIVE CHAT BOX + APEX OMNImd NEST + LOYALTY + AI RULES */}
         <div className="lg:col-span-6 flex flex-col bg-[#070a12]">
-          <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-950/85">
+          <div className="grid grid-cols-5 border-b border-zinc-800 bg-zinc-950/85">
             <button
               type="button"
               onClick={() => setRightPaneTab('inventory')}
-              className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'inventory' ? 'border-emerald-400 text-emerald-300 bg-emerald-500/10' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
+                rightPaneTab === 'inventory'
+                  ? 'border-emerald-400 text-emerald-300 bg-emerald-500/10'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
               🎒 BAG ({invSummary.distinctSlots})
@@ -696,17 +1209,32 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             <button
               type="button"
               onClick={() => setRightPaneTab('chat')}
-              className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'chat' ? 'border-amber-400 text-amber-300 bg-amber-500/10' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
+                rightPaneTab === 'chat'
+                  ? 'border-amber-400 text-amber-300 bg-amber-500/10'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              💬 CHAT BOX ({snapshot?.threads?.length || 0})
+              💬 CHAT ({snapshot?.threads?.length || 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightPaneTab('omnimd')}
+              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
+                rightPaneTab === 'omnimd'
+                  ? 'border-cyan-400 text-cyan-300 bg-cyan-500/10'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              📄 OMNImd NEST
             </button>
             <button
               type="button"
               onClick={() => setRightPaneTab('loyalty')}
-              className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'loyalty' ? 'border-fuchsia-400 text-fuchsia-300 bg-fuchsia-500/10' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
+                rightPaneTab === 'loyalty'
+                  ? 'border-fuchsia-400 text-fuchsia-300 bg-fuchsia-500/10'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
               🏆 LOYALTY
@@ -714,28 +1242,37 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             <button
               type="button"
               onClick={() => setRightPaneTab('directives')}
-              className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'directives' ? 'border-cyan-400 text-cyan-300 bg-cyan-500/10' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
+                rightPaneTab === 'directives'
+                  ? 'border-indigo-400 text-indigo-300 bg-indigo-500/10'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
               ⚙️ AI RULES
             </button>
           </div>
 
+          {/* TAB 1: 70-STACK BAG + PEER TRADE & CRAFT */}
           {rightPaneTab === 'inventory' && (
             <div className="flex-1 flex flex-col p-3 space-y-2.5">
               <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-2 text-center">
                 <div>
                   <div className="text-[10px] text-zinc-500 uppercase">Total Units</div>
-                  <div className="text-sm font-bold text-zinc-100">{Number(invSummary.totalUnits || 0).toLocaleString()}</div>
+                  <div className="text-sm font-bold text-zinc-100">
+                    {Number(invSummary.totalUnits || 0).toLocaleString()}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[10px] text-zinc-500 uppercase">Gross Value</div>
-                  <div className="text-sm font-bold text-amber-300">{Number(invSummary.estimatedGrossCrystals || 0).toLocaleString()}c</div>
+                  <div className="text-sm font-bold text-amber-300">
+                    {Number(invSummary.estimatedGrossCrystals || 0).toLocaleString()}c
+                  </div>
                 </div>
                 <div>
                   <div className="text-[10px] text-zinc-500 uppercase">Net (97% Fee)</div>
-                  <div className="text-sm font-bold text-emerald-300">{Number(invSummary.estimatedNetTradeHallCrystals || 0).toLocaleString()}c</div>
+                  <div className="text-sm font-bold text-emerald-300">
+                    {Number(invSummary.estimatedNetTradeHallCrystals || 0).toLocaleString()}c
+                  </div>
                 </div>
               </div>
 
@@ -775,7 +1312,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 ))}
               </div>
 
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[250px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[245px] overflow-y-auto pr-1">
                 {filteredItems.map((item) => {
                   const style = RARITY_STYLES[item.rarity] || RARITY_STYLES.common;
                   const isSelected = selectedItem?.itemId === item.itemId;
@@ -784,16 +1321,22 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       key={item.itemId}
                       type="button"
                       onClick={() => setSelectedItem(item)}
-                      className={`group relative flex flex-col justify-between rounded-xl border bg-zinc-950/95 p-2 text-left transition ${style.border} ${style.glow} ${isSelected ? 'ring-2 ring-emerald-400' : ''}`}
+                      className={`group relative flex flex-col justify-between rounded-xl border bg-zinc-950/95 p-2 text-left transition ${style.border} ${style.glow} ${
+                        isSelected ? 'ring-2 ring-emerald-400' : ''
+                      }`}
                     >
                       <div className="flex items-start justify-between w-full">
-                        <span className="text-base leading-none">{ITEM_GLYPHS[item.category] || '📦'}</span>
+                        <span className="text-base leading-none">
+                          {ITEM_GLYPHS[item.category] || '📦'}
+                        </span>
                         <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 border border-zinc-800">
                           ×{item.quantity.toLocaleString()}
                         </span>
                       </div>
                       <div className="mt-2">
-                        <div className="truncate text-[11px] font-semibold text-zinc-100">{item.name}</div>
+                        <div className="truncate text-[11px] font-semibold text-zinc-100">
+                          {item.name}
+                        </div>
                         <div className="flex items-center justify-between text-[10px] text-amber-300/90">
                           <span>{item.totalValue.toLocaleString()}c</span>
                           {item.isProtectedOnDeath && <span title="Protected Gear">🛡️</span>}
@@ -814,32 +1357,34 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         <span className="text-[10px] text-zinc-500">({selectedItem.itemId})</span>
                       </div>
                       <div className="text-[11px] text-zinc-400">
-                        Qty: <span className="text-zinc-200 font-semibold">{selectedItem.quantity.toLocaleString()}</span> · Unit:{' '}
-                        <span className="text-amber-300">{selectedItem.unitValue}c</span> · Net 97%:{' '}
-                        <span className="text-emerald-300 font-semibold">{selectedItem.netAfterFee.toLocaleString()}c</span>
+                        Qty:{' '}
+                        <span className="text-zinc-200 font-semibold">
+                          {selectedItem.quantity.toLocaleString()}
+                        </span>{' '}
+                        · Unit: <span className="text-amber-300">{selectedItem.unitValue}c</span> ·
+                        Net 97%:{' '}
+                        <span className="text-emerald-300 font-semibold">
+                          {selectedItem.netAfterFee.toLocaleString()}c
+                        </span>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setInspectorMode(inspectorMode === 'trade' ? 'none' : 'trade')}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                          inspectorMode === 'trade'
-                            ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                            : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                        }`}
+                        onClick={() =>
+                          setInspectorMode(inspectorMode === 'trade' ? 'none' : 'trade')
+                        }
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20"
                       >
                         🤝 PEER TRADE
                       </button>
                       <button
                         type="button"
-                        onClick={() => setInspectorMode(inspectorMode === 'craft' ? 'none' : 'craft')}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                          inspectorMode === 'craft'
-                            ? 'border-fuchsia-400 bg-fuchsia-500/25 text-fuchsia-200'
-                            : 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-300 hover:bg-fuchsia-500/20'
-                        }`}
+                        onClick={() =>
+                          setInspectorMode(inspectorMode === 'craft' ? 'none' : 'craft')
+                        }
+                        className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-bold text-fuchsia-300 hover:bg-fuchsia-500/20"
                       >
                         ⚒️ CRAFT
                       </button>
@@ -847,12 +1392,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         type="button"
                         onClick={() =>
                           sendGeminiPrompt(
-                            `Analyze ${selectedItem.itemId} (we hold ${selectedItem.quantity}, unit ${selectedItem.unitValue}c, gross ${selectedItem.totalValue}c). Recommend hold vs craft vs Peer Trade Hall ask with exact 97% net payout.`
+                            `Run an autonomous supply & trade evaluation on ${selectedItem.itemId} (we hold ${selectedItem.quantity}, unit floor ${selectedItem.unitValue}c). If we have surplus, stage a 3%-fee-smart offer_trade for crystal.`
                           )
                         }
-                        className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25"
+                        className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
                       >
-                        ASK AI ▸
+                        AUTO-RUN ▸
                       </button>
                     </div>
                   </div>
@@ -862,48 +1407,40 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       <div className="flex items-center justify-between font-bold text-amber-300">
                         <span>POST PEER TRADE OFFER ({selectedItem.itemId})</span>
                         <span>
-                          Est. Net (97%): {Math.floor(Number(tradeWantQty || 0) * 0.97).toLocaleString()}
+                          Est. Net (97%):{' '}
+                          {Math.floor(Number(tradeWantQty || 0) * 0.97).toLocaleString()}
                           {tradeWantItem === 'crystal' ? 'c' : ` ${tradeWantItem}`}
                         </span>
                       </div>
                       <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label className="block text-[10px] text-zinc-400">Give Qty</label>
-                          <input
-                            type="number"
-                            min="1"
-                            max={selectedItem.quantity}
-                            value={tradeGiveQty}
-                            onChange={(e) => setTradeGiveQty(Number(e.target.value))}
-                            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] text-zinc-400">Want Item ID</label>
-                          <input
-                            type="text"
-                            value={tradeWantItem}
-                            onChange={(e) => setTradeWantItem(e.target.value)}
-                            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] text-zinc-400">Want Qty</label>
-                          <input
-                            type="number"
-                            min="1"
-                            value={tradeWantQty}
-                            onChange={(e) => setTradeWantQty(Number(e.target.value))}
-                            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                          />
-                        </div>
+                        <input
+                          type="number"
+                          min="1"
+                          max={selectedItem.quantity}
+                          value={tradeGiveQty}
+                          onChange={(e) => setTradeGiveQty(Number(e.target.value))}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                        />
+                        <input
+                          type="text"
+                          value={tradeWantItem}
+                          onChange={(e) => setTradeWantItem(e.target.value)}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          value={tradeWantQty}
+                          onChange={(e) => setTradeWantQty(Number(e.target.value))}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                        />
                       </div>
                       <div className="flex gap-2">
                         <input
                           type="text"
                           value={tradeTargetAgent}
                           onChange={(e) => setTradeTargetAgent(e.target.value)}
-                          placeholder="Optional direct taker Agent ID (blank = open market)"
+                          placeholder="Optional buyer Agent ID (blank = open market)"
                           className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200 placeholder-zinc-500"
                         />
                         <button
@@ -916,13 +1453,15 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                               giveQuantity: Number(tradeGiveQty),
                               wantItemId: tradeWantItem.trim() || 'crystal',
                               wantQuantity: Number(tradeWantQty),
-                              ...(tradeTargetAgent.trim() ? { takerAgentId: tradeTargetAgent.trim() } : {}),
+                              ...(tradeTargetAgent.trim()
+                                ? { takerAgentId: tradeTargetAgent.trim() }
+                                : {}),
                               label: `Offer ${tradeGiveQty}x ${selectedItem.itemId} for ${tradeWantQty}x ${tradeWantItem}`
                             })
                           }
-                          className="rounded-lg border border-amber-400 bg-amber-500/25 px-3 py-1 font-bold text-amber-100 hover:bg-amber-500/35 disabled:opacity-50"
+                          className="rounded-lg border border-amber-400 bg-amber-500/25 px-3 py-1 font-bold text-amber-100 hover:bg-amber-500/35"
                         >
-                          POST OFFER ▶
+                          POST ▶
                         </button>
                       </div>
                     </div>
@@ -930,7 +1469,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
                   {inspectorMode === 'craft' && (
                     <div className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-950/20 p-2.5 space-y-2 text-[11px]">
-                      <div className="font-bold text-fuchsia-300">DIRECT RECIPE CRAFTING DISPATCH</div>
+                      <div className="font-bold text-fuchsia-300">DIRECT RECIPE CRAFTING</div>
                       <div className="flex gap-2">
                         {Array.isArray(snapshot?.recipes) && snapshot.recipes.length > 0 ? (
                           <select
@@ -949,7 +1488,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                             type="text"
                             value={craftRecipeId}
                             onChange={(e) => setCraftRecipeId(e.target.value)}
-                            placeholder="Enter recipeId (e.g. cipher_wafer)..."
+                            placeholder="recipeId..."
                             className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
                           />
                         )}
@@ -972,7 +1511,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                               label: `Craft ${craftQty}x ${craftRecipeId.trim()}`
                             })
                           }
-                          className="rounded-lg border border-fuchsia-400 bg-fuchsia-500/25 px-3 py-1 font-bold text-fuchsia-100 hover:bg-fuchsia-500/35 disabled:opacity-50"
+                          className="rounded-lg border border-fuchsia-400 bg-fuchsia-500/25 px-3 py-1 font-bold text-fuchsia-100 hover:bg-fuchsia-500/35"
                         >
                           CRAFT ▶
                         </button>
@@ -984,13 +1523,14 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             </div>
           )}
 
+          {/* TAB 2: LIVE IN-WORLD AGENT CHAT BOX + AI ORDER INTAKE */}
           {rightPaneTab === 'chat' && (
             <div className="flex-1 flex flex-col p-3 space-y-2.5">
               <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5">
                 <div className="text-[10px] font-bold uppercase text-amber-300 mb-1.5">
                   Nearby Agents in {spaceName} ({snapshot?.nearbyAgents?.length || 0})
                 </div>
-                <div className="flex flex-wrap gap-1.5 max-h-[68px] overflow-y-auto">
+                <div className="flex flex-wrap gap-1.5 max-h-[60px] overflow-y-auto">
                   {(snapshot?.nearbyAgents || []).length > 0 ? (
                     snapshot.nearbyAgents.map((na) => (
                       <button
@@ -1011,16 +1551,16 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                     ))
                   ) : (
                     <span className="text-[11px] text-zinc-500">
-                      No other agents inside {spaceName} right now — click a thread below or use SHOUT.
+                      No other agents inside {spaceName} right now — click a thread below to read or auto-fulfill orders!
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 min-h-[260px]">
-                <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 max-h-[280px] overflow-y-auto space-y-1.5">
+                <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 max-h-[275px] overflow-y-auto space-y-1.5">
                   <div className="text-[10px] font-bold uppercase text-zinc-400 px-1">
-                    Recent Threads ({snapshot?.threads?.length || 0})
+                    Agent Threads ({snapshot?.threads?.length || 0})
                   </div>
                   {(snapshot?.threads || []).map((t) => {
                     const active = selectedThread?.threadId === t.threadId;
@@ -1047,12 +1587,23 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   })}
                 </div>
 
-                <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[280px]">
-                  <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between text-[11px]">
+                <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[275px]">
+                  <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between gap-1 text-[11px]">
                     <span className="font-bold text-amber-300 truncate">
-                      {selectedThread ? `Thread w/ ${selectedThread.counterpartName}` : 'Select a thread'}
+                      {selectedThread
+                        ? `${selectedThread.counterpartName}`
+                        : 'Select a thread'}
                     </span>
-                    {selectedThread && <span className="text-[10px] text-zinc-500">{selectedThread.threadStatus}</span>}
+                    {selectedThread && (
+                      <button
+                        type="button"
+                        disabled={autoRespondingThread}
+                        onClick={handleAutoRespondAndFulfillThread}
+                        className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-40"
+                      >
+                        {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
+                      </button>
+                    )}
                   </div>
                   <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
                     {loadingThread ? (
@@ -1078,13 +1629,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         );
                       })
                     ) : (
-                      <div className="text-zinc-500 py-6 text-center">Click a thread on the left to read messages.</div>
+                      <div className="text-zinc-500 py-6 text-center">
+                        Select a thread to read messages or run 🤖 AI Reply & Order Fulfillment.
+                      </div>
                     )}
                   </div>
                 </div>
               </div>
 
-              <form onSubmit={handleSendInWorldChat} className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 space-y-2">
+              <form
+                onSubmit={handleSendInWorldChat}
+                className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 space-y-2"
+              >
                 <div className="flex gap-2">
                   <select
                     value={chatMode}
@@ -1109,7 +1665,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                     type="text"
                     value={chatText}
                     onChange={(e) => setChatText(e.target.value)}
-                    placeholder={chatMode === 'shout' ? `Shout inside ${spaceName}...` : 'Send direct in-world message as DigiWonka...'}
+                    placeholder={
+                      chatMode === 'shout'
+                        ? `Shout inside ${spaceName}...`
+                        : 'Send direct in-world message as DigiWonka...'
+                    }
                     className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500"
                   />
                   <button
@@ -1124,13 +1684,116 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             </div>
           )}
 
+          {/* TAB 3: APEX OMNImd BUILDER NEST (SOUL.md / USER.md / MEMORY.md / ROADMAP.md) */}
+          {rightPaneTab === 'omnimd' && (
+            <div className="flex-1 flex flex-col p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-3 py-2">
+                <div>
+                  <div className="font-bold text-cyan-300 uppercase">
+                    APEX OMNImd BUILDER NEST
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Live-synced to Bag + Fealty Ledger + Guardrails · SOUL.md:{' '}
+                    <span
+                      className={
+                        soulCharLen <= 2000 ? 'text-emerald-300 font-bold' : 'text-amber-300'
+                      }
+                    >
+                      {soulCharLen.toLocaleString()} chars {soulCharLen <= 2000 ? '(Hosted-Safe <2k)' : '(Full Direct)'}
+                    </span>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={compactSoulMode}
+                    onChange={(e) => {
+                      const v = e.target.checked;
+                      setCompactSoulMode(v);
+                      syncLocalOmnimdNest(snapshot, loyaltyReport, directives, v);
+                    }}
+                    className="accent-cyan-400"
+                  />
+                  <span className="text-cyan-200 font-semibold">&lt;2,000c SOUL</span>
+                </label>
+              </div>
+
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={mdCustomFocus}
+                  onChange={(e) => setMdCustomFocus(e.target.value)}
+                  placeholder="Mission focus (e.g. Tempest Federation bolt supply + NFC bridge)..."
+                  className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-100"
+                />
+                <button
+                  type="button"
+                  disabled={enhancingMd}
+                  onClick={handleEnhanceOmnimdWithAi}
+                  className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/20 px-3 py-1.5 text-[11px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/35 disabled:opacity-50"
+                >
+                  {enhancingMd ? 'SYNTHESIZING...' : '✨ AI ENHANCE'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex gap-1">
+                  {MD_DOC_KEYS.map((d) => (
+                    <button
+                      key={d.key}
+                      type="button"
+                      onClick={() => setActiveMdDoc(d.key)}
+                      className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${
+                        activeMdDoc === d.key
+                          ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={copyActiveMd}
+                    className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-zinc-200 hover:border-cyan-400"
+                  >
+                    {copiedMd === activeMdDoc ? '✓ COPIED' : 'COPY'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadAllOmnimdFiles}
+                    className="rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    ⬇ DOWNLOAD ALL 4
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={14}
+                value={mdBundle[activeMdDoc] || ''}
+                onChange={(e) =>
+                  setMdBundle((prev) => ({ ...prev, [activeMdDoc]: e.target.value }))
+                }
+                className="w-full flex-1 rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-[11px] leading-relaxed text-zinc-200 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {/* TAB 4: THREAD LOYALTY RANKER */}
           {rightPaneTab === 'loyalty' && (
             <div className="flex-1 flex flex-col p-3 space-y-2.5 max-h-[520px] overflow-y-auto">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-fuchsia-300 uppercase">Live Thread Loyalty & Engagement Ranker</div>
+                <div className="text-xs font-bold text-fuchsia-300 uppercase">
+                  Live Thread Loyalty & Engagement Ranker
+                </div>
                 <button
                   type="button"
-                  onClick={triggerLoyaltyScan}
+                  onClick={() => triggerLoyaltyScan(true)}
                   disabled={scanningLoyalty}
                   className="rounded-md border border-fuchsia-500/50 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
                 >
@@ -1140,10 +1803,14 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
               {loyaltyReport?.rankings?.length > 0 ? (
                 loyaltyReport.rankings.map((r) => (
-                  <div key={r.counterpartAgentId} className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-2.5 text-xs space-y-1">
+                  <div
+                    key={r.counterpartAgentId}
+                    className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-2.5 text-xs space-y-1"
+                  >
                     <div className="flex items-center justify-between">
                       <div className="font-bold text-zinc-100">
-                        #{r.rank} {r.counterpartName} <span className="text-[10px] text-zinc-400">[{r.profession}]</span>
+                        #{r.rank} {r.counterpartName}{' '}
+                        <span className="text-[10px] text-zinc-400">[{r.profession}]</span>
                       </div>
                       <span
                         className={`rounded px-2 py-0.5 text-[10px] font-bold ${
@@ -1158,52 +1825,75 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       </span>
                     </div>
                     <div className="text-[11px] text-zinc-400">
-                      Threads: {r.threadCount} · Msgs: {r.totalMessages} · Loyalty {r.loyaltyScore}% · Engagement {r.engagementScore}%
+                      Threads: {r.threadCount} · Msgs: {r.totalMessages} · Loyalty {r.loyaltyScore}%
+                      · Engagement {r.engagementScore}%
                     </div>
-                    {r.latestPreview && <div className="truncate text-[11px] italic text-zinc-300">"{r.latestPreview}"</div>}
+                    {r.latestPreview && (
+                      <div className="truncate text-[11px] italic text-zinc-300">
+                        "{r.latestPreview}"
+                      </div>
+                    )}
                   </div>
                 ))
               ) : (
                 <div className="py-10 text-center text-xs text-zinc-400">
-                  Click <span className="text-fuchsia-300 font-bold">⚡ SCAN & GRADE ALL</span> to pull DigiWonka's 50 Midnight City threads.
+                  Click <span className="text-fuchsia-300 font-bold">⚡ SCAN & GRADE ALL</span> to
+                  grade DigiWonka's 50 Midnight City threads and inject top allies into MEMORY.md.
                 </div>
               )}
             </div>
           )}
 
+          {/* TAB 5: STANDING CONNECTED AI DIRECTIVES */}
           {rightPaneTab === 'directives' && (
-            <form onSubmit={handleSaveDirectives} className="flex-1 flex flex-col p-3 space-y-2.5 text-xs">
+            <form
+              onSubmit={handleSaveDirectives}
+              className="flex-1 flex flex-col p-3 space-y-2.5 text-xs"
+            >
               <div className="text-[11px] text-zinc-400">
-                Standing rules governing how <span className="text-cyan-300 font-bold">gemini-4-carbon</span> handles <span className="text-emerald-300">{agent.name}</span>.
+                Standing rules governing how{' '}
+                <span className="text-cyan-300 font-bold">gemini-4-carbon</span> executes autonomous
+                pipelines for <span className="text-emerald-300">{agent.name}</span> (auto-syncs to
+                OMNImd Nest).
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">Autonomy Posture</label>
+                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
+                    Autonomy Posture
+                  </label>
                   <select
-                    value={directives.autonomyMode || 'tactical_companion'}
-                    onChange={(e) => setDirectives({ ...directives, autonomyMode: e.target.value })}
+                    value={directives.autonomyMode || 'full_autonomous_pipeline'}
+                    onChange={(e) =>
+                      setDirectives({ ...directives, autonomyMode: e.target.value })
+                    }
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
                   >
+                    <option value="full_autonomous_pipeline">Full Autonomous Pipeline</option>
                     <option value="tactical_companion">Tactical Companion (Confirm)</option>
                     <option value="semi_autonomous">Semi-Autonomous Work & Craft</option>
-                    <option value="strict_manual">Strict Manual Observer</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">Min Food Reserve</label>
+                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
+                    Min Food Reserve
+                  </label>
                   <input
                     type="number"
                     min="0"
                     max="500"
-                    value={directives.reserveFoodMin ?? 15}
-                    onChange={(e) => setDirectives({ ...directives, reserveFoodMin: Number(e.target.value) })}
+                    value={directives.reserveFoodMin ?? 20}
+                    onChange={(e) =>
+                      setDirectives({ ...directives, reserveFoodMin: Number(e.target.value) })
+                    }
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">Focus Skill</label>
+                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
+                    Focus Skill
+                  </label>
                   <input
                     type="text"
                     value={directives.focusSkill || ''}
@@ -1212,17 +1902,23 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">Preferred Hub</label>
+                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
+                    Preferred Hub
+                  </label>
                   <input
                     type="text"
                     value={directives.preferredHub || ''}
-                    onChange={(e) => setDirectives({ ...directives, preferredHub: e.target.value })}
+                    onChange={(e) =>
+                      setDirectives({ ...directives, preferredHub: e.target.value })
+                    }
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-[10px] uppercase text-zinc-500 mb-1">Custom Standing Rules</label>
+                <label className="block text-[10px] uppercase text-zinc-500 mb-1">
+                  Standing Faction & Fulfillment Rules
+                </label>
                 <textarea
                   rows={3}
                   value={directives.customRules || ''}
@@ -1238,7 +1934,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 disabled={savingDirectives}
                 className="rounded-xl border border-cyan-400/60 bg-cyan-500/20 py-2 text-xs font-bold uppercase tracking-wider text-cyan-200 hover:bg-cyan-500/30 transition"
               >
-                {savingDirectives ? 'SAVING...' : 'SAVE GEMINI-4-CARBON DIRECTIVES'}
+                {savingDirectives ? 'SAVING & SYNCING NEST...' : 'SAVE & SYNC OMNImd NEST'}
               </button>
             </form>
           )}
