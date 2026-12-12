@@ -543,6 +543,7 @@ export default function TenantVaultBar({ authUser, onTenantReady }) {
                   onChange={(e) => setForm({ ...form, mcityApiToken: e.target.value })}
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-emerald-200 focus:border-cyan-400 focus:outline-none"
                 />
+            <p className="mt-1.5 text-[11px] text-amber-300/95 leading-snug">Server custody notice: Our server holds your encrypted City key (dedicated Secret Manager AES-256-GCM) and can use it for your actions; project admins with secret access could decrypt stored keys.</p>
               </div>
 
               <div>

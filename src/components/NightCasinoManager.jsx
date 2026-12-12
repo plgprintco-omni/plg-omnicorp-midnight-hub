@@ -167,7 +167,7 @@ export default function NightCasinoManager({ defaultCallsign = 'DigiWonka' }) {
     [bjType, bjTotal, bjDealer]
   );
 
-  const otpCheckPrompt = `${defaultCallsign}, check your recent direct messages from 'Crystal Casino Blackjack' and read out the latest 6-digit sign-in code.`;
+  const otpCheckPrompt = `${defaultCallsign}, check your private direct messages from 'Crystal Casino Blackjack' and report the 6-digit sign-in code ONLY inside this private owner console — NEVER speak, post, or repeat the code in public or local room chat.`;
 
   const rollLotteryPick = () => {
     const pool = new Set();
