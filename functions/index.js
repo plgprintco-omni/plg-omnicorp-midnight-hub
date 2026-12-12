@@ -535,11 +535,9 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
   }
 }
 
-export const omniApi = onRequest({ secrets: ['OMNI_VAULT_MASTER_SECRET'],  region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
+export const omniApi = onRequest(
+  { region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
   async (req, res) => {
-  // v3.2 OMNI Tenant Profile, Secret Manager Vault & Pending-Dues State Machine
-  if (await handleOmniTenantRoutes(req, res))) return;
-
     setCors(res);
     if (req.method === 'OPTIONS') return res.status(204).send('');
 
@@ -929,6 +927,8 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
         }
         return res.json({ ok: true, tenantUid: tenantUid || null, eventId: eventRef.id, loggedCommand: command, agentId: configuredAgentId, queueResult, mcityActionOutcome });
       }
+
+    if (await handleOmniTenantRoutes(req, res)) return;
 
       return res.status(404).json({ ok: false, error: `Unknown OMNI API route: ${route}` });
     } catch (err) {

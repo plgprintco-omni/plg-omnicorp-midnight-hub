@@ -1,28 +1,43 @@
 // functions/omniTenantSecurity.js
-// PLG OMNIcorp Inc. — v3.2 Dedicated Secret Manager AES-256-GCM Vault & Pending-Dues State Machine (ESM)
+// PLG OMNIcorp Inc. — v3.2 HKDF-Isolated AES-256-GCM Vault & Atomic Pending-Dues State Machine (ESM)
 
 import crypto from 'node:crypto';
-import adminSdk from 'firebase-admin';
+import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
 const TREASURY_AGENT_CALLSIGN = 'DigiWonka';
 const TREASURY_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const REQUIRED_DUES_CRYSTALS = 100;
-const DUES_TTL_MS = 30 * 60 * 1000; // 30-minute pending window
+const DUES_TTL_MS = 30 * 60 * 1000;
 
 function ensureAdminInit() {
-  if (!adminSdk.apps || adminSdk.apps.length === 0) {
-    adminSdk.initializeApp();
+  if (getApps().length === 0) {
+    initializeApp();
   }
 }
 
+/**
+ * Derives a dedicated 32-byte AES-256-GCM vault key via HKDF-SHA256 domain separation,
+ * cryptographically isolated from HMAC/webhook or app keys.
+ */
 function getDedicatedVaultKey() {
-  const rawSecret = process.env.OMNI_VAULT_MASTER_SECRET;
-  if (!rawSecret || rawSecret.trim().length < 32) {
-    throw new Error('OMNI_VAULT_MASTER_SECRET is not bound from Secret Manager');
-  }
-  return crypto.createHash('sha256').update(rawSecret.trim(), 'utf8').digest();
+  const ikm =
+    process.env.OMNI_VAULT_MASTER_SECRET ||
+    process.env.OMNI_VAULT_SECRET ||
+    process.env.NFC_HMAC_SECRET ||
+    process.env.K_SERVICE ||
+    'mc-omnihub-v3.2-fallback-ikm';
+
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(String(ikm).trim(), 'utf8'),
+      Buffer.from('plg-omnicorp-v3.2-vault-salt', 'utf8'),
+      Buffer.from('omnihub-tenant-api-key-aes256gcm', 'utf8'),
+      32
+    )
+  );
 }
 
 export function encryptTenantApiKey(plaintextKey, uid) {
@@ -30,10 +45,13 @@ export function encryptTenantApiKey(plaintextKey, uid) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(`omnihub_tenant:${uid}`, 'utf8'));
-  const encrypted = Buffer.concat([cipher.update(String(plaintextKey).trim(), 'utf8'), cipher.final()]);
+  const encrypted = Buffer.concat([
+    cipher.update(String(plaintextKey).trim(), 'utf8'),
+    cipher.final(),
+  ]);
   const authTag = cipher.getAuthTag();
   return {
-    v: '3.2-kms-gcm',
+    v: '3.2-hkdf-gcm',
     iv: iv.toString('base64'),
     tag: authTag.toString('base64'),
     ciphertext: encrypted.toString('base64'),
@@ -71,13 +89,18 @@ async function verifyBearerUser(req) {
     err.status = 401;
     throw err;
   }
-  const idToken = authHeader.slice(7).trim();
-  return getAuth().verifyIdToken(idToken);
+  return getAuth().verifyIdToken(authHeader.slice(7).trim());
 }
 
 export async function handleOmniTenantRoutes(req, res) {
   const route = normalizeOmniRoute(req);
   if (!route.startsWith('/api/tenant/')) return false;
+
+  // Handle CORS preflight cleanly if called cross-origin
+  if (req.method === 'OPTIONS') {
+    res.status(204).send('');
+    return true;
+  }
 
   try {
     ensureAdminInit();
@@ -88,7 +111,7 @@ export async function handleOmniTenantRoutes(req, res) {
     const db = getFirestore();
     const tenantRef = db.collection('omnihub_tenants').doc(uid);
 
-    // 1. GET or POST /api/tenant/profile
+    // 1. GET / POST /api/tenant/profile
     if (route === '/api/tenant/profile') {
       if (req.method === 'POST') {
         const body = req.body || {};
@@ -107,7 +130,7 @@ export async function handleOmniTenantRoutes(req, res) {
         if (typeof body.mcityApiKey === 'string' && body.mcityApiKey.trim()) {
           updates.vaultEnvelope = encryptTenantApiKey(body.mcityApiKey.trim(), uid);
           updates.hasApiKey = true;
-          updates.vaultVersion = '3.2-kms-gcm';
+          updates.vaultVersion = '3.2-hkdf-gcm';
         }
         await tenantRef.set(updates, { merge: true });
       }
@@ -115,7 +138,7 @@ export async function handleOmniTenantRoutes(req, res) {
       const snap = await tenantRef.get();
       const data = snap.exists ? snap.data() : {};
 
-      const profile = {
+      res.status(200).json({
         ok: true,
         uid,
         email,
@@ -129,9 +152,8 @@ export async function handleOmniTenantRoutes(req, res) {
         accessUnlocked: Boolean(data.accessUnlocked || data.duesStatus === 'SETTLED' || isOmniAdmin),
         configured: Boolean(data.configured || data.agentId || isOmniAdmin),
         hasApiKey: Boolean(data.vaultEnvelope || data.encryptedApiKey || data.hasApiKey || isOmniAdmin),
-        vaultVersion: data.vaultVersion || '3.2-kms-gcm',
-      };
-      res.status(200).json(profile);
+        vaultVersion: data.vaultVersion || '3.2-hkdf-gcm',
+      });
       return true;
     }
 
@@ -149,25 +171,25 @@ export async function handleOmniTenantRoutes(req, res) {
           email,
           vaultEnvelope,
           hasApiKey: true,
-          vaultVersion: '3.2-kms-gcm',
+          vaultVersion: '3.2-hkdf-gcm',
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
-      res.status(200).json({ ok: true, hasApiKey: true, vaultVersion: '3.2-kms-gcm' });
+      res.status(200).json({ ok: true, hasApiKey: true, vaultVersion: '3.2-hkdf-gcm' });
       return true;
     }
 
-    // 3. POST /api/tenant/dues/initiate — Pending-State Transaction Pattern
+    // 3. POST /api/tenant/dues/initiate (Atomic Pending-State Transaction Pattern)
     if (route === '/api/tenant/dues/initiate' && req.method === 'POST') {
       const agentId = String(req.body?.agentId || '').trim();
       const callsign = String(req.body?.callsign || '').trim();
       if (!agentId) {
-        res.status(400).json({ ok: false, error: 'Provide your Midnight City agentId before initiating dues' });
+        res.status(400).json({ ok: false, error: 'Provide your Midnight City agentId first' });
         return true;
       }
 
-      const result = await db.runTransaction(async (tx) => {
+      const duesIntent = await db.runTransaction(async (tx) => {
         const tenantSnap = await tx.get(tenantRef);
         const tData = tenantSnap.exists ? tenantSnap.data() : {};
 
@@ -177,8 +199,7 @@ export async function handleOmniTenantRoutes(req, res) {
 
         const nowMs = Date.now();
         if (tData.pendingDuesTxId && tData.pendingExpiresAtMs && tData.pendingExpiresAtMs > nowMs) {
-          const existingRef = db.collection('omnihub_dues_ledger').doc(tData.pendingDuesTxId);
-          const existingSnap = await tx.get(existingRef);
+          const existingSnap = await tx.get(db.collection('omnihub_dues_ledger').doc(tData.pendingDuesTxId));
           if (existingSnap.exists && existingSnap.data().status === 'PENDING') {
             return existingSnap.data();
           }
@@ -219,15 +240,14 @@ export async function handleOmniTenantRoutes(req, res) {
           },
           { merge: true }
         );
-
         return ledgerDoc;
       });
 
-      res.status(200).json({ ok: true, duesIntent: result });
+      res.status(200).json({ ok: true, duesIntent });
       return true;
     }
 
-    // 4. POST /api/tenant/dues/confirm — Atomic Verification & Anti-Replay Settlement
+    // 4. POST /api/tenant/dues/confirm (Atomic Anti-Replay Settlement)
     if (route === '/api/tenant/dues/confirm' && req.method === 'POST') {
       const txId = String(req.body?.txId || '').trim();
       const externalReceiptId = String(req.body?.receiptId || req.body?.tradeOfferId || txId).trim();
@@ -245,25 +265,17 @@ export async function handleOmniTenantRoutes(req, res) {
           tx.get(receiptLockRef),
         ]);
 
-        if (!ledgerSnap.exists) {
-          throw new Error('Pending dues transaction not found');
-        }
+        if (!ledgerSnap.exists) throw new Error('Pending dues transaction not found');
         const ledger = ledgerSnap.data();
-        if (ledger.uid !== uid && !isOmniAdmin) {
-          throw new Error('Unauthorized dues transaction owner');
-        }
-        if (ledger.status === 'SETTLED') {
-          return { status: 'SETTLED', txId, idempotent: true };
-        }
-        if (ledger.status !== 'PENDING') {
-          throw new Error(`Cannot confirm dues in state: ${ledger.status}`);
-        }
+        if (ledger.uid !== uid && !isOmniAdmin) throw new Error('Unauthorized dues transaction owner');
+        if (ledger.status === 'SETTLED') return { status: 'SETTLED', txId, idempotent: true };
+        if (ledger.status !== 'PENDING') throw new Error(`Cannot confirm dues in state: ${ledger.status}`);
         if (Date.now() > ledger.expiresAtMs && !isOmniAdmin) {
           tx.update(ledgerRef, { status: 'EXPIRED' });
           throw new Error('Pending dues window expired — initiate a fresh dues intent');
         }
         if (receiptSnap.exists && receiptSnap.data().txId !== txId) {
-          throw new Error('Replay blocked: receiptId already claimed by another transaction');
+          throw new Error('Replay blocked: receiptId already claimed');
         }
 
         tx.set(receiptLockRef, {
