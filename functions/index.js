@@ -1,4 +1,4 @@
-const { handleOmniTenantRoutes } = require('./omniTenantSecurity');
+import { handleOmniTenantRoutes } from './omniTenantSecurity.js';
 import crypto from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
 import admin from 'firebase-admin';
@@ -538,7 +538,7 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
 export const omniApi = onRequest({ secrets: ['OMNI_VAULT_MASTER_SECRET'],  region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
   async (req, res) => {
   // v3.2 OMNI Tenant Profile, Secret Manager Vault & Pending-Dues State Machine
-  if (await handleOmniTenantRoutes(req, res, require('firebase-admin'))) return;
+  if (await handleOmniTenantRoutes(req, res))) return;
 
     setCors(res);
     if (req.method === 'OPTIONS') return res.status(204).send('');

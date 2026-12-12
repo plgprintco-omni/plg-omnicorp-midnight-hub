@@ -1,18 +1,22 @@
 // functions/omniTenantSecurity.js
-// PLG OMNIcorp Inc. — v3.2 Dedicated Secret Manager AES-256-GCM Vault & Pending-Dues State Machine
-// Implements Beobrand Halfhand's v3.1 Security Audit recommendations
+// PLG OMNIcorp Inc. — v3.2 Dedicated Secret Manager AES-256-GCM Vault & Pending-Dues State Machine (ESM)
 
-const crypto = require('crypto');
+import crypto from 'node:crypto';
+import adminSdk from 'firebase-admin';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
 const TREASURY_AGENT_CALLSIGN = 'DigiWonka';
 const TREASURY_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const REQUIRED_DUES_CRYSTALS = 100;
 const DUES_TTL_MS = 30 * 60 * 1000; // 30-minute pending window
 
-/**
- * Derives a strict 32-byte key exclusively from Secret Manager's OMNI_VAULT_MASTER_SECRET
- * (isolated from webhook/HMAC or Firebase config secrets).
- */
+function ensureAdminInit() {
+  if (!adminSdk.apps || adminSdk.apps.length === 0) {
+    adminSdk.initializeApp();
+  }
+}
+
 function getDedicatedVaultKey() {
   const rawSecret = process.env.OMNI_VAULT_MASTER_SECRET;
   if (!rawSecret || rawSecret.trim().length < 32) {
@@ -21,7 +25,7 @@ function getDedicatedVaultKey() {
   return crypto.createHash('sha256').update(rawSecret.trim(), 'utf8').digest();
 }
 
-function encryptTenantApiKey(plaintextKey, uid) {
+export function encryptTenantApiKey(plaintextKey, uid) {
   const key = getDedicatedVaultKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -36,7 +40,7 @@ function encryptTenantApiKey(plaintextKey, uid) {
   };
 }
 
-function decryptTenantApiKey(envelope, uid) {
+export function decryptTenantApiKey(envelope, uid) {
   if (!envelope || !envelope.ciphertext || !envelope.iv || !envelope.tag) return null;
   const key = getDedicatedVaultKey();
   const decipher = crypto.createDecipheriv(
@@ -53,17 +57,14 @@ function decryptTenantApiKey(envelope, uid) {
   return decrypted.toString('utf8');
 }
 
-/**
- * Normalizes incoming Express / Cloud Functions paths so BOTH `/api/tenant/profile`
- * and `/tenant/profile` match reliably regardless of Firebase Hosting rewrite behavior.
- */
-function normalizeOmniRoute(req) {
+export function normalizeOmniRoute(req) {
   const raw = String(req.originalUrl || req.url || req.path || '').split('?')[0].trim();
   const clean = raw.replace(/\/+$/, '') || '/';
   return clean.startsWith('/api/') ? clean : `/api${clean.startsWith('/') ? '' : '/'}${clean}`;
 }
 
-async function verifyBearerUser(req, admin) {
+async function verifyBearerUser(req) {
+  ensureAdminInit();
   const authHeader = String(req.headers?.authorization || '');
   if (!authHeader.startsWith('Bearer ')) {
     const err = new Error('Missing Authorization Bearer ID token');
@@ -71,22 +72,20 @@ async function verifyBearerUser(req, admin) {
     throw err;
   }
   const idToken = authHeader.slice(7).trim();
-  return admin.auth().verifyIdToken(idToken);
+  return getAuth().verifyIdToken(idToken);
 }
 
-/**
- * Handles all /api/tenant/* endpoints. Returns true if handled, false otherwise.
- */
-async function handleOmniTenantRoutes(req, res, admin) {
+export async function handleOmniTenantRoutes(req, res) {
   const route = normalizeOmniRoute(req);
   if (!route.startsWith('/api/tenant/')) return false;
 
   try {
-    const decoded = await verifyBearerUser(req, admin);
+    ensureAdminInit();
+    const decoded = await verifyBearerUser(req);
     const uid = decoded.uid;
     const email = String(decoded.email || '').toLowerCase();
     const isOmniAdmin = email === 'plgprintco@gmail.com';
-    const db = admin.firestore();
+    const db = getFirestore();
     const tenantRef = db.collection('omnihub_tenants').doc(uid);
 
     // 1. GET or POST /api/tenant/profile
@@ -96,7 +95,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
         const updates = {
           uid,
           email,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         };
         if (typeof body.agentId === 'string' && body.agentId.trim()) {
           updates.agentId = body.agentId.trim();
@@ -136,7 +135,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
       return true;
     }
 
-    // 2. POST /api/tenant/vault-key (Dedicated KMS/Secret Manager Key Storage)
+    // 2. POST /api/tenant/vault-key
     if (route === '/api/tenant/vault-key' && req.method === 'POST') {
       const apiKey = String(req.body?.apiKey || req.body?.mcityApiKey || '').trim();
       if (!apiKey) {
@@ -151,7 +150,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
           vaultEnvelope,
           hasApiKey: true,
           vaultVersion: '3.2-kms-gcm',
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
@@ -159,7 +158,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
       return true;
     }
 
-    // 3. POST /api/tenant/dues/initiate — Beo Audit #2: Pending-State Transaction Pattern
+    // 3. POST /api/tenant/dues/initiate — Pending-State Transaction Pattern
     if (route === '/api/tenant/dues/initiate' && req.method === 'POST') {
       const agentId = String(req.body?.agentId || '').trim();
       const callsign = String(req.body?.callsign || '').trim();
@@ -177,7 +176,6 @@ async function handleOmniTenantRoutes(req, res, admin) {
         }
 
         const nowMs = Date.now();
-        // Reuse active non-expired PENDING intent if one exists (prevents duplicate pendingintents)
         if (tData.pendingDuesTxId && tData.pendingExpiresAtMs && tData.pendingExpiresAtMs > nowMs) {
           const existingRef = db.collection('omnihub_dues_ledger').doc(tData.pendingDuesTxId);
           const existingSnap = await tx.get(existingRef);
@@ -203,7 +201,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
           status: 'PENDING',
           createdAtMs: nowMs,
           expiresAtMs,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
         };
 
         tx.set(db.collection('omnihub_dues_ledger').doc(txId), ledgerDoc);
@@ -217,7 +215,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
             duesStatus: 'PENDING',
             pendingDuesTxId: txId,
             pendingExpiresAtMs: expiresAtMs,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
           },
           { merge: true }
         );
@@ -272,13 +270,13 @@ async function handleOmniTenantRoutes(req, res, admin) {
           receiptId: externalReceiptId,
           txId,
           uid: ledger.uid,
-          claimedAt: admin.firestore.FieldValue.serverTimestamp(),
+          claimedAt: FieldValue.serverTimestamp(),
         });
 
         tx.update(ledgerRef, {
           status: 'SETTLED',
           receiptId: externalReceiptId,
-          settledAt: admin.firestore.FieldValue.serverTimestamp(),
+          settledAt: FieldValue.serverTimestamp(),
         });
 
         tx.set(
@@ -289,7 +287,7 @@ async function handleOmniTenantRoutes(req, res, admin) {
             accessUnlocked: true,
             settledDuesTxId: txId,
             pendingDuesTxId: null,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
           },
           { merge: true }
         );
@@ -310,10 +308,3 @@ async function handleOmniTenantRoutes(req, res, admin) {
     return true;
   }
 }
-
-module.exports = {
-  encryptTenantApiKey,
-  decryptTenantApiKey,
-  handleOmniTenantRoutes,
-  normalizeOmniRoute,
-};
