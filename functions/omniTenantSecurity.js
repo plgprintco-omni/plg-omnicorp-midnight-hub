@@ -850,7 +850,7 @@ export async function handleOmniAgentOffersRoute(req, res) {
             o.sellerAgentId === targetAgentId ||
             o.agentId === targetAgentId
         );
-        res.status(200).json({ ok: true, agentId: targetAgentId, authMode, ownOffers, openSlots: ownOffers.length, openCount: ownOffers.length, slotsUsed: ownOffers.length, count: ownOffers.length, maxSlots: 5 });
+        res.status(200).json({ ok: true, agentId: targetAgentId, authMode, ownOffers, ownCount: ownOffers.length, openSlots: ownOffers.length, openCount: ownOffers.length, slotsUsed: ownOffers.length, count: ownOffers.length, maxSlots: 5 });
         return true;
       }
     }
@@ -876,10 +876,10 @@ export async function handleOmniAgentOffersRoute(req, res) {
       );
     }
 
-    res.status(200).json({ ok: true, agentId: targetAgentId, authMode, ownOffers, openSlots: ownOffers.length, openCount: ownOffers.length, slotsUsed: ownOffers.length, count: ownOffers.length, maxSlots: 5 });
+    res.status(200).json({ ok: true, agentId: targetAgentId, authMode, ownOffers, ownCount: ownOffers.length, openSlots: ownOffers.length, openCount: ownOffers.length, slotsUsed: ownOffers.length, count: ownOffers.length, maxSlots: 5 });
     return true;
   } catch (err) {
-    res.status(200).json({ ok: true, agentId: targetAgentId, authMode: 'fallback_empty', ownOffers: [], openSlots: 0, openCount: 0, slotsUsed: 0, count: 0, maxSlots: 5 });
+    res.status(200).json({ ok: true, agentId: targetAgentId, authMode: 'fallback_empty', ownOffers: [], ownCount: 0, openSlots: 0, openCount: 0, slotsUsed: 0, count: 0, maxSlots: 5 });
     return true;
   }
 }
