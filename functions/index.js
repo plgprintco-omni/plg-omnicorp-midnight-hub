@@ -1,3 +1,4 @@
+import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
 import crypto from 'node:crypto';
@@ -545,6 +546,7 @@ export const omniApi = onRequest(
   // Round 2 v3.3 Hardened Tenant Vault, Dues State Machine & Agent Offers Interceptor
   if (await handleOmniTenantRoutes(req, res)) return;
   if (await handleTempestFederationRoutes(req, res)) return;
+  if (await handleOmniCommsAndSeoRoutes(req, res)) return;
   if (await handleOmniAgentOffersRoute(req, res)) return;
 
     const urlObj = new URL(req.url, 'https://mc-omnihub.web.app');

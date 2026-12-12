@@ -29,7 +29,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/llms\.txt$/, /^\/sitemap\.xml$/],
         globPatterns: ['**/*.{js,css,html,svg}']
       }
     })

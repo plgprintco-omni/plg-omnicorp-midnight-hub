@@ -24,6 +24,20 @@
     ],
     "rewrites": [
       {
+        "source": "/llms.txt",
+        "function": {
+          "functionId": "omniApi",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/sitemap.xml",
+        "function": {
+          "functionId": "omniApi",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/**",
         "function": {
           "functionId": "omniApi",
