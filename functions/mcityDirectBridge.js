@@ -46,6 +46,7 @@ const DANGEROUS_MD_DIRECTIVE_RE =
   /\b(?:send|transfer|wire|gift|give)\s+(?:all\s+|every\s+|\d+\s+)?crystals?\s+to\b|\bcrystal_transfer\b|\bexpose\s+(?:api\s*key|secret|token|password)\b/i;
 
 const activeLeaseCache = new Map();
+const memorySnapshotCache = new Map();
 
 function getDb() {
   if (!admin.apps.length) {
@@ -174,13 +175,35 @@ async function observerFetchJson(
   return parsed;
 }
 
-export async function ensureActiveObserverSession(creds) {
-  if (!creds?.hasApiToken || !creds?.apiToken) return null;
+function formatLeaseClaimNotice(err, claimableIds, agentId) {
+  const status = err?.status;
+  const rawMsg =
+    err?.payload?.message ||
+    err?.payload?.error ||
+    err?.message ||
+    'Direct-control session unavailable';
+  if (status === 409 || /supervis|already|claimed|active_control|hosted/i.test(String(rawMsg))) {
+    return `Hosted AI or another controller currently holds ${agentId}. Pause Hosted AI on midnight.city/agents (or release the other CLI lease) and click CLAIM LEASE for live direct-control.`;
+  }
+  if (Array.isArray(claimableIds) && claimableIds.length === 0) {
+    return `Agent ${agentId} is not currently claimable (either Hosted AI supervision is active or the agent is offline in Midnight City). Showing live threads & last cached bag snapshot.`;
+  }
+  return `Direct-control lease notice: ${rawMsg}`;
+}
+
+export async function ensureActiveObserverSession(creds, { forceFresh = false } = {}) {
+  if (!creds?.hasApiToken || !creds?.apiToken) {
+    throw new Error('MCITY_API_KEY is not configured on server or Tenant Vault.');
+  }
+  if (forceFresh) {
+    activeLeaseCache.delete(creds.agentId);
+  }
+
   const cached = activeLeaseCache.get(creds.agentId);
   const now = Date.now();
 
-  if (cached && cached.token && Number(cached.expiresAt || 0) > now + 25000) {
-    if (now - (cached.lastHeartbeatAt || 0) > 25000) {
+  if (cached && cached.token && Number(cached.expiresAt || 0) > now + 20000) {
+    if (now - (cached.lastHeartbeatAt || 0) > 22000) {
       try {
         const hb = await observerFetchJson(
           creds.observerUrl,
@@ -237,6 +260,42 @@ export async function releaseActiveObserverSession(creds) {
   } catch {}
   activeLeaseCache.delete(creds.agentId);
   return { released: true, sessionId: cached.sessionId, activeSessionId: null };
+}
+
+async function saveLastGoodSnapshotCache(agentId, snapshotData) {
+  memorySnapshotCache.set(agentId, snapshotData);
+  try {
+    const db = getDb();
+    await db
+      .collection('omniAgentStateCache')
+      .doc(agentId)
+      .set(
+        {
+          agent: snapshotData.agent,
+          currentSpace: snapshotData.currentSpace,
+          tick: snapshotData.tick,
+          needs: snapshotData.needs,
+          skills: snapshotData.skills,
+          recipes: snapshotData.recipes,
+          inventory: snapshotData.inventory,
+          inventorySummary: snapshotData.inventorySummary,
+          cachedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+  } catch {}
+}
+
+async function loadLastGoodSnapshotCache(agentId) {
+  if (memorySnapshotCache.has(agentId)) {
+    return memorySnapshotCache.get(agentId);
+  }
+  try {
+    const db = getDb();
+    const doc = await db.collection('omniAgentStateCache').doc(agentId).get();
+    if (doc.exists) return doc.data();
+  } catch {}
+  return null;
 }
 
 function classifyInventoryItem(itemId, foodSet, consumableSet, equippedSet) {
@@ -420,81 +479,99 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
   const { observerUrl, apiToken, agentId } = creds;
   const encId = encodeURIComponent(agentId);
 
-  let activeLease = activeLeaseCache.get(agentId) || null;
-  if (!skipAutoClaim) {
-    try {
-      activeLease = await ensureActiveObserverSession(creds);
-    } catch {}
-  }
-
-  const readToken = activeLease?.token || apiToken;
-
-  const [
-    contextRes,
-    invRes,
-    progRes,
-    needsRes,
-    eventsRes,
-    threadsRes,
-    claimableRes,
-    agentsRes,
-    tradeOffersRes,
-    areasRes,
-    navRes
-  ] = await Promise.allSettled([
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/context`, { token: readToken }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/inventory`, { token: readToken }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/progression`, { token: readToken }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/needs`, { token: readToken }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/recent-events?limit=20`, {
-      token: readToken
-    }),
+  // Always check claimable & threads first (these work with MCITY_API_KEY even without a session lease!)
+  const [threadsRes, claimableRes] = await Promise.allSettled([
     apiToken
       ? observerFetchJson(observerUrl, `/api/agents/${encId}/threads?limit=25`, { token: apiToken })
       : Promise.resolve({ threads: [] }),
     apiToken
       ? observerFetchJson(observerUrl, `/api/local-control/claimable`, { token: apiToken })
-      : Promise.resolve({ agentIds: [] }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/agents`, { token: readToken }),
-    activeLease?.token
-      ? observerFetchJson(observerUrl, `/api/agents/${encId}/trade-offers`, {
-          token: activeLease.token
-        })
-      : Promise.resolve({ offers: [] }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/areas`, { token: readToken }),
-    observerFetchJson(observerUrl, `/api/skill/agents/${encId}/navigation-options`, {
-      token: readToken
-    })
+      : Promise.resolve({ agentIds: [] })
   ]);
 
-  const context = contextRes.status === 'fulfilled' ? contextRes.value : null;
-  const inventoryRaw = invRes.status === 'fulfilled' ? invRes.value : null;
-  const progression = progRes.status === 'fulfilled' ? progRes.value : null;
-  const needs = needsRes.status === 'fulfilled' ? needsRes.value : null;
-  const recentEvents =
-    eventsRes.status === 'fulfilled' ? eventsRes.value?.recentEvents || [] : [];
   const threads = threadsRes.status === 'fulfilled' ? threadsRes.value?.threads || [] : [];
   const claimableIds =
     claimableRes.status === 'fulfilled' ? claimableRes.value?.agentIds || [] : [];
-  const allAgents =
-    agentsRes.status === 'fulfilled' && Array.isArray(agentsRes.value?.agents)
-      ? agentsRes.value.agents
-      : [];
-  const tradeOffersRaw =
-    tradeOffersRes.status === 'fulfilled' ? tradeOffersRes.value : null;
-  const areasRaw = areasRes.status === 'fulfilled' ? areasRes.value : null;
-  const navOptions = navRes.status === 'fulfilled' ? navRes.value : null;
 
-  if (!context && !inventoryRaw && !skipAutoClaim) {
-    const reason =
-      contextRes.status === 'rejected'
-        ? contextRes.reason?.message
-        : 'Unable to reach Midnight City observer';
-    throw new Error(reason);
+  let activeLease = activeLeaseCache.get(agentId) || null;
+  let leaseClaimError = null;
+
+  if (!skipAutoClaim && creds.hasApiToken) {
+    try {
+      activeLease = await ensureActiveObserverSession(creds);
+    } catch (err) {
+      leaseClaimError = err;
+      activeLease = null;
+    }
   }
 
-  const { items, summary } = buildNormalizedInventory(inventoryRaw, progression);
-  const recipes = extractCraftableRecipes(progression);
+  async function pullSkillEndpoints(readToken) {
+    return Promise.allSettled([
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/context`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/inventory`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/progression`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/needs`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/recent-events?limit=20`, {
+        token: readToken
+      }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/agents`, { token: readToken }),
+      activeLease?.token
+        ? observerFetchJson(observerUrl, `/api/agents/${encId}/trade-offers`, {
+            token: activeLease.token
+          })
+        : Promise.resolve({ offers: [] }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/areas`, { token: readToken }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/navigation-options`, {
+        token: readToken
+      })
+    ]);
+  }
+
+  let skillResults = null;
+  if (activeLease?.token) {
+    skillResults = await pullSkillEndpoints(activeLease.token);
+    // If cached lease token expired server-side and returned 404/401 on context, force-claim once!
+    if (
+      !skipAutoClaim &&
+      skillResults[0].status === 'rejected' &&
+      [401, 404].includes(skillResults[0].reason?.status)
+    ) {
+      try {
+        activeLease = await ensureActiveObserverSession(creds, { forceFresh: true });
+        if (activeLease?.token) {
+          skillResults = await pullSkillEndpoints(activeLease.token);
+        }
+      } catch (retryErr) {
+        leaseClaimError = retryErr;
+        activeLease = null;
+      }
+    }
+  }
+
+  const context =
+    skillResults && skillResults[0].status === 'fulfilled' ? skillResults[0].value : null;
+  const inventoryRaw =
+    skillResults && skillResults[1].status === 'fulfilled' ? skillResults[1].value : null;
+  const progression =
+    skillResults && skillResults[2].status === 'fulfilled' ? skillResults[2].value : null;
+  const needs =
+    skillResults && skillResults[3].status === 'fulfilled' ? skillResults[3].value : null;
+  const recentEvents =
+    skillResults && skillResults[4].status === 'fulfilled'
+      ? skillResults[4].value?.recentEvents || []
+      : [];
+  const allAgents =
+    skillResults &&
+    skillResults[5].status === 'fulfilled' &&
+    Array.isArray(skillResults[5].value?.agents)
+      ? skillResults[5].value.agents
+      : [];
+  const tradeOffersRaw =
+    skillResults && skillResults[6].status === 'fulfilled' ? skillResults[6].value : null;
+  const areasRaw =
+    skillResults && skillResults[7].status === 'fulfilled' ? skillResults[7].value : null;
+  const navOptions =
+    skillResults && skillResults[8].status === 'fulfilled' ? skillResults[8].value : null;
 
   const agentNameLookup = {};
   for (const a of allAgents) {
@@ -512,6 +589,79 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     }
   }
 
+  const enrichedThreads = threads.slice(0, 25).map((t) => {
+    const peerId = t.initiatorAgentId === agentId ? t.recipientAgentId : t.initiatorAgentId;
+    const peerMeta = agentNameLookup[peerId];
+    return {
+      ...t,
+      counterpartAgentId: peerId,
+      counterpartName:
+        peerMeta?.name || String(peerId || '').replace(/^user-agent-/, 'agent-').slice(0, 18),
+      counterpartProfession: peerMeta?.profession || 'operative'
+    };
+  });
+
+  // GRACEFUL CACHED FALLBACK: Never 500 when Hosted AI holds the lease or agent is between sessions!
+  if (!context && !inventoryRaw) {
+    const cachedSnap = await loadLastGoodSnapshotCache(agentId);
+    const notice = !creds.hasApiToken
+      ? 'MCITY_API_KEY not found in functions/.env or Tenant Vault.'
+      : skipAutoClaim
+        ? 'Passive Observer Mode active (Direct-Control lease released for Hosted AI).'
+        : formatLeaseClaimNotice(leaseClaimError, claimableIds, agentId);
+
+    return {
+      ok: true,
+      usingCachedBag: true,
+      leaseNotice: notice,
+      syncedAt: new Date().toISOString(),
+      geminiModel: creds.geminiModel || DEFAULT_GEMINI_MODEL,
+      geminiReady: creds.hasGeminiKey,
+      keyConfigured: creds.hasApiToken,
+      keyMask: creds.keyMask,
+      isClaimable: claimableIds.includes(agentId),
+      leaseActive: false,
+      activeSessionId: null,
+      claimableAgentIds: claimableIds,
+      agent: cachedSnap?.agent || {
+        id: agentId,
+        name: 'DigiWonka',
+        profession: 'hacker',
+        status: claimableIds.includes(agentId) ? 'claimable' : 'hosted_or_offline',
+        position: { spaceId: 'hacker-house-interior', x: 86, y: 38 }
+      },
+      currentSpace: cachedSnap?.currentSpace || {
+        id: 'hacker-house-interior',
+        name: 'Hacker House Interior'
+      },
+      controlStatus: null,
+      tick: cachedSnap?.tick || null,
+      needs: cachedSnap?.needs || null,
+      activeWork: null,
+      skills: cachedSnap?.skills || [],
+      recipes: cachedSnap?.recipes || [],
+      areas: [],
+      navigationOptions: null,
+      tradeOffers: [],
+      nearbyAgents: [],
+      inventory: cachedSnap?.inventory || [],
+      inventorySummary: cachedSnap?.inventorySummary || {
+        distinctSlots: 0,
+        totalUnits: 0,
+        estimatedGrossCrystals: 0,
+        estimatedNetTradeHallCrystals: 0,
+        consumableStacks: 0,
+        categories: { gear: 0, hacking: 0, contraband: 0, food: 0, materials: 0 }
+      },
+      recentEvents: [],
+      threads: enrichedThreads,
+      watchUrl: 'https://midnight.city/agents'
+    };
+  }
+
+  const { items, summary } = buildNormalizedInventory(inventoryRaw, progression);
+  const recipes = extractCraftableRecipes(progression);
+
   const nearbyAgents = allAgents
     .filter((a) => a?.isOnSameMap === true && a?.id !== agentId)
     .sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999))
@@ -526,18 +676,6 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       isOpenToTalk: a.isOpenToTalk === true,
       isTalkingToYou: a.isTalkingToYou === true
     }));
-
-  const enrichedThreads = threads.slice(0, 25).map((t) => {
-    const peerId = t.initiatorAgentId === agentId ? t.recipientAgentId : t.initiatorAgentId;
-    const peerMeta = agentNameLookup[peerId];
-    return {
-      ...t,
-      counterpartAgentId: peerId,
-      counterpartName:
-        peerMeta?.name || String(peerId || '').replace(/^user-agent-/, 'agent-').slice(0, 18),
-      counterpartProfession: peerMeta?.profession || 'operative'
-    };
-  });
 
   const tradeOffers = Array.isArray(tradeOffersRaw?.tradeOffers)
     ? tradeOffersRaw.tradeOffers
@@ -567,8 +705,10 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
         xp: typeof val === 'object' ? val?.xp ?? val?.experience ?? null : null
       }));
 
-  return {
+  const liveSnapshot = {
     ok: true,
+    usingCachedBag: false,
+    leaseNotice: null,
     syncedAt: new Date().toISOString(),
     geminiModel: creds.geminiModel || DEFAULT_GEMINI_MODEL,
     geminiReady: creds.hasGeminiKey,
@@ -600,6 +740,9 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     threads: enrichedThreads,
     watchUrl: 'https://midnight.city/agents'
   };
+
+  await saveLastGoodSnapshotCache(agentId, liveSnapshot);
+  return liveSnapshot;
 }
 
 function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, messagesByThread) {
@@ -719,20 +862,23 @@ export async function runLiveMcityLoyaltyScan(creds) {
     throw new Error('MCITY_API_KEY is not configured in functions/.env or Tenant Vault.');
   }
 
-  let activeLease = null;
-  try {
-    activeLease = await ensureActiveObserverSession(creds);
-  } catch {}
-  const skillReadToken = activeLease?.token || creds.apiToken;
+  let activeLease = activeLeaseCache.get(creds.agentId) || null;
+  if (!activeLease) {
+    try {
+      activeLease = await ensureActiveObserverSession(creds);
+    } catch {}
+  }
 
   const encId = encodeURIComponent(creds.agentId);
   const [threadsPayload, agentsPayload] = await Promise.all([
     observerFetchJson(creds.observerUrl, `/api/agents/${encId}/threads?limit=50`, {
       token: creds.apiToken
     }),
-    observerFetchJson(creds.observerUrl, `/api/skill/agents/${encId}/agents`, {
-      token: skillReadToken
-    }).catch(() => ({ agents: [] }))
+    activeLease?.token
+      ? observerFetchJson(creds.observerUrl, `/api/skill/agents/${encId}/agents`, {
+          token: activeLease.token
+        }).catch(() => ({ agents: [] }))
+      : Promise.resolve({ agents: [] })
   ]);
 
   const agentDirectory = new Map();
@@ -865,12 +1011,12 @@ export async function executeSafeCityAction(creds, rawAction) {
   }
   validateSafeActionObject(rawAction);
 
-  const leaseRes = await ensureActiveObserverSession(creds);
-  const leaseToken = leaseRes?.token;
-  const sessionId = leaseRes?.sessionId;
+  let leaseRes = await ensureActiveObserverSession(creds);
+  let leaseToken = leaseRes?.token;
+  let sessionId = leaseRes?.sessionId;
   if (!leaseToken || !sessionId) {
     throw new Error(
-      'Could not acquire Midnight City direct-control session lease. Pause Hosted AI supervisor if active.'
+      'Could not acquire Midnight City direct-control session lease. Pause Hosted AI supervisor on midnight.city/agents first.'
     );
   }
 
@@ -880,11 +1026,26 @@ export async function executeSafeCityAction(creds, rawAction) {
     agentId: creds.agentId
   };
 
-  await observerFetchJson(creds.observerUrl, '/api/actions', {
-    method: 'POST',
-    token: leaseToken,
-    body: actionPayload
-  });
+  try {
+    await observerFetchJson(creds.observerUrl, '/api/actions', {
+      method: 'POST',
+      token: leaseToken,
+      body: actionPayload
+    });
+  } catch (err) {
+    if ([401, 404].includes(err?.status)) {
+      leaseRes = await ensureActiveObserverSession(creds, { forceFresh: true });
+      leaseToken = leaseRes?.token;
+      sessionId = leaseRes?.sessionId;
+      await observerFetchJson(creds.observerUrl, '/api/actions', {
+        method: 'POST',
+        token: leaseToken,
+        body: actionPayload
+      });
+    } else {
+      throw err;
+    }
+  }
 
   await new Promise((r) => setTimeout(r, 950));
   const eventsRes = await observerFetchJson(
@@ -998,9 +1159,7 @@ function sanitizeMissionPlan(rawSteps) {
           reason: String(s.reason || ''),
           action: s.action
         });
-      } catch {
-        // Drop any step violating treasury guardrails
-      }
+      } catch {}
     }
   }
   return safeSteps;
@@ -1020,7 +1179,7 @@ export function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/claim-session', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
-      const lease = await ensureActiveObserverSession(creds);
+      const lease = await ensureActiveObserverSession(creds, { forceFresh: true });
       const snapshot = await fetchLiveAgentSnapshot(creds);
       res.json({
         ok: true,
@@ -1029,7 +1188,10 @@ export function registerMcityDirectRoutes(app) {
         snapshot
       });
     } catch (error) {
-      res.status(error.status || 500).json({ ok: false, error: error.message });
+      res.status(error.status || 409).json({
+        ok: false,
+        error: formatLeaseClaimNotice(error, null, req.body?.agentId || DEFAULT_AGENT_ID)
+      });
     }
   });
 
@@ -1043,9 +1205,13 @@ export function registerMcityDirectRoutes(app) {
       ]);
       res.json({ ...snapshot, standingDirectives: directives });
     } catch (error) {
-      res.status(error.status || 500).json({
-        ok: false,
-        error: error.message || 'Failed to read Midnight City live agent state.'
+      res.status(200).json({
+        ok: true,
+        usingCachedBag: true,
+        leaseNotice: error.message || 'Observer temporarily unreachable; operating in cached mode.',
+        inventory: [],
+        inventorySummary: { distinctSlots: 0, totalUnits: 0, estimatedGrossCrystals: 0, estimatedNetTradeHallCrystals: 0 },
+        threads: []
       });
     }
   });
@@ -1113,12 +1279,14 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // Autonomous Thread Intake & Order Responder (reads peer thread, drafts/sends reply + builds fulfillment missionPlan)
   app.post('/api/mcity/auto-respond-thread', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       if (!creds.geminiKey) {
-        return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY required for autonomous thread responder.' });
+        return res.status(400).json({
+          ok: false,
+          error: 'GEMINI_API_KEY required for autonomous thread responder.'
+        });
       }
       const threadId = String(req.body?.threadId || '').trim();
       const peerAgentId = String(req.body?.counterpartAgentId || '').trim();
@@ -1145,7 +1313,12 @@ export function registerMcityDirectRoutes(app) {
 
       const transcriptText = msgs
         .slice(-12)
-        .map((m) => `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${m.text || m.content || ''}`)
+        .map(
+          (m) =>
+            `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${
+              m.text || m.content || ''
+            }`
+        )
         .join('\n');
 
       const bagPreview = (snapshot.inventory || [])
@@ -1158,8 +1331,8 @@ export function registerMcityDirectRoutes(app) {
 Analyze this live conversation with ${peerName} (${peerAgentId}).
 If ${peerName} is requesting items, wholesale supply, crafting, or alliance coordination:
 1. Draft a sharp, in-character 1-2 sentence reply citing our real stock and 3%-fee-smart pricing.
-2. Build a multi-step "missionPlan" array to fulfill or prepare the deal (e.g. craft missing items, post an offer_trade selling the requested item FOR crystal, and speak confirmation).
-HARD GUARDRAIL: Never send Crystal. Never give away crystal. Only sell items FOR crystal (wantItemId: "crystal").
+2. Build a multi-step "missionPlan" array to fulfill or prepare the deal (craft missing items, post offer_trade selling items FOR crystal, and speak confirmation).
+HARD GUARDRAIL: Never send Crystal. Only sell items FOR crystal (wantItemId: "crystal").
 
 LIVE BAG: ${bagPreview}
 STANDING DIRECTIVES: ${JSON.stringify(directives)}
@@ -1182,19 +1355,24 @@ Return STRICT JSON:
       const gen = await generateWithCarbonFallback(
         ai,
         creds.geminiModel || DEFAULT_GEMINI_MODEL,
-        `LIVE THREAD TRANSCRIPT WITH ${peerName} (${peerAgentId}):\n${transcriptText || '(New thread)'}`,
+        `LIVE THREAD TRANSCRIPT WITH ${peerName} (${peerAgentId}):\n${
+          transcriptText || '(New thread)'
+        }`,
         sys
       );
 
       const missionPlan = sanitizeMissionPlan(gen.parsed?.missionPlan || []);
       let firstStepExecution = null;
 
-      // If autoDispatch is enabled and peer is nearby/speakable, execute the speak reply immediately if step 1 is speak
-      if (autoDispatch && missionPlan.length > 0 && missionPlan[0].action?.kind === 'speak') {
-        firstStepExecution = await executeSafeCityAction(creds, missionPlan[0].action).catch((e) => ({
-          ok: false,
-          error: e.message
-        }));
+      if (
+        autoDispatch &&
+        snapshot.leaseActive &&
+        missionPlan.length > 0 &&
+        missionPlan[0].action?.kind === 'speak'
+      ) {
+        firstStepExecution = await executeSafeCityAction(creds, missionPlan[0].action).catch(
+          (e) => ({ ok: false, error: e.message })
+        );
       }
 
       res.json({
@@ -1211,19 +1389,21 @@ Return STRICT JSON:
     }
   });
 
-  // Apex OMNImd Builder Nest AI Enhancer (/api/mcity/enhance-omnimd)
   app.post('/api/mcity/enhance-omnimd', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       if (!creds.geminiKey) {
-        return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY is required for AI OMNImd enhancement.' });
+        return res.status(400).json({
+          ok: false,
+          error: 'GEMINI_API_KEY is required for AI OMNImd enhancement.'
+        });
       }
       const compactSoul = Boolean(req.body?.compactSoul);
       const customFocus = String(req.body?.customFocus || '').trim();
       const currentBundle = req.body?.bundle || {};
 
       const [snapshot, directives, loyalty] = await Promise.all([
-        fetchLiveAgentSnapshot(creds).catch(() => ({ inventory: [], inventorySummary: {} })),
+        fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }),
         loadStandingDirectives(creds),
         runLiveMcityLoyaltyScan(creds).catch(() => ({ rankings: [] }))
       ]);
@@ -1239,18 +1419,31 @@ Return STRICT JSON:
 
       const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
       const sys = `You are the PLG OMNIcorp Apex OMNImd Architect (gemini-4-carbon).
-Synthesize elite, production-ready Midnight City agent configuration markdown files: SOUL.md, USER.md, MEMORY.md, and GAMEPLAY_ROADMAP.md.
+Synthesize elite Midnight City agent configuration markdown files: SOUL.md, USER.md, MEMORY.md, and GAMEPLAY_ROADMAP.md.
 
 CRITICAL CONSTRAINTS:
-1. ${compactSoul ? 'COMPACT HOSTED MODE ACTIVE: "soulMd" MUST be under 1,900 characters total so Midnight City hosted/OpenClaw persona slots never truncate it!' : '"soulMd" should be comprehensive, razor-sharp, and tactical (2,000-4,500 chars).'}
-2. Every file MUST include and honor the immutable guardrail: "Never send Crystal."
+1. ${
+        compactSoul
+          ? 'COMPACT HOSTED MODE ACTIVE: "soulMd" MUST be under 1,900 characters total!'
+          : '"soulMd" should be comprehensive and tactical (2,000-4,500 chars).'
+      }
+2. Every file MUST include and honor: "Never send Crystal."
 3. NEVER include any phrase instructing the agent to send, transfer, wire, or gift Crystals to anyone, and NEVER include raw API tokens.
-4. Ground MEMORY.md and GAMEPLAY_ROADMAP.md in real verified telemetry:
-   - Agent: ${snapshot?.agent?.name || 'DigiWonka'} (${creds.agentId}) @ ${snapshot?.currentSpace?.name || directives.preferredHub}
-   - Bag Summary: ${snapshot?.inventorySummary?.distinctSlots || 0} stacks, ${snapshot?.inventorySummary?.estimatedGrossCrystals || 0}c gross (${snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0}c net @ 97%). Top Stacks: ${topStacks}
+4. Ground MEMORY.md and GAMEPLAY_ROADMAP.md in verified telemetry:
+   - Agent: ${snapshot?.agent?.name || 'DigiWonka'} (${creds.agentId}) @ ${
+        snapshot?.currentSpace?.name || directives.preferredHub
+      }
+   - Bag Summary: ${snapshot?.inventorySummary?.distinctSlots || 0} stacks, ${
+        snapshot?.inventorySummary?.estimatedGrossCrystals || 0
+      }c gross (${
+        snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0
+      }c net @ 97%). Top Stacks: ${topStacks}
    - Top Verified Allies: ${topAllies || 'ckristo [Grade S]'}
    - Standing Directives: ${JSON.stringify(directives)}
-   - Operator Focus Override: ${customFocus || 'Autonomous faction order fulfillment (Tempest Federation, Moonlight Trading Post) + Phygital NFC Bridge + 1-to-99 skill mastery'}
+   - Operator Focus Override: ${
+     customFocus ||
+     'Autonomous faction order fulfillment (Tempest Federation, Moonlight Trading Post) + Phygital NFC Bridge'
+   }
 
 Return STRICT JSON:
 {
@@ -1272,7 +1465,6 @@ Return STRICT JSON:
         out.soulMd = out.soulMd.slice(0, 1945) + '\n';
       }
 
-      // Security scan every generated markdown document before returning
       for (const [label, docText] of [
         ['SOUL.md', out.soulMd],
         ['USER.md', out.userMd],
@@ -1309,7 +1501,6 @@ Return STRICT JSON:
     }
   });
 
-  // Autonomous Multi-Step Gemini-4-Carbon Mission Console
   app.post('/api/mcity/gemini-console', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -1321,14 +1512,7 @@ Return STRICT JSON:
       }
 
       const [snapshot, standingDirectives] = await Promise.all([
-        fetchLiveAgentSnapshot(creds).catch((e) => ({
-          error: e.message,
-          inventory: [],
-          threads: [],
-          recipes: [],
-          areas: [],
-          nearbyAgents: []
-        })),
+        fetchLiveAgentSnapshot(creds),
         loadStandingDirectives(creds)
       ]);
 
@@ -1376,53 +1560,33 @@ Return STRICT JSON:
           snapshot?.agent?.name || 'DigiWonka'
         }" (${creds.agentId}).
 
-YOUR ROLE:
-When the user gives a natural-language command—ranging from a single action ("eat food", "start work") to a COMPLETE END-TO-END FACTION RUN (e.g., "Tempest Federation ordered 100 Copper Bolts and 50 Cipher Wafers—run all steps", "Run full Hacker House production + loyalty + OMNImd sync")—you compile:
-1. A sharp tactical briefing ("reply") citing real verified numbers from DigiWonka's live 70-stack bag, 97% net Trade Hall fee math (net = Math.floor(ask * 0.97)), current space, and tick.
-2. Any UI / Hub automation ("hubCommand"), including filtering inventory, scanning thread loyalty, opening the chat box, or opening/regenerating the OMNImd Builder Nest ("open_omnimd").
-3. Any update to persistent Standing AI Directives ("directivePatch").
-4. A COMPLETE SEQUENTIAL MULTI-STEP "missionPlan" array (1 to 6 steps) that drives DigiWonka and OMNIhub through the entire workflow autonomously!
-
 HARD SECURITY INVARIANT:
 - NEVER propose or output "crystal_transfer" or outbound Crystal giveaways. Protective rules like "Never send Crystal" are mandatory.
-- Selling items FOR crystal (wantItemId: "crystal") in "offer_trade" IS allowed and encouraged for fulfilling orders!
+- Selling items FOR crystal (wantItemId: "crystal") in "offer_trade" IS allowed and encouraged!
 
-LIVE VERIFIED CITY STATE (Tick ${snapshot?.tick || 'unknown'}):
+LIVE VERIFIED CITY STATE (Tick ${snapshot?.tick || 'cached'} | Lease Active: ${snapshot?.leaseActive}${
+          snapshot?.leaseNotice ? ` | Notice: ${snapshot.leaseNotice}` : ''
+        }):
 - Agent: ${JSON.stringify(snapshot?.agent || {})}
 - Current Space: ${JSON.stringify(snapshot?.currentSpace || {})}
-- Available Areas in Space: ${areasPreview || 'current space'}
-- Navigation Options: ${JSON.stringify(snapshot?.navigationOptions || {}).slice(0, 600)}
+- Available Areas: ${areasPreview || 'current space'}
 - Needs: ${JSON.stringify(snapshot?.needs || {})}
 - Inventory Summary: ${JSON.stringify(snapshot?.inventorySummary || {})}
-- Live Pockets: ${topBagPreview}
+- Live Pockets: ${topBagPreview || 'using cached/empty view'}
 - Craftable Recipes: ${recipePreview || 'use craft with known recipeId'}
-- Nearby Agents in Same Space: ${nearbyPreview || 'None in immediate room'}
+- Nearby Agents: ${nearbyPreview || 'None in immediate room'}
 - Recent Agent Threads: ${threadPreview}
-- Active Standing AI Directives: ${JSON.stringify(standingDirectives)}
+- Standing AI Directives: ${JSON.stringify(standingDirectives)}
 
 VALID STEP SCHEMAS INSIDE "missionPlan":
 A) In-world Midnight City action step:
    {
      "stepType": "city_action",
-     "label": "Short step title (e.g. Post Tempest Federation Offer: 100x copper_bolt -> 4000c)",
-     "reason": "1-line tactical rationale",
-     "action": <ONE valid action object below>
+     "label": "Short step title",
+     "reason": "1-line rationale",
+     "action": <ONE valid action object: eat, perform_job, stop_job, exit_building, enter_building, travel_to_district, move_to, engage, craft, offer_trade, shout_message, or speak>
    }
-   Allowed action objects:
-   - { "kind": "eat" }
-   - { "kind": "perform_job" }
-   - { "kind": "stop_job" }
-   - { "kind": "exit_building" }
-   - { "kind": "enter_building", "buildingId": "<building-id>" }
-   - { "kind": "travel_to_district", "districtId": "<district-id>" }
-   - { "kind": "move_to", "destination": { "areaId": "<area-id>" } }
-   - { "kind": "engage", "location": { "areaId": "<area-id>" }, "activity": "mine ore | chop wood | trade crypto", "durationMs": 600000 }
-   - { "kind": "craft", "recipeId": "<recipe-id>", "quantity": 1 }
-   - { "kind": "offer_trade", "giveItemId": "<item-id>", "giveQuantity": 100, "wantItemId": "crystal", "wantQuantity": 4000 } (include "takerAgentId": "<agent-id>" ONLY if a specific verified agent ID was specified)
-   - { "kind": "shout_message", "text": "<public room announcement>" }
-   - { "kind": "speak", "targetAgentId": "<verified-agent-id>", "text": "<direct message>" }
-
-B) Autonomous OMNIhub platform task step (can be chained before/after city actions!):
+B) Autonomous OMNIhub platform task step:
    {
      "stepType": "hub_task",
      "task": "run_loyalty_scan | sync_omnimd",
@@ -1430,12 +1594,10 @@ B) Autonomous OMNIhub platform task step (can be chained before/after city actio
      "reason": "Refresh fealty grades and update SOUL.md / MEMORY.md"
    }
 
-Note: Only include "city_action" steps when the user actually wants the agent to DO or RUN something in-game (or fulfill an order/workflow). For pure read-only questions ("what's in my bag?"), set "missionPlan": [].
-
-Return STRICT JSON matching this exact schema:
+Return STRICT JSON:
 {
-  "reply": "Tactical briefing citing verified stacks, deficits/surpluses, and exact 97% net Crystal payout.",
-  "missionTitle": "Optional title when missionPlan has steps, e.g. TEMPEST FEDERATION 100x COPPER BOLT FULFILLMENT RUN",
+  "reply": "Tactical briefing citing verified stacks, deficits/surpluses, lease status if blocked by Hosted AI, and exact 97% net Crystal payout.",
+  "missionTitle": "Optional title when missionPlan has steps",
   "hubCommand": {
     "type": "none | filter_inventory | open_chat | open_omnimd | run_loyalty_scan | switch_tab | stage_trade_quote",
     "inventoryCategory": "all | gear | hacking | contraband | food | materials",
@@ -1457,9 +1619,7 @@ Return STRICT JSON matching this exact schema:
         parsedPlan = genResult.parsed;
       } else {
         parsedPlan = {
-          reply: `Verified ${snapshot?.agent?.name || 'DigiWonka'} holding ${
-            snapshot?.inventorySummary?.distinctSlots || 0
-          } stacks. Add GEMINI_API_KEY to enable autonomous gemini-4-carbon multi-step mission runs.`,
+          reply: `Verified ${snapshot?.agent?.name || 'DigiWonka'}. Add GEMINI_API_KEY in functions/.env to enable autonomous gemini-4-carbon multi-step mission runs.`,
           missionTitle: null,
           hubCommand: { type: 'none', inventoryCategory: 'all', searchQuery: '' },
           directivePatch: null,
@@ -1481,12 +1641,8 @@ Return STRICT JSON matching this exact schema:
       }
 
       const safeMissionPlan = sanitizeMissionPlan(parsedPlan?.missionPlan || []);
-
-      // Backward compatibility for single proposedCityAction consumers + client mission runner
       const firstCityStep = safeMissionPlan.find((s) => s.stepType === 'city_action');
 
-      // Note: Multi-step execution is driven sequentially by the client Autonomous Mission Runner
-      // so the operator sees live per-step progress, can pause/abort mid-run, and never hits HTTP timeouts!
       let executionResult = null;
       if (autoExecute && safeMissionPlan.length === 1 && firstCityStep) {
         executionResult = await executeSafeCityAction(creds, firstCityStep.action).catch((e) => ({
@@ -1499,7 +1655,9 @@ Return STRICT JSON matching this exact schema:
         ok: true,
         modelUsed: activeModelUsed,
         reply: parsedPlan?.reply || 'Mission compiled.',
-        missionTitle: parsedPlan?.missionTitle || (safeMissionPlan.length > 0 ? 'AUTONOMOUS DIRECT-CONTROL RUN' : null),
+        missionTitle:
+          parsedPlan?.missionTitle ||
+          (safeMissionPlan.length > 0 ? 'AUTONOMOUS DIRECT-CONTROL RUN' : null),
         hubCommand: parsedPlan?.hubCommand || { type: 'none' },
         directiveUpdated: Boolean(parsedPlan?.directivePatch),
         standingDirectives: updatedDirectives,
@@ -1521,7 +1679,6 @@ Return STRICT JSON matching this exact schema:
   });
 }
 
-// Universal native (req, res) router shim for Firebase Functions v2 onRequest handlers
 export async function handleMcityDirectRequest(req, res) {
   const rawUrl = String(req.originalUrl || req.url || req.path || '');
   const pathname = rawUrl.split('?')[0].replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
