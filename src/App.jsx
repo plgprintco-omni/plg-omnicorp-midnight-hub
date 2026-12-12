@@ -65,6 +65,7 @@ import {
 import TenantVaultBar from './components/TenantVaultBar';
 import NightCasinoManager from './components/NightCasinoManager';
 
+import MidnightGeminiConsole from './components/MidnightGeminiConsole';
 function parseCsvRow(line) {
   const cols = [];
   let cur = '';
@@ -854,6 +855,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         </div>
       </header>
       <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.accessUnlocked) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
+        <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
       <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
         <TempestBuilderDesk authUser={authUser} />
         <AgentCommsSeoDesk authUser={authUser} />

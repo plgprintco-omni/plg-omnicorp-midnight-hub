@@ -12,3 +12,6 @@ functions/.env.*
 account.json
 account-session.json
 *.log
+*.local
+
+.mcity-skill/
