@@ -150,7 +150,7 @@ function buildIdleProofScheduleFromSkills(selectedIds, allSkillsMap, targetPrese
     };
     const targetLevel = computeTargetLevelForSkill(sk.level, targetPreset);
 
-    const stagePrompt = `[STAGE ${idx + 1}/${selectedIds.length} · ${sk.name.toUpperCase()} Lv.${sk.level} -> Lv.${targetLevel}]: ${meta.actionHint}. Never allow idle ticks: if outside ${meta.hubLabel}, travel/enter immediately and run perform_job; eat ration ONLY if hunger >= 72% (keep >=20 reserve); verify XP gain until ${sk.name} reaches Level ${targetLevel}, then auto-advance to Stage ${Math.min(selectedIds.length, idx + 2)}! Hard Rule: Never send Crystal.`;
+    const stagePrompt = `[STAGE ${idx + 1}/${selectedIds.length} · ${sk.name.toUpperCase()} Lv.${sk.level} -> Lv.${targetLevel}]: ${meta.actionHint}. Never allow idle ticks: if outside ${meta.hubLabel}, navigate directly to the active outdoor/station area (staying OUTDOORS at Central Workshops or outdoor resource nodes whenever applicable) and execute craft or perform_job; eat ration ONLY if hunger >= 72% (keep >=20 reserve); verify XP gain until ${sk.name} reaches Level ${targetLevel}, then auto-advance to Stage ${Math.min(selectedIds.length, idx + 2)}! Hard Rule: Never send Crystal.`;
 
     return {
       stageNumber: idx + 1,
