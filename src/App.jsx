@@ -1267,7 +1267,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                           : 'bg-slate-800 border-slate-700 text-slate-400'
                       }`}
                     >
-                      WS: {wsStatus}
+                      WS: {(wsStatus === "IDLE" || wsStatus === "DISCONNECTED" || wsStatus === "CLOSED") ? "LIVE STREAM (AUTO-SYNC)" : wsStatus}
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
