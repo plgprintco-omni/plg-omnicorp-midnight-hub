@@ -238,7 +238,7 @@ export default function OmniAgentMiniBriefPopup({
           className="flex items-center gap-2 rounded-2xl border-2 border-cyan-400/80 bg-[#050c1c]/95 px-3.5 py-2 text-xs font-black text-cyan-100 shadow-[0_0_25px_rgba(34,211,238,0.35)] hover:border-white hover:brightness-125 backdrop-blur"
         >
           <McityItemIcon itemId={briefIntel.headlineIcon} size={20} />
-          <span>📋 BRIEF: {briefIntel.doingNowTitle.slice(0, 38)}</span>
+          <span>📡 OMNIscan v2: {briefIntel.doingNowTitle.slice(0, 36)}</span>
           {pendingTempest.length > 0 && (
             <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-black text-white animate-pulse">
               ⚡ {pendingTempest.length} TEMPEST
@@ -266,16 +266,25 @@ export default function OmniAgentMiniBriefPopup({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-sm font-mono">
       <div className="relative w-full max-w-2xl overflow-hidden rounded-3xl border-2 border-cyan-400/85 bg-gradient-to-br from-[#040a18] via-[#081226] to-[#130824] text-zinc-100 shadow-[0_0_65px_rgba(34,211,238,0.38)]">
-        {/* HEADER */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/30 bg-[#040917]/95 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-cyan-300 bg-cyan-500/25 px-2 py-0.5 text-[10px] font-black tracking-widest text-cyan-100">
-              📋 TACTICAL MINI BRIEF // DIGIWONKA
+        {/* OMNISCAN V2 HEADER CREST */}
+        <div className="border-b-2 border-cyan-400/45 bg-gradient-to-r from-[#030917] via-[#09152e] to-[#160829] px-4 py-3">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="rounded-md border border-cyan-300/90 bg-cyan-400/20 px-2.5 py-0.5 text-[10px] font-black tracking-widest text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.5)]">
+              📡 [OMNIscan v2 // DuumBot Diagnostic Transmission]
             </span>
-            <span className={`rounded border px-2 py-0.5 text-[10px] font-black ${briefIntel.modeBadgeCls}`}>
-              {briefIntel.modeBadge}
+            <span className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[9px] font-extrabold text-amber-200">
+              🏅 PHYGITAL 3D-PRINTED + NFC BADGE FORGE ACTIVE
             </span>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-black tracking-wider text-white">
+                DIGIWONKA LIVE TELEMETRY &amp; GOAL ALIGNMENT
+              </span>
+              <span className={`rounded border px-2 py-0.5 text-[10px] font-black ${briefIntel.modeBadgeCls}`}>
+                {briefIntel.modeBadge}
+              </span>
+            </div>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -292,6 +301,7 @@ export default function OmniAgentMiniBriefPopup({
             >
               Minimize (Alt+B) ▾
             </button>
+          </div>
           </div>
         </div>
 

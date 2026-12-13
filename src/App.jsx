@@ -904,7 +904,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
               onClick={() => setShowMiniBrief((v) => !v)}
               className="rounded-xl border border-cyan-400/80 bg-cyan-500/20 px-3 py-2 text-xs font-black text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.25)] hover:bg-cyan-500/35"
             >
-              📋 Mini Brief (Alt+B)
+              📡 OMNIscan Brief (Alt+B)
             </button>
             <button
               type="button"
