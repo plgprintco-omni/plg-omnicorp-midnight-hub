@@ -1387,6 +1387,13 @@ function buildActionCandidatePayloads(agentId, rawAction, liveState) {
       ? [{ kind: 'eat', agentId, itemId: String(rawAction.itemId) }, { kind: 'eat', agentId }]
       : [{ kind: 'eat', agentId }];
   }
+  if (kind === 'gather') {
+    const sourceId = String(rawAction.sourceId || rawAction.id || '').trim();
+    const nodeId = rawAction.nodeId ? String(rawAction.nodeId).trim() : undefined;
+    const primary = { kind: 'gather', agentId, sourceId };
+    if (nodeId) primary.nodeId = nodeId;
+    return nodeId ? [primary, { kind: 'gather', agentId, sourceId }] : [primary];
+  }
   if (kind === 'perform_job') {
     const p = { kind: 'perform_job', agentId };
     if (rawAction.jobId) p.jobId = String(rawAction.jobId);
@@ -1578,7 +1585,7 @@ async function recordWorldImpactAction(agentId, execResult, rawAction = {}) {
       c.buildingsExited += 1;
     } else if (kind === 'travel_to_district') {
       c.districtsTraveled += 1;
-    } else if (kind === 'perform_job') {
+    } else if (kind === 'perform_job' || kind === 'gather') {
       c.jobsStarted += 1;
     } else if (kind === 'stop_job') {
       c.jobsStopped += 1;
