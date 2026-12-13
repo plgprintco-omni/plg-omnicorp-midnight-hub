@@ -3172,6 +3172,8 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
 // =============================================================================
 export async function runQueuedRepeatJobStep(creds, preSnap = null) {
   const brain = await loadHostedBrainState(creds.agentId);
+  // TEMPEST_OVERRIDE_PAUSES_REPEATER: Yield immediately whenever a Tempest Priority #0 override is active!
+  if (brain.activeTempestOrderId) return { active: false, yieldedToTempest: true };
   const job = brain.queuedRepeatJob;
   if (!job || job.status !== 'active' || Number(job.targetRuns || 0) <= 0) {
     return { active: false };
@@ -3409,6 +3411,8 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
 // and restores the previous task automatically once the 2c Rimuru offer posts!
 // =============================================================================
 const INDOOR_HACKING_CRAFT_ITEMS = new Set([
+  'data_chip',
+  'cipher_wafer',
   'cipher_module',
   'etched_cipher_deck'
 ]);

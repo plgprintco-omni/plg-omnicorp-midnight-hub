@@ -1519,20 +1519,44 @@ function verifyTempestInboundAuth(req) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     try {
-      const creds = await resolveMcityCredentials(req, req.body || {});
-      // Reset any `awaiting_precursors` order back to `queued` when manually re-triggered!
-      if (req.body?.retryOrderId) {
-        const db = (await import('firebase-admin/firestore')).getFirestore();
-        await db.collection('omniTempestOrders').doc(String(req.body.retryOrderId)).set(
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const creds = await resolveMcityCredentials(req, b);
+      const db = (await import('firebase-admin/firestore')).getFirestore();
+
+      // If Manual Override button was clicked, bring ALL unfinished/stalled Tempest orders to queued Priority #0 forefront
+      // and pause any active custom repeater or restock lock so Tempest takes 100% exclusive control immediately!
+      if (b.forceManualOverride) {
+        const snap = await db.collection('omniTempestOrders').limit(60).get();
+        let promotedId = '';
+        for (const doc of snap.docs) {
+          const d = doc.data() || {};
+          const st = String(d.status || 'queued').toLowerCase();
+          if (!d.archived && !['delivered', 'paid', 'settled', 'completed', 'cancelled'].includes(st)) {
+            if (!promotedId) promotedId = d.orderId || doc.id;
+            await db.collection('omniTempestOrders').doc(doc.id).set(
+              {
+                status: 'queued',
+                manualOverrideAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                fulfillmentLog: '🚨 MANUAL OVERRIDE ENGAGED: Forced to Priority #0 forefront by operator!'
+              },
+              { merge: true }
+            );
+          }
+        }
+      } else if (b.retryOrderId) {
+        await db.collection('omniTempestOrders').doc(String(b.retryOrderId)).set(
           { status: 'queued', archived: false, updatedAt: new Date().toISOString() },
           { merge: true }
         );
       }
-      const stepRes = await runTempestPreemptiveBurst(creds, 4);
+
+      const stepRes = await runTempestPreemptiveBurst(creds, b.forceManualOverride ? 5 : 4);
       res.status(200).json({
         ok: true,
+        manualOverride: Boolean(b.forceManualOverride),
         ...stepRes,
-        summary: stepRes?.summary || stepRes?.notice || 'No pending Tempest orders in queue.'
+        summary: stepRes?.summary || stepRes?.notice || 'Tempest queue checked — no unfinished orders pending.'
       });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message });

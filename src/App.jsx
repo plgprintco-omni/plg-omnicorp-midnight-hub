@@ -1,3 +1,4 @@
+import OmniAgentMiniBriefPopup from './components/OmniAgentMiniBriefPopup';
 import OmniSoloLevelingSkillsTab from './components/OmniSoloLevelingSkillsTab';
 import OmniRoomAndWorldDeck from './components/OmniRoomAndWorldDeck';
 import OmniCustomActionRepeater from './components/OmniCustomActionRepeater';
@@ -109,6 +110,7 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 
 export default function App() {
   const [omniWorkspaceTab, setOmniWorkspaceTab] = React.useState('skills_system');
+  const [showMiniBrief, setShowMiniBrief] = React.useState(true);
   const [activeTab, setActiveTab] = useState('liquidator');
   const [items, setItems] = useState(DEFAULT_PRICE_ITEMS);
   const [priceTier, setPriceTier] = useState('rec');
@@ -863,7 +865,13 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         </div>
       </header>
       <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.accessUnlocked) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
-        <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
+              <OmniAgentMiniBriefPopup
+        user={typeof user !== 'undefined' ? user : null}
+        open={showMiniBrief}
+        onToggleOpen={() => setShowMiniBrief((v) => !v)}
+        onJumpToWorkspace={(tabId) => setOmniWorkspaceTab(tabId)}
+      />
+      <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
       <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
         {/* DEDICATED SINGLE-FEATURE WORKSPACE BAR — ONLY THE SELECTED DOMAIN IS VISIBLE */}
       <nav className="my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">
@@ -890,6 +898,31 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
               {ws.label}
             </button>
           ))}
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowMiniBrief((v) => !v)}
+              className="rounded-xl border border-cyan-400/80 bg-cyan-500/20 px-3 py-2 text-xs font-black text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.25)] hover:bg-cyan-500/35"
+            >
+              📋 Mini Brief (Alt+B)
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setShowMiniBrief(true);
+                try {
+                  await fetch('/api/tempest/process-now', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ forceManualOverride: true })
+                  });
+                } catch {}
+              }}
+              className="rounded-xl border border-rose-400 bg-gradient-to-r from-rose-600/80 to-amber-600/80 px-3 py-2 text-xs font-black text-white shadow-[0_0_16px_rgba(244,63,94,0.4)] hover:brightness-115"
+            >
+              🚨 Tempest Override
+            </button>
+          </div>
         </div>
       </nav>
 
