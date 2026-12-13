@@ -1903,12 +1903,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       };
     }
 
-    if (goalLower.includes('farming') && !spaceLower.includes('farm')) {
+    if (
+      (goalLower.includes('cooking') && !spaceLower.includes('kitchen')) ||
+      (goalLower.includes('farming') && !spaceLower.includes('farm')) ||
+      (goalLower.includes('engineering') && !spaceLower.includes('workshop')) ||
+      (goalLower.includes('scavenging') && !spaceLower.includes('salvage'))
+    ) {
       return {
         tone: 'amber',
-        badge: isWorking ? '⚒️ STILL ON CURRENT JOB' : '⏸ WAITING FOR ACTION',
-        detail: `Live state: ${snapshot?.agent?.activity || 'Trade Crypto'} @ ${spaceName} (${posX}, ${posY}) — target Farming not yet entered`
+        badge: isWorking ? '⚒️ STILL ON CURRENT STATION' : '⏸ READY TO TRANSITION',
+        detail: `Live state: ${snapshot?.agent?.activity || 'Active Work'} @ ${spaceName} (${posX}, ${posY})`
       };
+    }
 
     if (isWorking) {
       return {
@@ -1923,7 +1929,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       badge: '👁️ TELEMETRY SYNCED',
       detail: `${spaceName} (${posX}, ${posY}) · ${Number(invSummary.totalUnits || 0).toLocaleString()} units in bag`
     };
-  }, [standingHostedGoal, spaceName, posX, posY, agent.isPerformingJob, snapshot?.activeWork, snapshot?.tick, invSummary.totalUnits, latestProofReceipt]);
+  }, [
+    standingHostedGoal,
+    spaceName,
+    posX,
+    posY,
+    agent.isPerformingJob,
+    snapshot?.activeWork,
+    snapshot?.agent?.activity,
+    snapshot?.tick,
+    invSummary.totalUnits,
+    latestProofReceipt
+  ]);
 
   const renderVisualProofStrip = () => (
     <div className="border-b border-cyan-500/25 bg-[#07111e] px-3 py-2 space-y-1.5 text-[10px] {/* LIVE ACTIVE TASK & VISUAL PROOF BANNER */}">
