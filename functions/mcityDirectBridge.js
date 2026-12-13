@@ -3049,7 +3049,11 @@ Return STRICT JSON:
 
     // Systematic Untried Building / District Explorer Fallback (never sits idle on sidewalk!)
     if (!nextNavDispatched) {
-      const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain));
+      const untriedBlds = navLists.buildings.filter((b) => {
+        if (wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain)) return false;
+        if (targetSkillId && targetSkillId !== 'hacking' && /hacker-house|always-good-times|goodtimes|ada-arena/i.test(String(b.id))) return false;
+        return true;
+      });
       if (!isCurrentlyIndoors && untriedBlds.length > 0) {
         const nextBld = untriedBlds[0];
         try {
