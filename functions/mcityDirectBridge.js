@@ -2978,6 +2978,21 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
   const wsCoords = centralWorkshopsArea ? computeOutdoorAreaCoords(centralWorkshopsArea) : { x: 10, y: 37 };
   const wsDist = wsCoords ? Math.hypot(wsCoords.x - agX, wsCoords.y - agY) : 99;
 
+  const bagMapEarly = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+  const rawEelsHeld = bagMapEarly.get('river_eel') || 0;
+  const rawFishHeld = bagMapEarly.get('fish') || 0;
+  // If we have < 6 river_eel in bag while training Cooking, stay at canal_eddy catching fish + river_eel (and cooking cook_fish right on the spot!)
+  // until we hold >= 6 river_eel — THEN walk across to Central Workshops (10,37) to batch-craft 6+ refine_river_eel_stock in one trip!
+  if (targetSkillId === 'cooking' && rawEelsHeld < 6 && rawFishHeld === 0) {
+    const fishNow = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
+    if (fishNow) {
+      return {
+        ...fishNow,
+        label: 'Batch-Catch Cooking Supply (' + rawEelsHeld + '/6 river_eel banked) -> ' + fishNow.label
+      };
+    }
+  }
+
   if (wsCoords && wsDist > 12) {
     return {
       kind: 'move_to',
@@ -4543,7 +4558,9 @@ HARD INVARIANT: Never send Crystal.
 
 LIVE TELEMETRY:
 - Current Space: ${JSON.stringify(snapshot?.currentSpace || {})} @ (${snapshot?.agent?.position?.x ?? '?'}, ${snapshot?.agent?.position?.y ?? '?'}) [Status: ${snapshot?.agent?.status}]
-- REAL ENTERABLE BUILDINGS HERE: ${JSON.stringify(navLists.buildings)}
+- REAL ENTERABLE BUILDINGS HERE: ${JSON.stringify(navLists.buildings)} (WARNING: NEVER enter always-good-times, hoskbrew, charging-house, nexifuse, or ada-arena for Cooking, Smithing, Engineering, Crafting, or Gathering — those have ZERO workstations! Central Workshops at x:10, y:37 outdoors in "central" is the real workstation hub!)
+- OUTDOOR GATHER SOURCES HERE (use { "kind": "gather", "sourceId": "<sourceId>", "nodeId": "<first availableNodeId>" }): ${JSON.stringify((snapshot?.capabilities?.sources || []).filter((s) => !s.failureReason).map((s) => ({ sourceId: s.sourceId, skill: s.skill, requiredLevel: s.requiredLevel, outputs: s.outputs, sampleFreeNodes: (s.availableNodeIds || []).slice(0, 4) })))}
+- COOKING INGREDIENT RULE: At Cooking Lv.6, `canal_carp` is too high-level to cook yet! To cook fish at Lv.6, first gather raw `fish` and `river_eel` outdoors using `{ "kind": "gather", "sourceId": "canal_eddy", "nodeId": "<sampleFreeNode>" }`, then `cook_fish` (anywhere outdoors!) and `refine_river_eel_stock` (at Central Workshops x:10, y:37)!
 - REAL TRAVELABLE DISTRICTS HERE: ${JSON.stringify(navLists.districts)}
 - REAL ROOM AREAS HERE: ${JSON.stringify(navLists.areas.slice(0, 20))}
 - CRAFTABLE RECIPES HERE: ${JSON.stringify((snapshot?.recipes || []).slice(0, 20))}
@@ -4572,7 +4589,19 @@ Return STRICT JSON:
 
       const genResult = await generateWithSmartKeyAndModelFallback(creds, userPrompt, systemPrompt);
       const parsedPlan = genResult.parsed || {};
-      const safeMissionPlan = sanitizeMissionPlan(parsedPlan.missionPlan || []);
+      const OUTDOOR_CHAT_INTENT_RE = /\b(cook|fish|carp|eel|soup|farm|crop|mine|ore|smith|forge|smelt|wood|chop|scaveng|salvage)\b/i;
+      let rawPlan = parsedPlan.missionPlan || [];
+      if (OUTDOOR_CHAT_INTENT_RE.test(userPrompt)) {
+        rawPlan = rawPlan.filter((step) => {
+          const k = String(step?.action?.kind || step?.kind || '').toLowerCase();
+          const b = String(step?.action?.buildingId || step?.action?.destination || '').toLowerCase();
+          if (k === 'enter_building' && /good-?times|hoskbrew|ada-arena|charging-house|pet-shop|nexifuse/.test(b)) {
+            return false;
+          }
+          return true;
+        });
+      }
+      const safeMissionPlan = sanitizeMissionPlan(rawPlan);
 
       res.json({
         ok: true,
