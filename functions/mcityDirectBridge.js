@@ -46,48 +46,95 @@ const PUBLIC_SPEECH_SECRET_RE = new RegExp(
   '\\b(' + 'midnight_' + 'w[a-zA-Z0-9_-]+|' + 'AIza' + 'Sy[a-zA-Z0-9_-]+|AQ\\.[A-Za-z0-9._-]{12,})\\b'
 );
 
+const SOCIAL_CONVO_TTL_MS = 69 * 60 * 60 * 1000; // Hard 69-hour ephemeral wipe
 const activeLeaseCache = new Map();
 const memorySnapshotCache = new Map();
 
+function parseTimestampMs(val) {
+  if (!val) return null;
+  if (typeof val === 'number') return val < 1e12 ? val * 1000 : val;
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function extractDeepMessageText(m) {
+  if (!m || typeof m !== 'object') return String(m || '').trim();
+  const candidates = [
+    m.text, m.message, m.messageText, m.contentText, m.speechText, m.turnText,
+    m.utterance, m.speech, m.dialogue, m.line, m.content, m.body,
+    m.payload?.text, m.payload?.message, m.payload?.content, m.payload?.speech,
+    m.data?.text, m.data?.message,
+    Array.isArray(m.parts) ? m.parts.map((p) => p?.text || p).join(' ') : null,
+    Array.isArray(m.content) ? m.content.map((p) => p?.text || p).join(' ') : null,
+    m.preview
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+  }
+  return '';
+}
+
 function normalizeObserverMessage(m, idx = 0) {
   if (!m || typeof m !== 'object') {
-    return { id: `msg-${idx}`, senderAgentId: '', text: String(m || '') };
+    const now = Date.now();
+    return {
+      id: `msg-${idx}`,
+      senderAgentId: '',
+      senderName: '',
+      text: String(m || ''),
+      createdAtMs: now,
+      expiresAtMs: now + SOCIAL_CONVO_TTL_MS
+    };
   }
-  const extractedText =
-    m.text ??
-    m.message ??
-    m.messageText ??
-    m.content ??
-    m.body ??
-    m.utterance ??
-    m.speech ??
-    m.payload?.text ??
-    m.payload?.message ??
-    m.preview ??
-    '';
+  const text = extractDeepMessageText(m);
+  const tsMs =
+    parseTimestampMs(
+      m.createdAt || m.sentAt || m.timestamp || m.messageCreatedAt || m.turnCreatedAt || m.at || m.updatedAt
+    ) || Date.now();
+
   return {
-    ...m,
-    id: m.messageId || m.id || `msg-${idx}`,
-    senderAgentId:
-      m.senderAgentId || m.authorAgentId || m.fromAgentId || m.speakerAgentId || m.agentId || '',
-    senderName: m.senderName || m.authorName || m.speakerName || m.agentName || '',
-    text: typeof extractedText === 'string' ? extractedText : JSON.stringify(extractedText)
+    id: String(m.messageId || m.turnId || m.entryId || m.id || `msg-${tsMs}-${idx}`),
+    senderAgentId: String(
+      m.senderAgentId || m.speakerAgentId || m.authorAgentId || m.fromAgentId || m.actorAgentId || m.agentId || m.sender?.id || ''
+    ).trim(),
+    senderName: String(
+      m.senderName || m.speakerName || m.authorName || m.fromName || m.agentName || m.sender?.name || ''
+    ).trim(),
+    text,
+    createdAtIso: new Date(tsMs).toISOString(),
+    createdAtMs: tsMs,
+    expiresAtMs: tsMs + SOCIAL_CONVO_TTL_MS
   };
 }
 
 function extractNormalizedMessages(payload) {
+  const cutoffMs = Date.now() - SOCIAL_CONVO_TTL_MS;
   const rawList = Array.isArray(payload?.messages)
     ? payload.messages
-    : Array.isArray(payload?.turns)
-      ? payload.turns
-      : Array.isArray(payload?.items)
-        ? payload.items
-        : Array.isArray(payload?.thread?.messages)
-          ? payload.thread.messages
-          : Array.isArray(payload)
-            ? payload
-            : [];
-  return rawList.map((m, i) => normalizeObserverMessage(m, i));
+    : Array.isArray(payload?.entries)
+      ? payload.entries
+      : Array.isArray(payload?.turns)
+        ? payload.turns
+        : Array.isArray(payload?.conversation)
+          ? payload.conversation
+          : Array.isArray(payload?.history)
+            ? payload.history
+            : Array.isArray(payload?.items)
+              ? payload.items
+              : Array.isArray(payload?.data?.messages)
+                ? payload.data.messages
+                : Array.isArray(payload?.thread?.messages)
+                  ? payload.thread.messages
+                  : Array.isArray(payload?.thread?.entries)
+                    ? payload.thread.entries
+                    : Array.isArray(payload)
+                      ? payload
+                      : [];
+
+  return rawList
+    .map((m, i) => normalizeObserverMessage(m, i))
+    .filter((m) => m.text && m.createdAtMs >= cutoffMs)
+    .sort((a, b) => a.createdAtMs - b.createdAtMs);
 }
 
 function getDb() {
@@ -631,17 +678,29 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     }
   }
 
-  const enrichedThreads = threads.slice(0, 25).map((t) => {
-    const peerId = t.initiatorAgentId === agentId ? t.recipientAgentId : t.initiatorAgentId;
-    const peerMeta = agentNameLookup[peerId];
-    return {
-      ...t,
-      counterpartAgentId: peerId,
-      counterpartName:
-        peerMeta?.name || String(peerId || '').replace(/^user-agent-/, 'agent-').slice(0, 18),
-      counterpartProfession: peerMeta?.profession || 'operative'
-    };
-  });
+  const threadCutoffMs = Date.now() - SOCIAL_CONVO_TTL_MS;
+  const enrichedThreads = threads
+    .map((t) => {
+      const peerId = t.initiatorAgentId === agentId ? t.recipientAgentId : t.initiatorAgentId;
+      const peerMeta = agentNameLookup[peerId];
+      const lastMs =
+        parseTimestampMs(t.threadLastMessageAt || t.updatedAt || t.threadCreatedAt || t.createdAt) ||
+        Date.now();
+      return {
+        ...t,
+        counterpartAgentId: peerId,
+        counterpartName:
+          t.counterpartName ||
+          peerMeta?.name ||
+          String(peerId || '').replace(/^user-agent-/, 'agent-').slice(0, 18),
+        counterpartProfession: peerMeta?.profession || 'operative',
+        lastActivityMs: lastMs,
+        expiresAtMs: lastMs + SOCIAL_CONVO_TTL_MS
+      };
+    })
+    .filter((t) => t.lastActivityMs >= threadCutoffMs)
+    .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
+    .slice(0, 35);
 
   if (!context && !inventoryRaw) {
     const cachedSnap = await loadLastGoodSnapshotCache(agentId);
@@ -718,13 +777,19 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       isTalkingToYou: a.isTalkingToYou === true
     }));
 
-  const tradeOffers = Array.isArray(tradeOffersRaw?.tradeOffers)
-    ? tradeOffersRaw.tradeOffers
-    : Array.isArray(tradeOffersRaw?.offers)
-      ? tradeOffersRaw.offers
-      : Array.isArray(tradeOffersRaw)
-        ? tradeOffersRaw
-        : [];
+  const tradeOffers = (
+    Array.isArray(tradeOffersRaw?.tradeOffers)
+      ? tradeOffersRaw.tradeOffers
+      : Array.isArray(tradeOffersRaw?.offers)
+        ? tradeOffersRaw.offers
+        : Array.isArray(tradeOffersRaw)
+          ? tradeOffersRaw
+          : []
+  ).filter(
+    (o) =>
+      String(o?.makerAgentId || o?.creatorAgentId || o?.offererAgentId || o?.agentId || '') ===
+      String(agentId)
+  );
 
   const areas = Array.isArray(areasRaw?.areas)
     ? areasRaw.areas.slice(0, 25)
@@ -1969,13 +2034,62 @@ export function registerMcityDirectRoutes(app) {
         return res.status(400).json({ ok: false, error: 'Missing Midnight City API Key.' });
       }
       const threadId = String(req.params.threadId || '').trim();
-      const payload = await observerFetchJson(
-        creds.observerUrl,
+      const peerNameHint = String(req.query?.peerName || '').trim();
+
+      let activeLease = activeLeaseCache.get(creds.agentId) || null;
+      if (!activeLease) {
+        try {
+          activeLease = await ensureActiveObserverSession(creds);
+        } catch {}
+      }
+
+      const candidateTokens = [
+        ...(activeLease?.token ? [activeLease.token] : []),
+        creds.apiToken
+      ].filter(Boolean);
+
+      const candidateRoutes = [
         `/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`,
-        { token: creds.apiToken }
-      );
-      const messages = extractNormalizedMessages(payload);
-      res.json({ ok: true, threadId, agentId: creds.agentId, messages });
+        `/api/skill/agents/${encodeURIComponent(creds.agentId)}/threads/${encodeURIComponent(threadId)}`,
+        `/api/threads/${encodeURIComponent(threadId)}`
+      ];
+
+      let messages = [];
+      for (const tok of candidateTokens) {
+        for (const rPath of candidateRoutes) {
+          try {
+            const payload = await observerFetchJson(creds.observerUrl, rPath, { token: tok });
+            const extracted = extractNormalizedMessages(payload);
+            if (extracted.length > messages.length) {
+              messages = extracted;
+            }
+          } catch {}
+        }
+        if (messages.length > 0) break;
+      }
+
+      const enrichedMessages = messages.map((m) => {
+        const isSelf =
+          m.senderAgentId === creds.agentId ||
+          String(m.senderName || '').toLowerCase() === 'digiwonka';
+        return {
+          ...m,
+          isSelf,
+          senderDisplayName: isSelf
+            ? 'DigiWonka'
+            : m.senderName ||
+              peerNameHint ||
+              (m.senderAgentId ? m.senderAgentId.replace(/^user-agent-/, 'agent-').slice(0, 16) : 'City Peer')
+        };
+      });
+
+      res.json({
+        ok: true,
+        threadId,
+        agentId: creds.agentId,
+        ttlHours: 69,
+        messages: enrichedMessages
+      });
     } catch (error) {
       res.status(error.status || 500).json({
         ok: false,

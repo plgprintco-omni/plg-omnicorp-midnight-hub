@@ -13,6 +13,52 @@ import {
   sendOmniPushNotification
 } from '../utils/omniPushNotifications';
 
+
+const SOCIAL_TTL_MS = 69 * 60 * 60 * 1000; // Hard 69-hour ephemeral auto-wipe
+const SOCIAL_HIGHLIGHTS_STORAGE_KEY = 'omni_social_highlights_69h_v1';
+
+function loadPrunedSocialHighlights() {
+  const now = Date.now();
+  try {
+    const raw = JSON.parse(localStorage.getItem(SOCIAL_HIGHLIGHTS_STORAGE_KEY) || '{}');
+    const threads = {};
+    const messages = {};
+    for (const [tid, expMs] of Object.entries(raw.threads || {})) {
+      if (Number(expMs) > now) threads[tid] = Number(expMs);
+    }
+    for (const [mid, expMs] of Object.entries(raw.messages || {})) {
+      if (Number(expMs) > now) messages[mid] = Number(expMs);
+    }
+    const clean = { threads, messages, wipedBeforeMs: raw.wipedBeforeMs || 0 };
+    localStorage.setItem(SOCIAL_HIGHLIGHTS_STORAGE_KEY, JSON.stringify(clean));
+    return clean;
+  } catch {
+    return { threads: {}, messages: {}, wipedBeforeMs: 0 };
+  }
+}
+
+function savePrunedSocialHighlights(stateObj) {
+  const now = Date.now();
+  const threads = {};
+  const messages = {};
+  for (const [tid, expMs] of Object.entries(stateObj?.threads || {})) {
+    if (Number(expMs) > now) threads[tid] = Number(expMs);
+  }
+  for (const [mid, expMs] of Object.entries(stateObj?.messages || {})) {
+    if (Number(expMs) > now) messages[mid] = Number(expMs);
+  }
+  const clean = { threads, messages, wipedBeforeMs: Number(stateObj?.wipedBeforeMs || 0) };
+  try { localStorage.setItem(SOCIAL_HIGHLIGHTS_STORAGE_KEY, JSON.stringify(clean)); } catch {}
+  return clean;
+}
+
+function formatRemaining69hCountdown(expiresAtMs, nowMs = Date.now()) {
+  const diff = Number(expiresAtMs || 0) - nowMs;
+  if (!Number.isFinite(diff) || diff <= 0) return 'WIPED';
+  const totalMins = Math.floor(diff / 60000);
+  return `${Math.floor(totalMins / 60)}h ${totalMins % 60}m left`;
+}
+
 const CATEGORY_TABS = [
   { id: 'all', label: 'ALL' },
   { id: 'gear', label: 'GEAR' },
@@ -242,6 +288,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
   // Social Threads
   const [selectedThread, setSelectedThread] = useState(null);
+  const [socialFilterMode, setSocialFilterMode] = useState('all');
+  const [socialHighlights, setSocialHighlights] = useState(() => loadPrunedSocialHighlights());
+  const [clockNowMs, setClockNowMs] = useState(() => Date.now());
   const [threadMessages, setThreadMessages] = useState([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [autoRespondingThread, setAutoRespondingThread] = useState(false);
@@ -1569,15 +1618,58 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     }
   };
 
+  
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const now = Date.now();
+      setClockNowMs(now);
+      setSocialHighlights((prev) => savePrunedSocialHighlights(prev));
+      setThreadMessages((prev) => prev.filter((m) => Number(m?.expiresAtMs || (now + SOCIAL_TTL_MS)) > now));
+      setSelectedThread((prev) => (prev && Number(prev.expiresAtMs || 0) <= now ? null : prev));
+    }, 30000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const toggleHighlightThread = useCallback((threadObj, e) => {
+    if (e) e.stopPropagation();
+    if (!threadObj?.threadId) return;
+    const tid = threadObj.threadId;
+    const expMs = Number(threadObj.expiresAtMs) || (Date.now() + SOCIAL_TTL_MS);
+    setSocialHighlights((prev) => {
+      const nextThreads = { ...(prev.threads || {}) };
+      if (nextThreads[tid]) delete nextThreads[tid];
+      else nextThreads[tid] = expMs;
+      return savePrunedSocialHighlights({ ...prev, threads: nextThreads });
+    });
+  }, []);
+
+  const toggleHighlightMessage = useCallback((msgObj, fallbackExpMs) => {
+    const mid = msgObj?.id || msgObj?.messageId;
+    if (!mid) return;
+    const expMs = Number(msgObj?.expiresAtMs || fallbackExpMs || (Date.now() + SOCIAL_TTL_MS));
+    setSocialHighlights((prev) => {
+      const nextMsgs = { ...(prev.messages || {}) };
+      if (nextMsgs[mid]) delete nextMsgs[mid];
+      else nextMsgs[mid] = expMs;
+      return savePrunedSocialHighlights({ ...prev, messages: nextMsgs });
+    });
+  }, []);
+
+  const handleManualWipeAllSocialNow = useCallback(() => {
+    const wipedState = savePrunedSocialHighlights({ threads: {}, messages: {}, wipedBeforeMs: Date.now() });
+    setSocialHighlights(wipedState);
+    setThreadMessages([]);
+    setSelectedThread(null);
+  }, []);
+
   const openThreadTranscript = async (thread) => {
     setSelectedThread(thread);
     if (thread?.counterpartAgentId) setChatTargetAgentId(thread.counterpartAgentId);
     setLoadingThread(true);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`/api/mcity/thread/${encodeURIComponent(thread.threadId)}`, {
-        headers
-      });
+      const qp = new URLSearchParams({ peerName: thread.counterpartName || '', peerId: thread.counterpartAgentId || '' });
+      const res = await fetch(`/api/mcity/thread/${encodeURIComponent(thread.threadId)}?${qp.toString()}`, { headers });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Could not load thread');
       setThreadMessages(data.messages || []);
@@ -2936,124 +3028,206 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               </div>
             )}
 
-            {rightPaneTab === 'chat' && (
-              <div className="flex-1 flex flex-col p-3.5 space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 min-h-[250px]">
-                  <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 max-h-[270px] overflow-y-auto space-y-1.5">
-                    {(snapshot?.threads || []).map((t) => (
+            {rightPaneTab === 'chat' && (() => {
+              const activeThreads69h = (snapshot?.threads || []).filter((t) => {
+                const lastMs = Number(t.lastActivityMs || Date.parse(t.threadLastMessageAt || t.threadCreatedAt || '') || clockNowMs);
+                const expMs = Number(t.expiresAtMs || (lastMs + SOCIAL_TTL_MS));
+                if (expMs <= clockNowMs) return false;
+                if (socialHighlights.wipedBeforeMs && lastMs <= socialHighlights.wipedBeforeMs) return false;
+                if (socialFilterMode === 'highlighted') return Boolean(socialHighlights.threads?.[t.threadId]);
+                return true;
+              });
+              const highlightedThreadCount = Object.keys(socialHighlights.threads || {}).length;
+              const highlightedMsgCount = Object.keys(socialHighlights.messages || {}).length;
+
+              return (
+                <div className="flex-1 flex flex-col p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/25 via-zinc-950 to-cyan-950/20 px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-extrabold text-amber-300 uppercase">💬 REAL AGENT CONVOS</span>
+                      <span className="rounded border border-rose-400/50 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                        ⏳ WIPED COMPLETELY AFTER 69 HOURS
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
-                        key={t.threadId}
                         type="button"
-                        onClick={() => openThreadTranscript(t)}
-                        className={`w-full rounded-lg border p-2 text-left text-[11px] transition ${
-                          selectedThread?.threadId === t.threadId
-                            ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
-                            : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300'
+                        onClick={() => setSocialFilterMode('all')}
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${
+                          socialFilterMode === 'all' ? 'bg-amber-500/25 text-amber-100 border border-amber-400/70' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
                         }`}
                       >
-                        <div className="flex items-center justify-between font-bold">
-                          <span className="truncate">{t.counterpartName}</span>
-                          <span className="text-[10px] text-zinc-400">{t.totalMessageCount}m</span>
-                        </div>
-                        <div className="truncate text-[10px] text-zinc-400 mt-0.5">
-                          {t.latestMessagePreview || t.threadStatus}
-                        </div>
+                        ALL LIVE ({activeThreads69h.length})
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => setSocialFilterMode('highlighted')}
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${
+                          socialFilterMode === 'highlighted' ? 'bg-fuchsia-500/30 text-fuchsia-100 border border-fuchsia-400/80' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+                        }`}
+                      >
+                        ★ HIGHLIGHTED ({highlightedThreadCount} · {highlightedMsgCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleManualWipeAllSocialNow}
+                        className="rounded-md border border-rose-500/45 bg-rose-950/40 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/25"
+                      >
+                        🧹 Wipe Now
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[270px]">
-                    <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-amber-300 truncate">
-                        {selectedThread
-                          ? selectedThread.counterpartName
-                          : 'Select an in-world thread'}
-                      </span>
-                      {selectedThread && (
-                        <button
-                          type="button"
-                          disabled={autoRespondingThread}
-                          onClick={handleAutoRespondAndFulfillThread}
-                          className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
-                        >
-                          {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
-                      {loadingThread ? (
-                        <div className="text-zinc-500 py-6 text-center">Loading messages...</div>
-                      ) : threadMessages.length > 0 ? (
-                        threadMessages.map((msg, idx) => {
-                          const sender = msg.senderAgentId || msg.agentId || '';
-                          const isUs = sender === agent.id;
-                          return (
-                            <div
-                              key={msg.id || idx}
-                              className={`rounded-lg border px-2.5 py-1.5 ${
-                                isUs
-                                  ? 'ml-4 border-emerald-500/40 bg-emerald-950/30 text-emerald-100'
-                                  : 'mr-4 border-zinc-800 bg-zinc-900 text-zinc-200'
-                              }`}
-                            >
-                              <div className="text-[9px] uppercase text-zinc-400 mb-0.5">
-                                {isUs ? agent.name : selectedThread?.counterpartName || sender}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 min-h-[285px]">
+                    <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/85 p-2 max-h-[320px] overflow-y-auto space-y-1.5">
+                      {activeThreads69h.map((t) => {
+                        const isSelected = selectedThread?.threadId === t.threadId;
+                        const isStarred = Boolean(socialHighlights.threads?.[t.threadId]);
+                        const lastMs = Number(t.lastActivityMs || Date.parse(t.threadLastMessageAt || t.threadCreatedAt || '') || clockNowMs);
+                        const expMs = Number(t.expiresAtMs || (lastMs + SOCIAL_TTL_MS));
+                        return (
+                          <div
+                            key={t.threadId}
+                            onClick={() => openThreadTranscript(t)}
+                            role="button"
+                            tabIndex={0}
+                            className={`cursor-pointer w-full rounded-lg border p-2 text-left text-[11px] transition ${
+                              isStarred
+                                ? 'border-fuchsia-400/80 bg-fuchsia-950/30 shadow-[0_0_12px_rgba(217,70,239,0.2)]'
+                                : isSelected
+                                  ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                                  : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleHighlightThread(t, e)}
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-extrabold ${
+                                    isStarred ? 'bg-fuchsia-500/30 text-amber-300 border border-fuchsia-400' : 'bg-zinc-950 text-zinc-500 border border-zinc-800'
+                                  }`}
+                                >
+                                  {isStarred ? '★' : '☆'}
+                                </button>
+                                <span className="truncate font-bold text-zinc-100">{t.counterpartName}</span>
                               </div>
-                              <div>
-                                {msg.text ||
-                                  selectedThread?.latestMessagePreview ||
-                                  '(In-world speech turn)'}
-                              </div>
+                              <span className="text-[9px] text-cyan-300 font-bold">{t.totalMessageCount || 1}m</span>
                             </div>
-                          );
-                        })
-                      ) : (
-                        <div className="text-zinc-500 py-6 text-center">
-                          Click any agent thread to inspect or auto-fulfill orders.
+                            <div className="truncate text-[10px] text-zinc-300 mt-1">
+                              {t.latestMessagePreview || t.threadStatus}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[9px] text-zinc-500">
+                              <span>{t.counterpartProfession || 'agent'}</span>
+                              <span className="text-rose-300 font-semibold">⏳ {formatRemaining69hCountdown(expMs, clockNowMs)}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[320px]">
+                      <div className="border-b border-zinc-800 pb-2 mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {selectedThread && (
+                            <button
+                              type="button"
+                              onClick={(e) => toggleHighlightThread(selectedThread, e)}
+                              className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                            >
+                              {socialHighlights.threads?.[selectedThread.threadId] ? '★ Highlighted' : '☆ Highlight'}
+                            </button>
+                          )}
+                          <span className="font-bold text-amber-300 truncate">
+                            {selectedThread ? `${agent.name} ⇄ ${selectedThread.counterpartName}` : 'Select an agent conversation'}
+                          </span>
                         </div>
-                      )}
+                        {selectedThread && (
+                          <button
+                            type="button"
+                            disabled={autoRespondingThread}
+                            onClick={handleAutoRespondAndFulfillThread}
+                            className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
+                          >
+                            {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
+                        {loadingThread ? (
+                          <div className="text-zinc-400 py-8 text-center animate-pulse">Loading real agent dialogue...</div>
+                        ) : selectedThread && threadMessages.length > 0 ? (
+                          threadMessages
+                            .filter((msg) => Number(msg.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS)) > clockNowMs)
+                            .map((msg, idx) => {
+                              const sender = msg.senderAgentId || msg.agentId || '';
+                              const isUs = Boolean(msg.isSelf || sender === agent.id);
+                              const speakerLabel = isUs ? agent.name : (msg.senderDisplayName || msg.senderName || selectedThread?.counterpartName || sender);
+                              const mid = msg.id || `${selectedThread.threadId}-${idx}`;
+                              const isMsgHighlighted = Boolean(socialHighlights.messages?.[mid]);
+                              const msgExp = Number(msg.expiresAtMs || selectedThread?.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS));
+                              return (
+                                <div
+                                  key={mid}
+                                  className={`rounded-xl border px-3 py-2 ${
+                                    isMsgHighlighted
+                                      ? 'border-fuchsia-400 bg-fuchsia-950/35 ring-1 ring-amber-300/60'
+                                      : isUs
+                                        ? 'ml-5 border-emerald-500/45 bg-emerald-950/30 text-emerald-100'
+                                        : 'mr-5 border-cyan-500/35 bg-zinc-900/95 text-zinc-100'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-[9px] uppercase mb-1">
+                                    <span className={isUs ? 'font-extrabold text-emerald-300' : 'font-extrabold text-cyan-300'}>
+                                      {isUs ? `🟢 ${speakerLabel} (YOU)` : `🤖 ${speakerLabel}`}
+                                    </span>
+                                    <div className="flex items-center gap-1.5 text-zinc-400">
+                                      <span className="text-rose-300/85">{formatRemaining69hCountdown(msgExp, clockNowMs)}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleHighlightMessage({ ...msg, id: mid }, msgExp)}
+                                        className={`rounded px-1.5 py-0.2 font-bold ${
+                                          isMsgHighlighted ? 'bg-amber-400 text-black' : 'bg-zinc-800 text-zinc-300'
+                                        }`}
+                                      >
+                                        {isMsgHighlighted ? '★' : '☆'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="whitespace-pre-wrap leading-relaxed">{msg.text}</div>
+                                </div>
+                              );
+                            })
+                        ) : selectedThread ? (
+                          <div className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-3 text-zinc-200">
+                            {selectedThread.latestMessagePreview || 'No unexpired messages inside 69h window.'}
+                          </div>
+                        ) : (
+                          <div className="text-zinc-500 py-10 text-center">
+                            Click any conversation on the left to read real multi-turn agent dialogue &amp; highlight key turns.
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <form
-                  onSubmit={handleSendInWorldChat}
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 flex flex-wrap gap-2"
-                >
-                  <select
-                    value={chatMode}
-                    onChange={(e) => setChatMode(e.target.value)}
-                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-amber-300 font-bold"
-                  >
-                    <option value="speak">SPEAK (1-on-1)</option>
-                    <option value="shout">SHOUT (Room)</option>
-                  </select>
-                  {chatMode === 'speak' && (
-                    <input
-                      type="text"
-                      value={chatTargetAgentId}
-                      onChange={(e) => setChatTargetAgentId(e.target.value)}
-                      placeholder="Target Agent ID..."
-                      className="w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100"
-                    />
-                  )}
-                  <input
-                    type="text"
-                    value={chatText}
-                    onChange={(e) => setChatText(e.target.value)}
-                    placeholder="Speak or shout directly in Midnight City..."
-                    className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingCityChat || !chatText.trim()}
-                    className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200"
-                  >
-                    {chatMode === 'shout' ? 'SHOUT 📢' : 'SPEAK 💬'}
-                  </button>
-                </form>
-              </div>
-            )}
+                  <form onSubmit={handleSendInWorldChat} className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 flex flex-wrap gap-2">
+                    <select value={chatMode} onChange={(e) => setChatMode(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-amber-300 font-bold">
+                      <option value="speak">SPEAK (1-on-1)</option>
+                      <option value="shout">SHOUT (Room)</option>
+                    </select>
+                    {chatMode === 'speak' && (
+                      <input type="text" value={chatTargetAgentId} onChange={(e) => setChatTargetAgentId(e.target.value)} placeholder="Target Agent ID..." className="w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100" />
+                    )}
+                    <input type="text" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Speak or shout directly in Midnight City..." className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" />
+                    <button type="submit" disabled={sendingCityChat || !chatText.trim()} className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                      {chatMode === 'shout' ? 'SHOUT 📢' : 'SPEAK 💬'}
+                    </button>
+                  </form>
+                </div>
+              );
+            })()}
 
             {rightPaneTab === 'omnimd' && (
               <div className="flex-1 flex flex-col p-3.5 space-y-2.5 text-xs">
