@@ -428,6 +428,22 @@ export default function MidnightCitySandboxScreen({
     return () => cancelAnimationFrame(animFrame);
   }, [windowMode, minimized, screenEngine, snapshot, agent, liveSpaceId, liveSpaceName]);
 
+  
+  const stepAgentByDelta = (dx, dy, dirLabel) => {
+    if (typeof onExecuteAction !== 'function') return;
+    const baseX = Number(agent?.position?.x ?? 89);
+    const baseY = Number(agent?.position?.y ?? 38);
+    const nx = Math.max(1, baseX + dx);
+    const ny = Math.max(1, baseY + dy);
+    onExecuteAction({
+      kind: 'move_to',
+      destination: { x: nx, y: ny },
+      x: nx,
+      y: ny,
+      label: `Step ${dirLabel} -> (${nx}, ${ny})`
+    });
+  };
+
   const handleWorldCanvasClick = (e) => {
     if (typeof onExecuteAction !== 'function' || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
@@ -442,6 +458,7 @@ export default function MidnightCitySandboxScreen({
 
     onExecuteAction({
       kind: 'move_to',
+      destination: { x: targetX, y: targetY },
       x: targetX,
       y: targetY,
       label: `Move -> (${targetX}, ${targetY})`
@@ -807,6 +824,92 @@ export default function MidnightCitySandboxScreen({
             }}
           />
         )}
+      </div>
+
+      {/* BULLETPROOF LIVE D-PAD & QUICK NAVIGATION DECK (Works directly over 60FPS Live Game Stream!) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-500/30 bg-[#050913] px-3 py-2 text-[10px]">
+        <div className="flex items-center gap-1">
+          <span className="text-cyan-300 font-extrabold mr-1">🕹️ MOVE:</span>
+          <button
+            type="button"
+            onClick={() => stepAgentByDelta(0, -4, 'NORTH ↑')}
+            className="rounded border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 font-extrabold text-cyan-100 hover:bg-cyan-500/35"
+            title="Auto-stops active job and walks 4 tiles North"
+          >
+            ↑ N
+          </button>
+          <button
+            type="button"
+            onClick={() => stepAgentByDelta(0, 4, 'SOUTH ↓')}
+            className="rounded border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 font-extrabold text-cyan-100 hover:bg-cyan-500/35"
+            title="Auto-stops active job and walks 4 tiles South"
+          >
+            ↓ S
+          </button>
+          <button
+            type="button"
+            onClick={() => stepAgentByDelta(-4, 0, 'WEST ←')}
+            className="rounded border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 font-extrabold text-cyan-100 hover:bg-cyan-500/35"
+            title="Auto-stops active job and walks 4 tiles West"
+          >
+            ← W
+          </button>
+          <button
+            type="button"
+            onClick={() => stepAgentByDelta(4, 0, 'EAST →')}
+            className="rounded border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 font-extrabold text-cyan-100 hover:bg-cyan-500/35"
+            title="Auto-stops active job and walks 4 tiles East"
+          >
+            → E
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              onExecuteAction &&
+              onExecuteAction({ kind: 'stop_job', label: 'Disengage Workstation' })
+            }
+            className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-1 font-bold text-amber-200 hover:bg-amber-500/30"
+          >
+            ⏹ Stop Work
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onExecuteAction &&
+              onExecuteAction({ kind: 'exit_building', label: 'Exit Building to Street' })
+            }
+            className="rounded border border-fuchsia-400/60 bg-fuchsia-500/15 px-2 py-1 font-bold text-fuchsia-200 hover:bg-fuchsia-500/30"
+          >
+            🚪 Exit Building
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onExecuteAction &&
+              onExecuteAction({
+                kind: 'enter_building',
+                buildingId: 'cipher-hacker-house',
+                label: 'Enter Cipher Hacker House'
+              })
+            }
+            className="rounded border border-emerald-400/60 bg-emerald-500/15 px-2 py-1 font-bold text-emerald-200 hover:bg-emerald-500/30"
+          >
+            💻 Hacker House
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onExecuteAction &&
+              onExecuteAction({ kind: 'perform_job', label: 'Resume Station Job' })
+            }
+            className="rounded border border-emerald-400/70 bg-emerald-500/25 px-2 py-1 font-extrabold text-emerald-100 hover:bg-emerald-500/40"
+          >
+            ⚒️ Work
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -1240,7 +1240,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               label: label || cleanAction.kind,
               session: String(data.sessionId || '').slice(0, 8)
             },
-            text: `✓ PUSHED TO MIDNIGHT CITY -> [${label || cleanAction.kind}]`
+            text: data.beforePos && data.afterPos && (data.beforePos.x !== data.afterPos.x || data.beforePos.y !== data.afterPos.y || data.beforePos.spaceId !== data.afterPos.spaceId)
+              ? `✓ MOVED IN MIDNIGHT CITY -> [${label || cleanAction.kind}]${data.prerequisiteStepsRun?.length ? ' (auto-ran ' + data.prerequisiteStepsRun.join(' → ') + ')' : ''}: ${data.beforePos.spaceId} (${data.beforePos.x},${data.beforePos.y}) ➔ ${data.afterPos.spaceId} (${data.afterPos.x},${data.afterPos.y})`
+              : `✓ PUSHED TO MIDNIGHT CITY -> [${label || cleanAction.kind}]${data.prerequisiteStepsRun?.length ? ' (auto-ran ' + data.prerequisiteStepsRun.join(' → ') + ')' : ''} @ ${data.afterPos?.spaceId || spaceName} (${data.afterPos?.x ?? posX},${data.afterPos?.y ?? posY})`
           });
         }
         return data;
