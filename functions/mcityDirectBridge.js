@@ -1029,7 +1029,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     needs: needs?.needs || needs || null,
     activeWork: progression?.activeWork || context?.activeWork || null,
     capabilities: progression?.capabilities || null,
-    skills: skillsList,
+    skills: skillsList.map(enrichSkillGaugeMetrics),
     recipes,
     areas,
     navigationOptions: navOptions || null,
@@ -1344,6 +1344,62 @@ export async function runLiveMcityLoyaltyScan(creds) {
     agentsChoiceMembers,
     discordChatPost: buildDiscordAgentsChoicePost(rankings, 'DigiWonka'),
     rankings
+  };
+}
+
+
+
+export function computeMcityXpForLevel(level) {
+  const lvl = Math.max(1, Math.min(120, Math.floor(Number(level) || 1)));
+  if (lvl <= 1) return 0;
+  let points = 0;
+  for (let l = 1; l < lvl; l++) {
+    points += Math.floor(l + 300 * Math.pow(2, l / 7));
+  }
+  return Math.floor(points / 4);
+}
+
+export function enrichSkillGaugeMetrics(skillObj = {}) {
+  const level = Math.max(1, Number(skillObj.level || 1));
+  const xp = Math.max(0, Number(skillObj.xp ?? skillObj.experience ?? 0));
+
+  // Use exact Observer fields if supplied, otherwise compute exact Midnight City exponential level curve
+  let floorXp = Number(skillObj.currentLevelXp ?? skillObj.levelStartXp ?? computeMcityXpForLevel(level));
+  let ceilingXp = Number(skillObj.nextLevelXp ?? computeMcityXpForLevel(level + 1));
+
+  // If actual XP exceeds standard curve formula (custom Midnight City multiplier), scale bracket dynamically around live XP!
+  if (xp < floorXp) {
+    floorXp = Math.floor(xp * 0.85);
+  }
+  if (ceilingXp <= xp) {
+    if (Number(skillObj.xpToNextLevel) > 0) {
+      ceilingXp = xp + Number(skillObj.xpToNextLevel);
+    } else {
+      // Fit level multiplier factor k from current level & xp
+      const baseFloor = Math.max(1, computeMcityXpForLevel(level));
+      const baseNext = Math.max(baseFloor + 100, computeMcityXpForLevel(level + 1));
+      const scaleK = xp / baseFloor;
+      floorXp = Math.floor(baseFloor * scaleK);
+      ceilingXp = Math.max(xp + 250, Math.floor(baseNext * scaleK));
+    }
+  }
+
+  const bracketSpan = Math.max(1, ceilingXp - floorXp);
+  const gainedInLevel = Math.max(0, Math.min(bracketSpan, xp - floorXp));
+  const remainingXp = Math.max(0, ceilingXp - xp);
+  const progressPct = level >= 99 && !skillObj.nextLevelXp
+    ? 100
+    : Math.min(99.9, Math.max(0, Number(((gainedInLevel / bracketSpan) * 100).toFixed(1))));
+
+  return {
+    ...skillObj,
+    level,
+    xp,
+    levelFloorXp: floorXp,
+    nextLevelXp: ceilingXp,
+    xpIntoLevel: gainedInLevel,
+    xpRemaining: remainingXp,
+    progressPct
   };
 }
 

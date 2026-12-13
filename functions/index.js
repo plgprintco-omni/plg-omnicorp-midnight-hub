@@ -545,8 +545,6 @@ export const omniApi = onRequest(
   async (req, res) => {
   
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
-  // 1) Intercept /api/mcity/trade-action (plus /api/mcity/trade-offers, /api/trades, etc.)
-  //    and execute via Direct-Control Lease Session instead of raw API key (which Observer blocks with 403)!
   const _cleanPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (
     /^\/api\/(mcity\/)?(trade-action|trade-offers|trades|liquidate|post-listing)$/i.test(_cleanPath)
@@ -561,7 +559,6 @@ export const omniApi = onRequest(
       const creds = await resolveMcityCredentials(req, b);
       const subAction = String(b.action || b.kind || b.mode || b.op || (req.method === 'GET' ? 'list' : 'create')).toLowerCase();
 
-      // A) List / Sync open agent trade slots
       if (req.method === 'GET' || subAction === 'list' || subAction === 'sync' || subAction === 'get' || subAction === 'offers') {
         const snapshot = await fetchLiveAgentSnapshot(creds);
         res.status(200).json({
@@ -576,7 +573,6 @@ export const omniApi = onRequest(
         return;
       }
 
-      // B) Cancel an existing trade offer
       if (subAction.includes('cancel') || subAction === 'delete' || subAction === 'remove') {
         const offerId = String(b.offerId || b.tradeOfferId || b.id || '').trim();
         const execOut = await executeSafeCityAction(creds, {
@@ -597,7 +593,6 @@ export const omniApi = onRequest(
         return;
       }
 
-      // C) Create / Post 1..5 Trade Hall Offer(s) via Lease-Backed offer_trade!
       const itemsArray = Array.isArray(b.offers) ? b.offers : Array.isArray(b.batch) ? b.batch : null;
       const executions = [];
 
@@ -657,7 +652,6 @@ export const omniApi = onRequest(
     return;
   }
 
-  // 2) Intercept ALL Loyalty / Comms Assessment endpoints used by AgentCommsSeoDesk.jsx
   if (
     /^\/api\/(mcity\/)?(loyalty|agent-comms|comms|chats|assess-loyalty|loyalty-assess|agent-chats|comms-assess)/i.test(_cleanPath) &&
     !_cleanPath.includes('tandem-roster')

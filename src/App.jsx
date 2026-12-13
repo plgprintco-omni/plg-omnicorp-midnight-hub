@@ -1,3 +1,5 @@
+import OmniSoloLevelingSkillsTab from './components/OmniSoloLevelingSkillsTab';
+import OmniRoomAndWorldDeck from './components/OmniRoomAndWorldDeck';
 import OmniCustomActionRepeater from './components/OmniCustomActionRepeater';
 import OmniShadowPacerControl from './components/OmniShadowPacerControl';
 import OmniWorldImpactHud from './components/OmniWorldImpactHud';
@@ -106,6 +108,7 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 }
 
 export default function App() {
+  const [omniWorkspaceTab, setOmniWorkspaceTab] = React.useState('skills_system');
   const [activeTab, setActiveTab] = useState('liquidator');
   const [items, setItems] = useState(DEFAULT_PRICE_ITEMS);
   const [priceTier, setPriceTier] = useState('rec');
@@ -862,12 +865,63 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
       <TenantVaultBar authUser={authUser} onTenantReady={(t) => { if (t?.agentId) setAgentId(t.agentId); if (authUser && t?.accessUnlocked) { fetchAgentTradeOffers(authUser, t.agentId).then((r) => setAgentOwnOffers(r.ownOffers || [])).catch(() => {}); } }} />
         <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
       <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
-        <OmniShadowPacerControl user={typeof user !== 'undefined' ? user : null} />
-      <OmniCustomActionRepeater user={typeof user !== 'undefined' ? user : null} />
-      <OmniWorldImpactHud user={typeof user !== 'undefined' ? user : null} />
-      <TempestBuilderDesk authUser={authUser} />
-      <OmniTandemRecruitmentHub user={typeof user !== 'undefined' ? user : null} />
-        <AgentCommsSeoDesk authUser={authUser} />
+        {/* DEDICATED SINGLE-FEATURE WORKSPACE BAR — ONLY THE SELECTED DOMAIN IS VISIBLE */}
+      <nav className="my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'skills_system', label: '💠 1. Solo System Skills & XP' },
+            { id: 'room_map', label: '🕹️ 2. 16-Bit Map, NPCs & Room' },
+            { id: 'sequencer_pacer', label: '🔁 3. ×Qty Sequencer & Pacer' },
+            { id: 'tempest_desk', label: '⚡ 4. Tempest 90% Dispatch' },
+            { id: 'comms_loyalty', label: '🏛️ 5. Tandem Comms & Loyalty' },
+            { id: 'impact_hud', label: '📡 6. City & Agent Impact HUD' },
+            { id: 'trade_vault', label: '💎 7. Trade Hall, Bag & .MD Vault' }
+          ].map((ws) => (
+            <button
+              key={ws.id}
+              type="button"
+              onClick={() => setOmniWorkspaceTab(ws.id)}
+              className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
+                omniWorkspaceTab === ws.id
+                  ? 'border-cyan-300 bg-gradient-to-r from-cyan-500/30 to-violet-500/30 text-white shadow-[0_0_18px_rgba(34,211,238,0.3)]'
+                  : 'border-zinc-800 bg-zinc-950/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+              }`}
+            >
+              {ws.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {omniWorkspaceTab === 'skills_system' && (
+        <OmniSoloLevelingSkillsTab user={typeof user !== 'undefined' ? user : null} />
+      )}
+
+      {omniWorkspaceTab === 'room_map' && (
+        <OmniRoomAndWorldDeck user={typeof user !== 'undefined' ? user : null} />
+      )}
+
+      {omniWorkspaceTab === 'sequencer_pacer' && (
+        <div className="space-y-4">
+          <OmniCustomActionRepeater user={typeof user !== 'undefined' ? user : null} />
+          <OmniShadowPacerControl user={typeof user !== 'undefined' ? user : null} />
+        </div>
+      )}
+
+      {omniWorkspaceTab === 'tempest_desk' && (
+        <TempestBuilderDesk user={typeof user !== 'undefined' ? user : null} />
+      )}
+
+      {omniWorkspaceTab === 'comms_loyalty' && (
+        <div className="space-y-4">
+          <OmniTandemRecruitmentHub user={typeof user !== 'undefined' ? user : null} />
+        </div>
+      )}
+
+      {omniWorkspaceTab === 'impact_hud' && (
+        <OmniWorldImpactHud user={typeof user !== 'undefined' ? user : null} />
+      )}
+        {omniWorkspaceTab === 'comms_loyalty' && <AgentCommsSeoDesk authUser={authUser} />}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
         {/* TAB 1: TRADE HALL SURPLUS LIQUIDATOR */}
