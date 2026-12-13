@@ -1,3 +1,4 @@
+import { resolveBuildingEntryStep, ALL_20_SKILLS_COMPLETION_MATRIX, resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 import { MCITY_COMMAND_BIBLE, lookupCommandAndRecipeBlueprint, formatCommandBlueprintForPrompt } from './mcityCommandAndRecipeBible.js';
 import { GoogleGenAI } from '@google/genai';
 import admin from 'firebase-admin';
@@ -3762,7 +3763,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   }
 
   // ---------------------------------------------------------------------------
-  // CASE B: CRAFT DEFICIT AT EXACT REQUIRED STATION (Inspect Live Capability Catalog!)
+  // CASE B: CRAFT DEFICIT WITH 3-STAGE SMART COMPLETION
   // ---------------------------------------------------------------------------
   const deficit = targetQty - haveInBag;
   const curSpaceId = String(snapshot.currentSpace?.id || '').toLowerCase();
@@ -3790,27 +3791,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
 
   const recipeIdToUse = matchedCapRec?.recipeId || matchedCapRec?.id || ITEM_TO_RECIPE_FALLBACK[itemId] || ('encode_' + itemId);
   const failureReason = String(matchedCapRec?.failureReason || '').toLowerCase();
-
-  // Check if recipe requires being at Central Workshops (10, 37) vs Cipher Hacker House vs Portable!
-  const stationHint = String(
-    matchedCapRec?.station || matchedCapRec?.workstation || matchedCapRec?.buildingId || matchedCapRec?.areaId || failureReason
-  ).toLowerCase();
-
-  const needsHackerHouse =
-    INDOOR_HACKING_CRAFT_ITEMS.has(itemId) ||
-    stationHint.includes('hacker') ||
-    failureReason.includes('hacker');
-
-  const needsWorkshops =
-    !needsHackerHouse &&
-    (stationHint.includes('workshop') ||
-      stationHint.includes('bench') ||
-      stationHint.includes('forge') ||
-      stationHint.includes('station') ||
-      failureReason.includes('station') ||
-      failureReason.includes('range') ||
-      failureReason.includes('workshop') ||
-      !matchedCapRec?.craftableBatches);
+  const readyBatchesHere = Number(matchedCapRec?.craftableBatches || 0);
 
   await docRef.set(
     {
@@ -3823,131 +3804,160 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
         targetQty +
         ' ' +
         itemId +
-        ' -> routing & crafting ' +
-        deficit +
-        'x via ' +
-        recipeIdToUse
+        ' -> executing ' +
+        recipeIdToUse +
+        (failureReason ? ' [' + failureReason + ']' : '')
     },
     { merge: true }
   );
 
-  if (needsHackerHouse) {
-    const insideHackerHouse = /hacker-house/i.test(curSpaceId);
-    if (!insideHackerHouse) {
-      if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId)) {
-        const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest Override: Exit building for Hacker House' }, { fromAutonomousLoop: true });
-        const sum = '⚡ Tempest Override [' + ordKey + ']: Exiting building for Hacker House';
-        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
-      }
-      if (curSpaceId !== 'central') {
-        const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest Override: Travel to Central' }, { fromAutonomousLoop: true });
-        const sum = '⚡ Tempest Override [' + ordKey + ']: Traveling to Central for Hacker House';
-        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
-      }
-      const bldList = snapshot.navigationOptions?.enterableBuildings || [];
-      const hh = bldList.find((b) => /cipher-hacker-house|hacker-house/i.test(String(b.id || b.name || '')));
-      if (hh) {
-        const ex = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: hh.id, label: 'Tempest Override: Enter ' + (hh.name || hh.id) }, { fromAutonomousLoop: true });
-        const sum = '⚡ Tempest Override [' + ordKey + ']: Entering ' + (hh.name || hh.id) + ' to craft ' + deficit + 'x ' + itemId;
-        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
-      }
-      const hhArea = (snapshot.areas || []).find((a) => /cipher-hacker|hacker-house/i.test(String(a.id || a.name || '')));
-      const tx = hhArea?.anchor?.x ?? 58;
-      const ty = hhArea?.anchor?.y ?? 36;
-      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: tx, y: ty }, x: tx, y: ty, label: 'Tempest Override: Walk to Hacker House' }, { fromAutonomousLoop: true });
-      const sum = '⚡ Tempest Override [' + ordKey + ']: Walking to Hacker House (' + tx + ',' + ty + ')';
+  const insideAnyHackerHouse = /hacker-house/i.test(curSpaceId);
+  const nearWorkshops = curSpaceId === 'central' && Math.hypot(posX - 10, posY - 37) <= 10;
+
+  if (readyBatchesHere > 0 || insideAnyHackerHouse || nearWorkshops || !failureReason) {
+    const tryBatch = Math.max(1, Math.min(25, deficit, readyBatchesHere > 0 ? readyBatchesHere : deficit));
+    try {
+      const directCraftEx = await executeSafeCityAction(
+        creds,
+        {
+          kind: 'craft',
+          recipeId: recipeIdToUse,
+          batches: tryBatch,
+          quantity: tryBatch,
+          label: '⚡ Tempest Override Craft [' + haveInBag + '+' + tryBatch + '/' + targetQty + ']: ' + recipeIdToUse
+        },
+        { fromAutonomousLoop: true }
+      );
+      const sum =
+        '⚡ Tempest Override Crafted ' +
+        tryBatch +
+        'x ' +
+        itemId +
+        ' via ' +
+        recipeIdToUse +
+        ' (' +
+        haveInBag +
+        ' -> ' +
+        (haveInBag + tryBatch) +
+        '/' +
+        targetQty +
+        ')!';
       await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
+      return {
+        ok: true,
+        active: true,
+        triggered: true,
+        orderId: ordKey,
+        execution: directCraftEx,
+        summary: sum,
+        snapshot: await fetchLiveAgentSnapshot(creds).catch(() => snapshot)
+      };
+    } catch (directErr) {
+      const errMsg = String(directErr.message || '').toLowerCase();
+      if (/material|ingredient|input|missing|insufficient|not enough/i.test(errMsg)) {
+        const inputs = Array.isArray(matchedCapRec?.inputs) ? matchedCapRec.inputs : [];
+        for (const inp of inputs) {
+          const inpSlug = String(inp.itemId || inp.item || '').toLowerCase();
+          const needPer = Math.max(1, Number(inp.quantity || 1));
+          const heldInp = bagMap.get(inpSlug) || 0;
+          if (heldInp < needPer) {
+            const subRec = ITEM_TO_RECIPE_FALLBACK[inpSlug];
+            if (subRec) {
+              try {
+                const subEx = await executeSafeCityAction(
+                  creds,
+                  { kind: 'craft', recipeId: subRec, batches: Math.min(20, deficit * needPer), label: '⚡ Tempest Precursor Auto-Craft: ' + subRec },
+                  { fromAutonomousLoop: true }
+                );
+                return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Auto-crafting sub-precursor ' + inpSlug + ' via ' + subRec, execution: subEx };
+              } catch {}
+            }
+          }
+        }
+        await docRef.set(
+          {
+            status: 'awaiting_precursors',
+            fulfillmentLog: '⚠️ Missing precursor for ' + recipeIdToUse + ' (' + haveInBag + '/' + targetQty + ' in bag): ' + directErr.message,
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        );
+        await saveHostedBrainState(creds.agentId, { activeTempestOrderId: null });
+        return { active: false, notice: directErr.message };
+      }
     }
-  } else if (needsWorkshops) {
+  }
+
+  const stationHint = String(
+    matchedCapRec?.station || matchedCapRec?.workstation || matchedCapRec?.buildingId || matchedCapRec?.areaId || failureReason
+  ).toLowerCase();
+
+  const wantsWorkshops =
+    !INDOOR_HACKING_CRAFT_ITEMS.has(itemId) &&
+    (stationHint.includes('workshop') || stationHint.includes('forge') || stationHint.includes('bench') || stationHint.includes('stove') || stationHint.includes('lab'));
+
+  if (wantsWorkshops) {
     if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId)) {
       const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest Override: Exit building for Central Workshops' }, { fromAutonomousLoop: true });
-      const sum = '⚡ Tempest Override [' + ordKey + ']: Exiting building for Central Workshops (10, 37)';
-      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
+      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Exiting building for Central Workshops (10, 37)', execution: ex };
     }
     if (curSpaceId !== 'central') {
-      const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest Override: Travel to Central Workshops' }, { fromAutonomousLoop: true });
-      const sum = '⚡ Tempest Override [' + ordKey + ']: Traveling to Central for Central Workshops (10, 37)';
-      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
+      const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest Override: Travel to Central' }, { fromAutonomousLoop: true });
+      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Traveling to Central Workshops (10, 37)', execution: ex };
     }
-    if (Math.hypot(posX - 10, posY - 37) > 8 && itemId !== 'cooked_fish') {
-      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: 10, y: 37 }, x: 10, y: 37, label: 'Tempest Override: Walk to Central Workshops (10, 37)' }, { fromAutonomousLoop: true });
-      const sum = '⚡ Tempest Override [' + ordKey + ']: Walking to Central Workshops (10, 37) from (' + posX + ',' + posY + ')';
-      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
-    }
+    const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: 10, y: 37 }, x: 10, y: 37, label: 'Tempest Override: Walk to Central Workshops (10, 37)' }, { fromAutonomousLoop: true });
+    return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Walking to Central Workshops (10, 37)', execution: ex };
   }
 
-  // Execute craft batch! If Central Workshops fails saying Hacker House required, automatically pivot to Hacker House!
-  const maxBatch = Math.max(1, Math.min(25, deficit, Number(matchedCapRec?.craftableBatches || deficit)));
-  try {
-    const craftEx = await executeSafeCityAction(
+  if (!insideAnyHackerHouse) {
+    if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId)) {
+      const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest Override: Exit building for Cipher Hacker House' }, { fromAutonomousLoop: true });
+      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Exiting current interior for Cipher Hacker House', execution: ex };
+    }
+
+    const entryPlan = resolveBuildingEntryStep(snapshot, /cipher-hacker-house|hacker-house/i, 'Cipher Hacker House');
+    if (entryPlan.readyToEnter) {
+      const idsToTry = entryPlan.candidateBuildingIds || [entryPlan.action.buildingId];
+      for (const candId of idsToTry) {
+        try {
+          const enterEx = await executeSafeCityAction(
+            creds,
+            { kind: 'enter_building', buildingId: candId, label: '⚡ Tempest Override: Entering ' + candId },
+            { fromAutonomousLoop: true }
+          );
+          const sum = '⚡ Tempest Override [' + ordKey + ']: Entered ' + candId + ' to craft ' + deficit + 'x ' + itemId + '!';
+          await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+          return { ok: true, active: true, triggered: true, summary: sum, execution: enterEx };
+        } catch {}
+      }
+
+      const fb = entryPlan.fallbackDoorStep || { x: 102, y: 16, label: 'Cipher Hacker House Front Door' };
+      const stepEx = await executeSafeCityAction(
+        creds,
+        { kind: 'move_to', destination: { x: fb.x, y: fb.y }, x: fb.x, y: fb.y, label: 'Tempest Override: Step to ' + fb.label },
+        { fromAutonomousLoop: true }
+      );
+      const sum = '⚡ Tempest Override [' + ordKey + ']: Stepping from anchor to ' + fb.label + ' (' + fb.x + ',' + fb.y + ')';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, active: true, triggered: true, summary: sum, execution: stepEx };
+    }
+
+    const walkEx = await executeSafeCityAction(creds, entryPlan.action, { fromAutonomousLoop: true });
+    await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: entryPlan.action.label });
+    return { ok: true, active: true, triggered: true, summary: entryPlan.action.label, execution: walkEx };
+  }
+
+  const termNode = (snapshot.resources || []).find((r) => r.sameSpace !== false && /terminal|cipher|console|desk|bench/i.test(String(r.id || r.name || r.kind || '')));
+  if (termNode && typeof termNode.distance === 'number' && termNode.distance > 3 && termNode.position) {
+    const walkTerm = await executeSafeCityAction(
       creds,
-      {
-        kind: 'craft',
-        recipeId: recipeIdToUse,
-        batches: maxBatch,
-        quantity: maxBatch,
-        label: '⚡ Tempest Override Craft [' + haveInBag + '+' + maxBatch + '/' + targetQty + ']: ' + recipeIdToUse
-      },
+      { kind: 'move_to', destination: { x: termNode.position.x, y: termNode.position.y }, x: termNode.position.x, y: termNode.position.y, label: 'Walk to Hacker House Terminal' },
       { fromAutonomousLoop: true }
     );
-    const sum =
-      '⚡ Tempest Override Crafting ' +
-      maxBatch +
-      'x ' +
-      itemId +
-      ' via ' +
-      recipeIdToUse +
-      ' (' +
-      haveInBag +
-      '/' +
-      targetQty +
-      ' in bag) for ' +
-      ordKey;
-    await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-    return {
-      ok: true,
-      active: true,
-      triggered: true,
-      orderId: ordKey,
-      execution: craftEx,
-      summary: sum,
-      snapshot: await fetchLiveAgentSnapshot(creds).catch(() => snapshot)
-    };
-  } catch (craftErr) {
-    const errText = String(craftErr.message || 'Craft station/precursor requirement');
-    // If station error occurred outdoors, try entering Cipher Hacker House automatically on next step!
-    if (/station|building|hacker|terminal|here/i.test(errText) && !/hacker-house/i.test(curSpaceId)) {
-      const hhArea = (snapshot.areas || []).find((a) => /cipher-hacker|hacker-house/i.test(String(a.id || a.name || '')));
-      const bldList = snapshot.navigationOptions?.enterableBuildings || [];
-      const hh = bldList.find((b) => /cipher-hacker-house|hacker-house/i.test(String(b.id || b.name || '')));
-      if (hh) {
-        const ex = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: hh.id, label: 'Tempest Override: Enter Hacker House for ' + recipeIdToUse }, { fromAutonomousLoop: true });
-        return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Entering Hacker House for ' + recipeIdToUse, execution: ex };
-      }
-      const tx = hhArea?.anchor?.x ?? 58;
-      const ty = hhArea?.anchor?.y ?? 36;
-      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: tx, y: ty }, x: tx, y: ty, label: 'Tempest Override: Move to Hacker House' }, { fromAutonomousLoop: true });
-      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Moving to Hacker House (' + tx + ',' + ty + ') for ' + recipeIdToUse, execution: ex };
-    }
-
-    await docRef.set(
-      {
-        status: 'awaiting_precursors',
-        fulfillmentLog: '⚠️ Precursor / Station Check (' + haveInBag + '/' + targetQty + ' ' + itemId + ' via ' + recipeIdToUse + '): ' + errText,
-        updatedAt: new Date().toISOString()
-      },
-      { merge: true }
-    );
-    await saveHostedBrainState(creds.agentId, { activeTempestOrderId: null });
-    return { active: false, notice: errText };
+    return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Stepping to interior terminal (' + termNode.position.x + ',' + termNode.position.y + ')', execution: walkTerm };
   }
+
+  return { active: false, notice: 'Checked all station routes for ' + recipeIdToUse };
 }
 
 // Multi-step server burst: executes up to 4 chained Priority #0 steps in a single webhook/process call
@@ -4252,6 +4262,72 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
       return { ok: true, triggered: true, recoveryKind: 'min100_restock_travel', action: trAct, execution: exRes, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
     }
   }
+
+  // UNIVERSAL 20-SKILL & CITY EVENT DETERMINISTIC COMPLETION GUARANTEE:
+  if (targetSkillId && ALL_20_SKILLS_COMPLETION_MATRIX[targetSkillId]) {
+    const skPlan = ALL_20_SKILLS_COMPLETION_MATRIX[targetSkillId];
+    const curSpNow = String(beforeSnap?.currentSpace?.id || '').toLowerCase();
+
+    if (skPlan.equipAmmoFirst) {
+      const hasAmmo = (beforeSnap?.inventory || []).some((i) => i.itemId === skPlan.equipAmmoFirst && Number(i.quantity) > 0);
+      const eqList = JSON.stringify(beforeSnap?.agent?.equipment || {});
+      if (hasAmmo && !eqList.includes(skPlan.equipAmmoFirst)) {
+        const eqEx = await executeSafeCityAction(creds, { kind: 'equip', itemId: skPlan.equipAmmoFirst, label: 'Equip ' + skPlan.equipAmmoFirst + ' for Ranged' }, { fromAutonomousLoop: true }).catch(() => null);
+        if (eqEx) {
+          return { ok: true, triggered: true, recoveryKind: 'universal_equip_ammo', summary: '🏹 Equipped ' + skPlan.equipAmmoFirst + ' for Ranged progression!', snapshot: await fetchLiveAgentSnapshot(creds) };
+        }
+      }
+    }
+
+    if (Array.isArray(skPlan.preferredRecipes) && skPlan.preferredRecipes.length > 0) {
+      const readyRec = (beforeSnap?.recipes || []).find(
+        (r) =>
+          (skPlan.preferredRecipes.includes(r.recipeId) || String(r.skill || '').toLowerCase() === targetSkillId) &&
+          Number(r.craftableBatches ?? 0) > 0
+      );
+      if (readyRec) {
+        const batchCnt = Math.max(1, Math.min(10, Number(readyRec.craftableBatches || 1)));
+        const crAct = { kind: 'craft', recipeId: readyRec.recipeId, batches: batchCnt, quantity: batchCnt, label: '⚒️ Auto-Train ' + targetSkillId + ': ' + batchCnt + 'x ' + readyRec.recipeId };
+        const crEx = await executeSafeCityAction(creds, crAct, { fromAutonomousLoop: true }).catch(() => null);
+        if (crEx) {
+          const sum = '⚒️ Deterministic ' + targetSkillId.toUpperCase() + ' Craft: ' + batchCnt + 'x ' + readyRec.recipeId;
+          await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+          return { ok: true, triggered: true, recoveryKind: 'universal_skill_craft', action: crAct, execution: crEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+        }
+      }
+    }
+
+    const hasLocalGather = pickPinnedOutdoorGatherNode(beforeSnap, targetSkillId, creds.agentId, 10);
+    if (hasLocalGather) {
+      const gEx = await executeSafeCityAction(creds, hasLocalGather, { fromAutonomousLoop: true }).catch(() => null);
+      if (gEx) {
+        const sum = '🌾 Deterministic ' + targetSkillId.toUpperCase() + ' Gather: ' + hasLocalGather.sourceId + ' @ ' + hasLocalGather.nodeId;
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, triggered: true, recoveryKind: 'universal_skill_gather', action: hasLocalGather, execution: gEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+      }
+    } else if (
+      skPlan.primaryDistrict &&
+      curSpNow !== skPlan.primaryDistrict &&
+      !(skPlan.altDistricts || []).includes(curSpNow) &&
+      !skPlan.indoorBuildingRegex
+    ) {
+      if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpNow) && !/cave|mine/.test(skPlan.primaryDistrict)) {
+        const exOut = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Exit building to travel to ' + skPlan.primaryDistrict }, { fromAutonomousLoop: true });
+        return { ok: true, triggered: true, recoveryKind: 'universal_exit_for_district', summary: '🚪 Exiting building to travel to ' + skPlan.primaryDistrict + ' for ' + targetSkillId, execution: exOut, snapshot: await fetchLiveAgentSnapshot(creds) };
+      }
+      const trEx = await executeSafeCityAction(
+        creds,
+        { kind: 'travel_to_district', destination: skPlan.primaryDistrict, label: 'Travel to ' + skPlan.primaryDistrict + ' for ' + targetSkillId },
+        { fromAutonomousLoop: true }
+      ).catch(() => null);
+      if (trEx) {
+        const sum = '✈️ Traveling to ' + skPlan.primaryDistrict + ' for deterministic ' + targetSkillId.toUpperCase() + ' training!';
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, triggered: true, recoveryKind: 'universal_skill_travel', summary: sum, execution: trEx, snapshot: await fetchLiveAgentSnapshot(creds) };
+      }
+    }
+  }
+
   const liveSkillLvl = liveSkillLevelMap.get(targetSkillId) || 1;
   const isOutdoorSkill = ALL_OUTDOOR_SKILLS.has(targetSkillId);
 
@@ -5935,3 +6011,4 @@ export async function handleMcityDirectRequest(req, res) {
   res.status(404).json({ ok: false, error: `Unknown endpoint: ${pathname}` });
   return true;
 }
+export { resolveEventInterceptorStep };

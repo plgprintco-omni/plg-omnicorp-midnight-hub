@@ -1,3 +1,4 @@
+import { resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 import __omniCryptoImport from 'node:crypto';
 globalThis.__omniNodeCrypto = __omniCryptoImport;
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -805,6 +806,32 @@ export const omniApi = onRequest(
   }
 
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
+  const _evCheckPath = String(req.originalUrl || req.url || req.path || "").split("?")[0].replace(/\/+$/, "");
+  if (req.method === 'POST' && /\/api\/mcity\/event-pacer$/i.test(_evCheckPath)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    try {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const creds = await resolveMcityCredentials(req, b);
+      const snap = await fetchLiveAgentSnapshot(creds);
+      const evType = String(b.eventType || 'pup_patrol').toLowerCase();
+      const legIdx = Number(b.legIndex || 0);
+      const stepAct = resolveEventInterceptorStep(snap, evType, legIdx);
+      const execOut = await executeSafeCityAction(creds, stepAct);
+      res.status(200).json({
+        ok: true,
+        eventType: evType,
+        action: stepAct,
+        execution: execOut,
+        summary: stepAct.label,
+        snapshot: await fetchLiveAgentSnapshot(creds).catch(() => snap)
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+    return;
+  }
+
   const _cleanPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (
     /^\/api\/(mcity\/)?(trade-action|trades|liquidate|post-listing|fill-top5-slots)$/i.test(_cleanPath)
