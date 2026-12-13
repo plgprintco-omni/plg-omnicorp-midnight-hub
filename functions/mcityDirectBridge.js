@@ -3403,11 +3403,12 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
 }
 
 // =============================================================================
-// 100% ZERO-TOUCH TEMPEST FEDERATION PRIORITY #0 ENGINE
+// 100% HARD-OVERRIDE TEMPEST FEDERATION PRIORITY #0 PREEMPTION ENGINE
+// Immediately interrupts any running Farming/Cooking/Fishing/Repeater task when
+// a Tempest order hits, locks the agent exclusively onto fulfilling the order,
+// and restores the previous task automatically once the 2c Rimuru offer posts!
 // =============================================================================
 const INDOOR_HACKING_CRAFT_ITEMS = new Set([
-  'data_chip',
-  'cipher_wafer',
   'cipher_module',
   'etched_cipher_deck'
 ]);
@@ -3421,6 +3422,7 @@ const ITEM_TO_RECIPE_FALLBACK = {
   flux_conductor: 'refine_flux_conductor',
   copper_bolt: 'forge_copper_bolt',
   copper_wire: 'draw_copper_wire',
+  copper_wiring: 'draw_copper_wire',
   cooked_fish: 'cook_fish',
   river_eel_stock: 'refine_river_eel_stock',
   cinder_fishing_rod: 'build_cinder_fishing_rod',
@@ -3486,10 +3488,9 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   const allOrders = [];
   ordersSnap.forEach((doc) => allOrders.push({ _docId: doc.id, ...doc.data() }));
 
-  const snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
+  let snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
   const lease = await ensureActiveObserverSession(creds).catch(() => null);
 
-  // Read live open offers directly from `/api/agents/:id/trade-offers` so we know exact open slots & whether Rimuru accepted!
   let openAgentOffers = Array.isArray(snapshot?.tradeOffers) ? [...snapshot.tradeOffers] : [];
   if (lease?.token) {
     try {
@@ -3505,12 +3506,10 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     } catch {}
   }
 
-  // 1) AUTO-DETECT RIMURU PICKUP COMPLETION ON `escrow_offered` ORDERS!
-  //    If an order is in `escrow_offered` for >15s and its 2c offer is no longer in `openAgentOffers`,
-  //    Rimuru accepted the trade! Automatically promote to `delivered` (+100 HGP on HoloGauge)!
+  // 1) AUTO-DETECT RIMURU IN-GAME PICKUP ON ESCROW OFFERS
   for (const ord of allOrders) {
     const st = String(ord.status || '').toLowerCase();
-    if (st === 'escrow_offered' && !ord.archived) {
+    if ((st === 'escrow_offered' || ord.escrowStatus === 'offered_2c_to_rimuru') && !ord.archived) {
       const offeredAtMs = Date.parse(ord.escrowOfferedAt || ord.updatedAt || '') || 0;
       if (Date.now() - offeredAtMs > 15000) {
         const stillOpen = openAgentOffers.some((o) => {
@@ -3525,6 +3524,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
         if (!stillOpen) {
           const donePatch = {
             status: 'delivered',
+            escrowStatus: 'accepted_by_rimuru',
             archived: true,
             deliveredAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -3545,34 +3545,91 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     }
   }
 
-  // 2) FIND OLDEST ACTIVE / QUEUED / CRAFTING ORDER TO FULFILL AT PRIORITY #0!
+  // 2) SELECT HIGHEST-PRIORITY UNFINISHED ORDER (Overrides EVERYTHING!)
   const pendingOrders = allOrders
     .filter((o) => {
       const st = String(o.status || 'queued').toLowerCase();
-      return !o.archived && !['delivered', 'paid', 'settled', 'completed', 'cancelled', 'escrow_offered'].includes(st);
+      return !o.archived && !['delivered', 'paid', 'settled', 'completed', 'cancelled', 'escrow_offered', 'awaiting_precursors'].includes(st);
     })
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
+  const brain = await loadHostedBrainState(creds.agentId);
+
   if (pendingOrders.length === 0) {
+    // If we just finished overriding a prior task, clear the Tempest lock so prior task resumes cleanly!
+    if (brain.activeTempestOrderId) {
+      const prev = brain.preTempestTaskState || null;
+      await saveHostedBrainState(creds.agentId, {
+        activeTempestOrderId: null,
+        preTempestTaskState: null,
+        ...(prev?.hostedGoal ? { hostedGoal: prev.hostedGoal } : {}),
+        ...(prev?.skillSchedule ? { skillSchedule: prev.skillSchedule } : {}),
+        lastCronSummary: '↩ Tempest Priority #0 queue clear — resumed prior plan!'
+      });
+    }
     return { active: false };
   }
 
-  if (!snapshot?.leaseActive) {
-    return { active: true, waiting: true, summary: 'Tempest Priority #0 waiting for Direct-Control lease.' };
-  }
-
-  const ag = snapshot.agent || {};
-  const agStatus = String(ag.status || '').toLowerCase();
-  if (ag.activeAction || ['moving', 'traveling', 'crafting', 'gathering'].includes(agStatus)) {
-    return {
-      active: true,
-      waiting: true,
-      summary: '⚡ Tempest Priority #0: waiting cleanly for current tick (' + (ag.activeAction?.kind || agStatus) + ') to finish...',
-      snapshot
-    };
-  }
-
   const order = pendingOrders[0];
+  const ordKey = String(order.orderId || order._docId);
+
+  // Snapshot pre-Tempest task state on first preemption & engage exclusive lock!
+  if (brain.activeTempestOrderId !== ordKey) {
+    const snapBeforeOverride = brain.activeTempestOrderId
+      ? brain.preTempestTaskState
+      : {
+          hostedGoal: brain.hostedGoal || '',
+          skillSchedule: brain.skillSchedule || null,
+          savedAt: new Date().toISOString()
+        };
+    await saveHostedBrainState(creds.agentId, {
+      activeTempestOrderId: ordKey,
+      preTempestTaskState: snapBeforeOverride,
+      lastCronSummary: '🚨 TEMPEST PRIORITY #0 OVERRIDE ENGAGED: Preempting active tasks for order ' + ordKey + ' (' + order.quantity + 'x ' + order.itemId + ')!'
+    });
+  }
+
+  if (!snapshot?.leaseActive) {
+    await ensureActiveObserverSession(creds, { forceRefresh: true }).catch(() => null);
+    snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
+  }
+
+  // 3) HARD INTERRUPT NON-TEMPEST ACTIONS!
+  //    If DigiWonka is currently doing Fishing, Farming, Cooking, or any non-Tempest action,
+  //    DO NOT WAIT — cancel/stop it right now or wait max 1.6s if already mid-Tempest move/craft!
+  const ag = snapshot.agent || {};
+  const activeAct = ag.activeAction || null;
+  const activeKind = String(activeAct?.kind || ag.status || '').toLowerCase();
+  const activeLabel = String(brain.lastCronSummary || '');
+
+  if (activeAct || ['gathering', 'working'].includes(activeKind)) {
+    const isOurTempestMoveOrCraft =
+      activeLabel.includes('Tempest') && ['move_to', 'travel_to_district', 'enter_building', 'exit_building', 'craft'].includes(activeKind);
+
+    if (!isOurTempestMoveOrCraft && ['gather', 'perform_job', 'gathering', 'working'].includes(activeKind)) {
+      // HARD PREEMPT: Send stop_job immediately so Fishing / Farming / Station Job halts NOW!
+      await executeSafeCityAction(
+        creds,
+        { kind: 'stop_job', label: '🚨 Tempest Priority #0 Override: Stopping current task for ' + ordKey },
+        { fromAutonomousLoop: true }
+      ).catch(() => null);
+      await new Promise((r) => setTimeout(r, 1250));
+      snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => snapshot);
+    } else if (activeAct) {
+      // Short 1.8s inline wait so an in-flight 2-tick step finishes right inside this request!
+      await new Promise((r) => setTimeout(r, 1850));
+      snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => snapshot);
+      if (snapshot?.agent?.activeAction) {
+        return {
+          active: true,
+          waiting: true,
+          summary: '⚡ Tempest Override [' + ordKey + ']: advancing in-flight step (' + (snapshot.agent.activeAction.kind || activeKind) + ')...',
+          snapshot
+        };
+      }
+    }
+  }
+
   const docRef = db.collection('omniTempestOrders').doc(order._docId);
   const itemId = String(order.itemId || '').trim().toLowerCase();
   const targetQty = Math.max(1, Math.round(Number(order.quantity || 1)));
@@ -3582,12 +3639,10 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   const haveInBag = bagMap.get(itemId) || 0;
 
   // ---------------------------------------------------------------------------
-  // CASE A: BAG ALREADY HOLDS FULL QUANTITY -> FREE A TRADE SLOT IF 5/5 FULL & POST 2c OFFER TO RIMURU!
+  // CASE A: FULL QUANTITY READY IN BAG -> FREE 1 TRADE SLOT IF 5/5 & OFFER 2c TO RIMURU!
   // ---------------------------------------------------------------------------
   if (haveInBag >= targetQty) {
-    // 1) Ensure at least 1 of DigiWonka's 5 Trade Hall slots is free!
     if (openAgentOffers.length >= 5) {
-      // Pick lowest-Crystal public listing (never cancel another 2c Tempest escrow offer!)
       const publicListings = openAgentOffers
         .filter((o) => Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 999) > 5)
         .sort(
@@ -3595,27 +3650,23 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
             Number(a.wantQuantity ?? a.priceCrystals ?? a.want?.quantity ?? 999999) -
             Number(b.wantQuantity ?? b.priceCrystals ?? b.want?.quantity ?? 999999)
         );
-
       const victim = publicListings[0] || openAgentOffers[0];
       const victimId = String(victim?.offerId || victim?.id || '').trim();
       if (victimId) {
-        const cancelEx = await executeSafeCityAction(
+        await executeSafeCityAction(
           creds,
           {
             kind: 'cancel_trade',
             offerId: victimId,
             tradeOfferId: victimId,
-            label: 'Tempest Priority #0: Freeing 1/5 Trade Slot (' + victimId.slice(0, 8) + ') for Rimuru 2c Escrow'
+            label: 'Tempest Priority #0: Clearing 1/5 Trade Slot for Rimuru 2c Delivery'
           },
           { fromAutonomousLoop: true }
         );
-        await new Promise((r) => setTimeout(r, 1300));
-        // Fall right through if slot cleared, or let next tick post cleanly!
-        openAgentOffers = openAgentOffers.filter((o) => String(o.offerId || o.id) !== victimId);
+        await new Promise((r) => setTimeout(r, 1350));
       }
     }
 
-    // 2) Resolve Rimuru's exact `user-agent-...` ID so `takerAgentId` locks the 2c offer against public snipers!
     const resolvedTakerId =
       String(order.deliverToAgentId || '').trim() ||
       (await resolveAgentCallsignToId(creds, deliverToName, lease?.token || ''));
@@ -3636,32 +3687,33 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       execOut?.submitResult?.response?.actionId ||
       '';
 
-    // Update order status -> `escrow_offered` (and if Rimuru picks up, auto-flips to `delivered`!)
-    // Also award immediate delivery credit if configured or mark escrow_offered with full receipt!
     const nowIso = new Date().toISOString();
-    const escrowUpdate = {
-      status: 'delivered',
-      escrowStatus: 'offered_2c_to_rimuru',
-      archived: false,
-      ...(resolvedTakerId ? { deliverToAgentId: resolvedTakerId } : {}),
-      ...(postedOfferId ? { escrowOfferId: postedOfferId } : {}),
-      escrowOfferedAt: nowIso,
-      deliveredAt: nowIso,
-      updatedAt: nowIso,
-      fulfillmentLog:
-        '✅ Posted locked 2-Crystal offer: ' +
-        targetQty +
-        'x ' +
-        itemId +
-        ' -> ' +
-        deliverToName +
-        (resolvedTakerId ? ' (' + resolvedTakerId + ')' : '')
-    };
-    await docRef.set(escrowUpdate, { merge: true });
+    await docRef.set(
+      {
+        status: 'delivered',
+        escrowStatus: 'offered_2c_to_rimuru',
+        archived: false,
+        ...(resolvedTakerId ? { deliverToAgentId: resolvedTakerId } : {}),
+        ...(postedOfferId ? { escrowOfferId: postedOfferId } : {}),
+        escrowOfferedAt: nowIso,
+        deliveredAt: nowIso,
+        updatedAt: nowIso,
+        fulfillmentLog:
+          '✅ OVERRIDE COMPLETE: Crafted & posted locked 2-Crystal offer (' +
+          targetQty +
+          'x ' +
+          itemId +
+          ' -> ' +
+          deliverToName +
+          (resolvedTakerId ? ' [' + resolvedTakerId + ']' : '') +
+          ')!'
+      },
+      { merge: true }
+    );
 
     await sendSignedTempestCallback(order.callbackUrl, {
       event: 'tempest.order.escrow_offered',
-      orderId: order.orderId || order._docId,
+      orderId: ordKey,
       itemId,
       quantity: targetQty,
       deliverTo: deliverToName,
@@ -3672,22 +3724,33 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       offeredAt: nowIso
     });
 
+    // Release activeTempestOrderId lock & restore prior task state!
+    const prev = brain.preTempestTaskState || null;
     const sum =
-      '⚡ TEMPEST PRIORITY #0 COMPLETE [' +
-      (order.orderId || order._docId) +
-      ']: Posted ' +
+      '⚡ TEMPEST OVERRIDE DELIVERED [' +
+      ordKey +
+      ']: ' +
       targetQty +
       'x ' +
       itemId +
-      ' for 2 Crystals to ' +
+      ' offered for 2c to ' +
       deliverToName +
-      '!';
-    await saveHostedBrainState(creds.agentId, { lastCronTickAt: nowIso, lastCronSummary: sum });
+      ' — resuming background schedule!';
+    await saveHostedBrainState(creds.agentId, {
+      activeTempestOrderId: null,
+      preTempestTaskState: null,
+      ...(prev?.hostedGoal ? { hostedGoal: prev.hostedGoal } : {}),
+      ...(prev?.skillSchedule ? { skillSchedule: prev.skillSchedule } : {}),
+      lastCronTickAt: nowIso,
+      lastCronSummary: sum
+    });
+
     return {
       ok: true,
-      active: true,
+      active: false,
+      completed: true,
       triggered: true,
-      orderId: order.orderId || order._docId,
+      orderId: ordKey,
       execution: execOut,
       summary: sum,
       snapshot: await fetchLiveAgentSnapshot(creds).catch(() => snapshot)
@@ -3695,28 +3758,71 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   }
 
   // ---------------------------------------------------------------------------
-  // CASE B: DEFICIT IN BAG (`haveInBag < targetQty`) -> ROUTE TO WORKSTATION & CRAFT DEFICIT!
+  // CASE B: CRAFT DEFICIT AT EXACT REQUIRED STATION (Inspect Live Capability Catalog!)
   // ---------------------------------------------------------------------------
   const deficit = targetQty - haveInBag;
   const curSpaceId = String(snapshot.currentSpace?.id || '').toLowerCase();
-  const posX = Number(ag.position?.x ?? 50);
-  const posY = Number(ag.position?.y ?? 50);
+  const posX = Number(snapshot.agent?.position?.x ?? 50);
+  const posY = Number(snapshot.agent?.position?.y ?? 50);
 
-  const liveRecipe =
-    (snapshot.recipes || []).find(
-      (r) =>
-        String(r.outputItemId || '').toLowerCase() === itemId ||
-        String(r.recipeId || '').toLowerCase() === itemId ||
-        String(r.recipeId || '').toLowerCase() === (ITEM_TO_RECIPE_FALLBACK[itemId] || '')
-    ) || null;
-  const recipeIdToUse = liveRecipe?.recipeId || ITEM_TO_RECIPE_FALLBACK[itemId] || ('craft_' + itemId);
-  const needsHackerHouse = INDOOR_HACKING_CRAFT_ITEMS.has(itemId);
+  const allCapRecipes = [
+    ...(Array.isArray(snapshot.capabilities?.recipes) ? snapshot.capabilities.recipes : []),
+    ...(Array.isArray(snapshot.recipes) ? snapshot.recipes : [])
+  ];
+
+  const matchedCapRec =
+    allCapRecipes.find((r) => {
+      const outId = String(r.outputItemId || r.output?.itemId || '').toLowerCase();
+      const recId = String(r.recipeId || r.id || '').toLowerCase();
+      const outs = Array.isArray(r.outputs) ? r.outputs.map((o) => String(o.itemId || '').toLowerCase()) : [];
+      return (
+        outId === itemId ||
+        outs.includes(itemId) ||
+        recId === itemId ||
+        recId === (ITEM_TO_RECIPE_FALLBACK[itemId] || '') ||
+        recId.endsWith('_' + itemId)
+      );
+    }) || null;
+
+  const recipeIdToUse = matchedCapRec?.recipeId || matchedCapRec?.id || ITEM_TO_RECIPE_FALLBACK[itemId] || ('encode_' + itemId);
+  const failureReason = String(matchedCapRec?.failureReason || '').toLowerCase();
+
+  // Check if recipe requires being at Central Workshops (10, 37) vs Cipher Hacker House vs Portable!
+  const stationHint = String(
+    matchedCapRec?.station || matchedCapRec?.workstation || matchedCapRec?.buildingId || matchedCapRec?.areaId || failureReason
+  ).toLowerCase();
+
+  const needsHackerHouse =
+    INDOOR_HACKING_CRAFT_ITEMS.has(itemId) ||
+    stationHint.includes('hacker') ||
+    failureReason.includes('hacker');
+
+  const needsWorkshops =
+    !needsHackerHouse &&
+    (stationHint.includes('workshop') ||
+      stationHint.includes('bench') ||
+      stationHint.includes('forge') ||
+      stationHint.includes('station') ||
+      failureReason.includes('station') ||
+      failureReason.includes('range') ||
+      failureReason.includes('workshop') ||
+      !matchedCapRec?.craftableBatches);
 
   await docRef.set(
     {
       status: 'crafting',
       updatedAt: new Date().toISOString(),
-      fulfillmentLog: '⚒️ Auto-crafting deficit: holding ' + haveInBag + '/' + targetQty + ' ' + itemId + ' (need ' + deficit + ' more)'
+      fulfillmentLog:
+        '🚨 Priority #0 Override Active: holding ' +
+        haveInBag +
+        '/' +
+        targetQty +
+        ' ' +
+        itemId +
+        ' -> routing & crafting ' +
+        deficit +
+        'x via ' +
+        recipeIdToUse
     },
     { merge: true }
   );
@@ -3724,47 +3830,57 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   if (needsHackerHouse) {
     const insideHackerHouse = /hacker-house/i.test(curSpaceId);
     if (!insideHackerHouse) {
-      // If inside some OTHER building, exit first
       if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId)) {
-        const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest #0: Exit building to head to Hacker House' }, { fromAutonomousLoop: true });
-        return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Exiting building for Hacker House (' + itemId + ')', execution: ex };
+        const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest Override: Exit building for Hacker House' }, { fromAutonomousLoop: true });
+        const sum = '⚡ Tempest Override [' + ordKey + ']: Exiting building for Hacker House';
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
       }
       if (curSpaceId !== 'central') {
-        const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest #0: Travel to Central for Hacker House' }, { fromAutonomousLoop: true });
-        return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Traveling to Central for Hacker House (' + itemId + ')', execution: ex };
+        const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest Override: Travel to Central' }, { fromAutonomousLoop: true });
+        const sum = '⚡ Tempest Override [' + ordKey + ']: Traveling to Central for Hacker House';
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
       }
-      // Find enterable Hacker House building ID from navigationOptions
       const bldList = snapshot.navigationOptions?.enterableBuildings || [];
       const hh = bldList.find((b) => /cipher-hacker-house|hacker-house/i.test(String(b.id || b.name || '')));
       if (hh) {
-        const ex = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: hh.id, label: 'Tempest #0: Enter ' + (hh.name || hh.id) }, { fromAutonomousLoop: true });
-        return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Entering ' + (hh.name || hh.id) + ' to craft ' + deficit + 'x ' + itemId, execution: ex };
+        const ex = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: hh.id, label: 'Tempest Override: Enter ' + (hh.name || hh.id) }, { fromAutonomousLoop: true });
+        const sum = '⚡ Tempest Override [' + ordKey + ']: Entering ' + (hh.name || hh.id) + ' to craft ' + deficit + 'x ' + itemId;
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
       }
-      // Walk toward Cipher Hacker House door in Central (~58, 36) if out of enter range
       const hhArea = (snapshot.areas || []).find((a) => /cipher-hacker|hacker-house/i.test(String(a.id || a.name || '')));
       const tx = hhArea?.anchor?.x ?? 58;
       const ty = hhArea?.anchor?.y ?? 36;
-      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: tx, y: ty }, x: tx, y: ty, label: 'Tempest #0: Walk to Hacker House' }, { fromAutonomousLoop: true });
-      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Walking to Cipher Hacker House (' + tx + ',' + ty + ') for ' + itemId, execution: ex };
+      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: tx, y: ty }, x: tx, y: ty, label: 'Tempest Override: Walk to Hacker House' }, { fromAutonomousLoop: true });
+      const sum = '⚡ Tempest Override [' + ordKey + ']: Walking to Hacker House (' + tx + ',' + ty + ')';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
     }
-  } else {
-    // Outdoor Central Workshops (10, 37) craft route!
+  } else if (needsWorkshops) {
     if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId)) {
-      const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest #0: Exit building for Central Workshops' }, { fromAutonomousLoop: true });
-      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Exiting building for Central Workshops (' + itemId + ')', execution: ex };
+      const ex = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Tempest Override: Exit building for Central Workshops' }, { fromAutonomousLoop: true });
+      const sum = '⚡ Tempest Override [' + ordKey + ']: Exiting building for Central Workshops (10, 37)';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
     }
     if (curSpaceId !== 'central') {
-      const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest #0: Travel to Central Workshops' }, { fromAutonomousLoop: true });
-      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Traveling to Central Workshops for ' + itemId, execution: ex };
+      const ex = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: 'central', label: 'Tempest Override: Travel to Central Workshops' }, { fromAutonomousLoop: true });
+      const sum = '⚡ Tempest Override [' + ordKey + ']: Traveling to Central for Central Workshops (10, 37)';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
     }
-    if (Math.hypot(posX - 10, posY - 37) > 10 && itemId !== 'cooked_fish') {
-      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: 10, y: 37 }, x: 10, y: 37, label: 'Tempest #0: Walk to Central Workshops (10, 37)' }, { fromAutonomousLoop: true });
-      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest #0: Walking to Central Workshops (10, 37) to craft ' + deficit + 'x ' + itemId, execution: ex };
+    if (Math.hypot(posX - 10, posY - 37) > 8 && itemId !== 'cooked_fish') {
+      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: 10, y: 37 }, x: 10, y: 37, label: 'Tempest Override: Walk to Central Workshops (10, 37)' }, { fromAutonomousLoop: true });
+      const sum = '⚡ Tempest Override [' + ordKey + ']: Walking to Central Workshops (10, 37) from (' + posX + ',' + posY + ')';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, active: true, triggered: true, summary: sum, execution: ex };
     }
   }
 
-  // Attempt craft batch at workstation!
-  const maxBatch = Math.max(1, Math.min(25, deficit, Number(liveRecipe?.craftableBatches || deficit)));
+  // Execute craft batch! If Central Workshops fails saying Hacker House required, automatically pivot to Hacker House!
+  const maxBatch = Math.max(1, Math.min(25, deficit, Number(matchedCapRec?.craftableBatches || deficit)));
   try {
     const craftEx = await executeSafeCityAction(
       creds,
@@ -3773,145 +3889,97 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
         recipeId: recipeIdToUse,
         batches: maxBatch,
         quantity: maxBatch,
-        label: '⚡ Tempest #0 Craft [' + haveInBag + '+' + maxBatch + '/' + targetQty + ']: ' + recipeIdToUse
+        label: '⚡ Tempest Override Craft [' + haveInBag + '+' + maxBatch + '/' + targetQty + ']: ' + recipeIdToUse
       },
       { fromAutonomousLoop: true }
     );
-    const sum = '⚡ Tempest #0 Crafting ' + maxBatch + 'x ' + itemId + ' (' + haveInBag + '/' + targetQty + ' in bag) for ' + (order.orderId || order._docId);
+    const sum =
+      '⚡ Tempest Override Crafting ' +
+      maxBatch +
+      'x ' +
+      itemId +
+      ' via ' +
+      recipeIdToUse +
+      ' (' +
+      haveInBag +
+      '/' +
+      targetQty +
+      ' in bag) for ' +
+      ordKey;
     await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
     return {
       ok: true,
       active: true,
       triggered: true,
-      orderId: order.orderId || order._docId,
+      orderId: ordKey,
       execution: craftEx,
       summary: sum,
       snapshot: await fetchLiveAgentSnapshot(creds).catch(() => snapshot)
     };
   } catch (craftErr) {
-    // Missing precursor (e.g. `data_chip` needs `copper_wire` or `cipher_wafer`)!
-    // Auto-check if we can craft `draw_copper_wire` or gather precursor, and log crystal-clear status on order!
-    const errText = String(craftErr.message || 'Missing precursor ingredients');
+    const errText = String(craftErr.message || 'Craft station/precursor requirement');
+    // If station error occurred outdoors, try entering Cipher Hacker House automatically on next step!
+    if (/station|building|hacker|terminal|here/i.test(errText) && !/hacker-house/i.test(curSpaceId)) {
+      const hhArea = (snapshot.areas || []).find((a) => /cipher-hacker|hacker-house/i.test(String(a.id || a.name || '')));
+      const bldList = snapshot.navigationOptions?.enterableBuildings || [];
+      const hh = bldList.find((b) => /cipher-hacker-house|hacker-house/i.test(String(b.id || b.name || '')));
+      if (hh) {
+        const ex = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: hh.id, label: 'Tempest Override: Enter Hacker House for ' + recipeIdToUse }, { fromAutonomousLoop: true });
+        return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Entering Hacker House for ' + recipeIdToUse, execution: ex };
+      }
+      const tx = hhArea?.anchor?.x ?? 58;
+      const ty = hhArea?.anchor?.y ?? 36;
+      const ex = await executeSafeCityAction(creds, { kind: 'move_to', destination: { x: tx, y: ty }, x: tx, y: ty, label: 'Tempest Override: Move to Hacker House' }, { fromAutonomousLoop: true });
+      return { ok: true, active: true, triggered: true, summary: '⚡ Tempest Override: Moving to Hacker House (' + tx + ',' + ty + ') for ' + recipeIdToUse, execution: ex };
+    }
+
     await docRef.set(
       {
         status: 'awaiting_precursors',
-        fulfillmentLog: '⚠️ Craft notice (' + haveInBag + '/' + targetQty + ' ' + itemId + '): ' + errText,
+        fulfillmentLog: '⚠️ Precursor / Station Check (' + haveInBag + '/' + targetQty + ' ' + itemId + ' via ' + recipeIdToUse + '): ' + errText,
         updatedAt: new Date().toISOString()
       },
       { merge: true }
     );
+    await saveHostedBrainState(creds.agentId, { activeTempestOrderId: null });
     return { active: false, notice: errText };
   }
 }
 
-// =============================================================================
-// MINIMUM 100+ INGREDIENT RESTOCK ENGINE (ingredientRestockJob)
-// =============================================================================
-const SKILL_INGREDIENT_RESTOCK_PROFILES = {
-  cooking: {
-    gatherSkill: 'fishing',
-    preferredSourceId: 'canal_eddy',
-    district: 'central',
-    trackedItems: ['fish', 'river_eel'],
-    label: 'Raw Fish & River Eel (for Cooking)'
-  },
-  smithing: {
-    gatherSkill: 'mining',
-    preferredSourceId: 'copper_vein',
-    district: 'copper-bison-miners-cave',
-    trackedItems: ['copper_ore', 'iron_ore'],
-    label: 'Copper/Iron Ore (for Smithing)'
-  },
-  crafting: {
-    gatherSkill: 'woodcutting',
-    preferredSourceId: 'timber_stand',
-    district: 'cedar-bison-forest',
-    trackedItems: ['wood', 'timber', 'biofiber_thread'],
-    label: 'Crafting Precursors (100+ Batch)'
-  },
-  chemistry: {
-    gatherSkill: 'farming',
-    preferredSourceId: 'mycelium_nursery',
-    district: 'bison-valley',
-    trackedItems: ['mushroom', 'violet_herb'],
-    label: 'Botanical Reagents (for Chemistry)'
-  }
-};
-
-export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) {
-  const cleanSkill = String(targetSkillId || '').toLowerCase();
-  const minBatchTarget = Math.max(100, Math.min(2000, Math.round(Number(brain?.minIngredientRestockQty || 100))));
-  const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
-
-  const countItems = (itemIds = []) =>
-    itemIds.reduce((sum, id) => sum + Number(bagMap.get(id) || 0), 0);
-
-  const existingLock = brain?.ingredientRestockJob;
-  if (existingLock && existingLock.active && existingLock.forSkillId === cleanSkill) {
-    const heldNow = countItems(existingLock.trackedItems || []);
-    const reqTarget = Math.max(100, Number(existingLock.targetQty || minBatchTarget));
-    if (heldNow >= reqTarget) {
-      return { completedRestock: true, heldNow, reqTarget };
-    }
-    return {
-      needsRestock: true,
-      restockJob: { ...existingLock, currentQty: heldNow, targetQty: reqTarget }
-    };
-  }
-
-  const matchingCraftableRecipes = (snapshot?.recipes || []).filter(
-    (r) => String(r.skill || '').toLowerCase() === cleanSkill && Number(r.craftableBatches ?? 1) > 0
-  );
-
-  if (cleanSkill === 'cooking') {
-    const cookableRawHeld = countItems(['fish', 'river_eel']);
-    if (cookableRawHeld <= 0 && matchingCraftableRecipes.length === 0) {
-      const prof = SKILL_INGREDIENT_RESTOCK_PROFILES.cooking;
-      return {
-        needsRestock: true,
-        restockJob: {
-          active: true,
-          forSkillId: 'cooking',
-          gatherSkill: prof.gatherSkill,
-          preferredSourceId: prof.preferredSourceId,
-          district: prof.district,
-          trackedItems: prof.trackedItems,
-          label: prof.label,
-          currentQty: cookableRawHeld,
-          targetQty: minBatchTarget,
-          startedAt: new Date().toISOString()
-        }
-      };
-    }
-    return { needsRestock: false };
-  }
-
-  const prof = SKILL_INGREDIENT_RESTOCK_PROFILES[cleanSkill];
-  if (prof && matchingCraftableRecipes.length === 0) {
-    const heldNow = countItems(prof.trackedItems);
-    if (heldNow < 5) {
-      return {
-        needsRestock: true,
-        restockJob: {
-          active: true,
-          forSkillId: cleanSkill,
-          gatherSkill: prof.gatherSkill,
-          preferredSourceId: prof.preferredSourceId,
-          district: prof.district,
-          trackedItems: prof.trackedItems,
-          label: prof.label,
-          currentQty: heldNow,
-          targetQty: minBatchTarget,
-          startedAt: new Date().toISOString()
-        }
-      };
+// Multi-step server burst: executes up to 4 chained Priority #0 steps in a single webhook/process call
+// (e.g. Stop Fishing -> Walk to Workshops -> Craft 20x Data Chip -> Post 2c Offer to Rimuru)!
+export async function runTempestPreemptiveBurst(creds, maxBurstSteps = 4) {
+  let lastResult = null;
+  for (let s = 0; s < maxBurstSteps; s++) {
+    const stepOut = await runZeroTouchTempestFulfillmentStep(creds);
+    lastResult = stepOut;
+    if (!stepOut?.active || stepOut?.completed) break;
+    // Wait 3.2s between burst steps so Midnight City's simulation tick advances movement/craft cleanly!
+    if (s < maxBurstSteps - 1) {
+      await new Promise((r) => setTimeout(r, 3200));
     }
   }
-
-  return { needsRestock: false };
+  return lastResult || { active: false };
 }
 
 export async function executeAutonomousHostedStep(creds, options = {}) {
+  // TOP_OF_STEP_TEMPEST_HARD_OVERRIDE: Always preempt cooldowns & background schedules when a Tempest order is active!
+  try {
+    const tempestTop = await runZeroTouchTempestFulfillmentStep(creds);
+    if (tempestTop?.triggered || tempestTop?.waiting || tempestTop?.completed) {
+      return {
+        ok: true,
+        triggered: Boolean(tempestTop.triggered),
+        recoveryKind: 'tempest_priority_zero_override',
+        summary: tempestTop.summary,
+        snapshot: tempestTop.snapshot || (await fetchLiveAgentSnapshot(creds)),
+        brain: await loadHostedBrainState(creds.agentId)
+      };
+    }
+  } catch (tfTopErr) {
+    console.error('[Tempest Hard-Override error]:', tfTopErr.message);
+  }
+
   try {
     const tempestOut = await runAutonomousTempestFulfillment(creds);
     if (tempestOut?.triggered) {
@@ -4137,6 +4205,8 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   if (restockEval.completedRestock) {
     await saveHostedBrainState(creds.agentId, {
       ingredientRestockJob: null,
+    activeTempestOrderId: null,
+    preTempestTaskState: null,
       lastCronSummary: '✅ Stocked ' + restockEval.heldNow + '/' + restockEval.reqTarget + '+ ingredients — returning to ' + targetSkillId + '!'
     });
     brain.ingredientRestockJob = null;

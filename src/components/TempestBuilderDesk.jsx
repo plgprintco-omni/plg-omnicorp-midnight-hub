@@ -41,9 +41,23 @@ export default function TempestBuilderDesk({ user }) {
 
   useEffect(() => {
     syncTempestDesk();
-    const iv = setInterval(syncTempestDesk, 10000);
+    const iv = setInterval(syncTempestDesk, 8000);
     return () => clearInterval(iv);
   }, [syncTempestDesk]);
+
+  // AUTO_DRIVE_ACTIVE_TEMPEST_QUEUE: Whenever an unfinished Tempest order is in queue,
+  // automatically drive Priority #0 fulfillment every 5.5s until the 2c Rimuru offer posts!
+  useEffect(() => {
+    const hasPending = orders.some((o) => {
+      const st = String(o.status || 'queued').toLowerCase();
+      return !o.archived && !['delivered', 'paid', 'settled', 'completed', 'awaiting_precursors'].includes(st);
+    });
+    if (!hasPending || busy) return;
+    const timer = setTimeout(() => {
+      handleProcessNow('');
+    }, 5500);
+    return () => clearTimeout(timer);
+  }, [orders, busy]);
 
   const handleProcessNow = async (retryOrderId = '') => {
     setBusy(true);

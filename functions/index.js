@@ -2,7 +2,7 @@ import __omniCryptoImport from 'node:crypto';
 globalThis.__omniNodeCrypto = __omniCryptoImport;
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { verifyStrictAdmin, readEncryptedTenantVault, verifySignedTempestWebhook, assertStrictTradeBounds, assertSafeGeneratedMarkdownText } from './omniSecurityCore.js';
-import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep, ensureActiveObserverSession, runZeroTouchTempestFulfillmentStep } from './mcityDirectBridge.js';
+import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep, ensureActiveObserverSession, runZeroTouchTempestFulfillmentStep, runTempestPreemptiveBurst } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -1528,7 +1528,7 @@ function verifyTempestInboundAuth(req) {
           { merge: true }
         );
       }
-      const stepRes = await runZeroTouchTempestFulfillmentStep(creds);
+      const stepRes = await runTempestPreemptiveBurst(creds, 4);
       res.status(200).json({
         ok: true,
         ...stepRes,
@@ -1660,7 +1660,7 @@ function verifyTempestInboundAuth(req) {
       let autoResult = null;
       try {
         const creds = await resolveMcityCredentials(req, {});
-        autoResult = await runZeroTouchTempestFulfillmentStep(creds);
+        autoResult = await runTempestPreemptiveBurst(creds, 4);
       } catch (autoErr) {
         autoResult = { ok: false, notice: autoErr.message };
       }
