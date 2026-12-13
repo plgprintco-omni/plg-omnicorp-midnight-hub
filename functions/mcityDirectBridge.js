@@ -956,8 +956,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       String(agentId)
   );
 
-  const areas = Array.isArray(areasRaw?.areas)
-    ? areasRaw.areas.slice(0, 40)
+  const areas = Array.isArray(areasRaw?.areas) ? areasRaw.areas.filter((a) => a.sameSpace !== false).slice(0, 80)
     : Array.isArray(areasRaw)
       ? areasRaw.slice(0, 40)
       : [];
@@ -2769,19 +2768,33 @@ const OUTDOOR_NODE_GATHER_SKILLS = new Set([
   'energy'
 ]);
 
+const SKILL_WORKSTATION_STATION_REGEX = {
+  cooking: /kitchen|stove|cook|oven|grill|cauldron|food/i,
+  smithing: /forge|anvil|smelt|furnace|foundry/i,
+  engineering: /engineer|mech|tech|fabricat|drone|circuit|workbench|workshop/i,
+  crafting: /craft|loom|tailor|artisan|bench|workshop/i,
+  chemistry: /chem|lab|alchem|reagent|distill/i
+};
+
 function computeOutdoorAreaCoords(areaObj) {
   if (!areaObj || typeof areaObj !== 'object') return null;
+  if (
+    areaObj.anchor &&
+    areaObj.anchor.x !== undefined &&
+    areaObj.anchor.y !== undefined &&
+    Number.isFinite(Number(areaObj.anchor.x)) &&
+    Number.isFinite(Number(areaObj.anchor.y))
+  ) {
+    return {
+      x: Math.round(Number(areaObj.anchor.x)),
+      y: Math.round(Number(areaObj.anchor.y))
+    };
+  }
   const b = areaObj.bounds || areaObj.rect || areaObj.box || areaObj;
   if (b.x !== undefined && b.y !== undefined && b.width !== undefined && b.height !== undefined) {
     return {
       x: Math.round(Number(b.x) + Number(b.width) / 2),
       y: Math.round(Number(b.y) + Number(b.height) / 2)
-    };
-  }
-  if (b.minX !== undefined && b.maxX !== undefined && b.minY !== undefined && b.maxY !== undefined) {
-    return {
-      x: Math.round((Number(b.minX) + Number(b.maxX)) / 2),
-      y: Math.round((Number(b.minY) + Number(b.maxY)) / 2)
     };
   }
   const px = areaObj.interactionX ?? areaObj.entry?.x ?? areaObj.position?.x ?? areaObj.center?.x ?? areaObj.x;
@@ -2792,162 +2805,9 @@ function computeOutdoorAreaCoords(areaObj) {
   return null;
 }
 
-function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl = 1) {
-  const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
-  const cap = snapshot?.capabilities || {};
-  const areas = Array.isArray(snapshot?.areas) ? snapshot.areas : [];
-  const agX = Number(snapshot?.agent?.position?.x ?? -999);
-  const agY = Number(snapshot?.agent?.position?.y ?? -999);
-
-  // Collect every recipe from snapshot.recipes AND capabilities (recipes, craft, crafting.recipes, workstations)
-  const rawRecipeList = [
-    ...(Array.isArray(snapshot?.recipes) ? snapshot.recipes : []),
-    ...(Array.isArray(cap.recipes) ? cap.recipes : []),
-    ...(Array.isArray(cap.craft) ? cap.craft : []),
-    ...(Array.isArray(cap.crafting?.recipes) ? cap.crafting.recipes : [])
-  ];
-  const dedup = new Map();
-  for (const r of rawRecipeList) {
-    if (!r || typeof r !== 'object') continue;
-    const rid = String(r.recipeId || r.id || r.outputItemId || '').trim();
-    if (rid && !dedup.has(rid)) dedup.set(rid, r);
-  }
-  const allRecipes = [...dedup.values()];
-
-  // Find Central Workshops / Kitchen / Forge / Bench outdoor area in Central!
-  const scoredAreas = areas
-    .map((a) => ({
-      a,
-      coords: computeOutdoorAreaCoords(a),
-      score:
-        scoreEntityForSkill(a, targetSkillId) +
-        (/central[-_\s]?workshop|kitchen|forge|stove|craft|bench/i.test(JSON.stringify(a)) ? 50 : 0)
-    }))
-    .filter((x) => x.score > 0 && (x.coords || x.a?.id || x.a?.areaId))
-    .sort((a, b) => b.score - a.score);
-
-  const bestWorkshopArea = scoredAreas[0] || null;
-  const distToWorkshop =
-    bestWorkshopArea?.coords ? Math.hypot(bestWorkshopArea.coords.x - agX, bestWorkshopArea.coords.y - agY) : 0;
-
-  // Filter unlocked recipes matching targetSkillId where we hold all inputs in bag
-  const readyToCraft = [];
-  for (const r of allRecipes) {
-    const failStr = String(r.failureReason || r.blockedReason || '');
-    if (/level|skill_too_low|locked/i.test(failStr)) continue;
-    if (Number(r.requiredLevel || r.level || 1) > liveSkillLvl) continue;
-
-    const rSkill = String(r.skill || r.skillId || '').toLowerCase();
-    const matchesSkill = rSkill ? rSkill === targetSkillId : scoreEntityForSkill(r, targetSkillId) >= 10;
-    if (!matchesSkill) continue;
-
-    const inputs = Array.isArray(r.inputs)
-      ? r.inputs
-      : Array.isArray(r.ingredients)
-        ? r.ingredients
-        : [];
-
-    let maxBatches = 10;
-    let hasInputs = true;
-    for (const inp of inputs) {
-      const iid = inp.itemId || inp.id;
-      const need = Math.max(1, Number(inp.quantity ?? inp.count ?? 1));
-      const have = bagMap.get(iid) || 0;
-      if (have < need) {
-        hasInputs = false;
-        break;
-      }
-      maxBatches = Math.min(maxBatches, Math.floor(have / need));
-    }
-
-    if (hasInputs && maxBatches >= 1) {
-      const needsProximityWalk =
-        Boolean(failStr) &&
-        /station|workstation|range|near|distance|area|kitchen|forge|bench/i.test(failStr);
-      readyToCraft.push({
-        recipeId: String(r.recipeId || r.id),
-        name: r.name || r.recipeId || r.id,
-        maxBatches: Math.max(1, Math.min(10, maxBatches)),
-        needsProximityWalk,
-        canCraftImmediately: !failStr && r.canCraftNow !== false,
-        xp: Number(r.xp || r.requiredLevel || 1)
-      });
-    }
-  }
-
-  readyToCraft.sort(
-    (a, b) =>
-      (b.canCraftImmediately ? 1000 : 0) - (a.canCraftImmediately ? 1000 : 0) ||
-      b.xp - a.xp
-  );
-
-  // If we are > 5 tiles away from Central Workshops AND either (0 recipes unlocked yet before walking into Central Workshops OR recipe requires station proximity),
-  // walk straight to Central Workshops outdoors FIRST!
-  if (
-    bestWorkshopArea &&
-    distToWorkshop > 5 &&
-    (readyToCraft.length === 0 || !readyToCraft[0].canCraftImmediately)
-  ) {
-    return {
-      kind: 'move_to',
-      ...(bestWorkshopArea.coords
-        ? { destination: bestWorkshopArea.coords }
-        : { destination: String(bestWorkshopArea.a.id || bestWorkshopArea.a.areaId) }),
-      label:
-        'Walk outdoors to ' +
-        (bestWorkshopArea.a.name || bestWorkshopArea.a.id || 'Central Workshops') +
-        (bestWorkshopArea.coords ? ' (' + bestWorkshopArea.coords.x + ',' + bestWorkshopArea.coords.y + ')' : '')
-    };
-  }
-
-  if (readyToCraft.length > 0) {
-    const top = readyToCraft[0];
-    return {
-      kind: 'craft',
-      recipeId: top.recipeId,
-      batches: top.maxBatches,
-      quantity: top.maxBatches,
-      label: 'Outdoor Craft ' + top.maxBatches + 'x ' + top.name + ' (' + top.recipeId + ') @ Central Workshops'
-    };
-  }
-
-  // Also check if an outdoor job in `capabilities` matches targetSkillId (e.g. station job at Central Workshops)
-  const deep = collectAllCapabilityArrays(cap);
-  const matchingJob = deep.jobs
-    .filter((j) => j && typeof j === 'object' && !j.failureReason && j.blocked !== true && j.canPerform !== false)
-    .map((j) => ({ j, score: scoreEntityForSkill(j, targetSkillId) }))
-    .filter((x) => x.score >= 10)
-    .sort((a, b) => b.score - a.score)[0];
-
-  if (matchingJob) {
-    const j = matchingJob.j;
-    return {
-      kind: 'perform_job',
-      ...(j.jobId || j.id ? { jobId: String(j.jobId || j.id) } : {}),
-      ...(j.areaId ? { areaId: String(j.areaId) } : {}),
-      label: 'Start outdoor ' + targetSkillId + ' job (' + (j.name || j.id || 'Central Workshops') + ')'
-    };
-  }
-
-  // If raw cooking ingredients are completely out, gather fresh fish/crops outdoors!
-  if (targetSkillId === 'cooking') {
-    const gatherFishOrCrops =
-      pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id) ||
-      pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
-    if (gatherFishOrCrops) return gatherFishOrCrops;
-  }
-
-  return null;
-}
-
 function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const cap = snapshot?.capabilities || {};
-  const rawSources = [
-    ...(Array.isArray(cap.sources) ? cap.sources : []),
-    ...(Array.isArray(cap.gather?.sources) ? cap.gather.sources : []),
-    ...(Array.isArray(cap.gathering?.sources) ? cap.gathering.sources : []),
-    ...(Array.isArray(cap.gatherView?.sources) ? cap.gatherView.sources : [])
-  ];
+  const rawSources = Array.isArray(cap.sources) ? cap.sources : [];
 
   const unlockedSources = rawSources
     .filter((s) => {
@@ -2955,25 +2815,35 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
       const sk = String(s.skill || s.skillId || '').toLowerCase();
       return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
     })
-    .sort((a, b) => Number(b.requiredLevel || b.level || 1) - Number(a.requiredLevel || a.level || 1));
+    .sort((a, b) => Number(b.requiredLevel || 1) - Number(a.requiredLevel || 1));
 
   const resources = Array.isArray(snapshot?.resources) ? snapshot.resources : [];
+  const resById = new Map(resources.map((r) => [r.id, r]));
 
   for (const s of unlockedSources) {
     const sourceId = String(s.sourceId || s.id || '').trim();
     if (!sourceId) continue;
-    const nodeIds = new Set(Array.isArray(s.nodeIds) ? s.nodeIds : []);
 
-    const freeNodes = resources.filter(
-      (n) =>
-        (nodeIds.size > 0 ? nodeIds.has(n.id) : String(n.sourceId || '') === sourceId) &&
+    const availIds = Array.isArray(s.availableNodeIds) ? s.availableNodeIds : [];
+    const allIds = Array.isArray(s.nodeIds) ? s.nodeIds : [];
+    const candidateIds = new Set(availIds.length > 0 ? availIds : allIds);
+
+    const freeWalkable = [];
+    for (const cid of candidateIds) {
+      const n = resById.get(cid);
+      if (
+        n &&
+        n.sameSpace !== false &&
         n.availableToAgent !== false &&
         n.state !== 'depleted' &&
         (n.reservedBy == null || n.reservedBy === agentId) &&
         typeof n.distance === 'number'
-    );
+      ) {
+        freeWalkable.push(n);
+      }
+    }
 
-    const held = freeNodes.find((n) => n.reservedBy === agentId);
+    const held = freeWalkable.find((n) => n.reservedBy === agentId);
     if (held) {
       return {
         kind: 'gather',
@@ -2982,14 +2852,145 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
         label: 'Pinned Gather (' + sourceId + ' @ held node ' + held.id + ')'
       };
     }
-    if (freeNodes.length > 0) {
-      freeNodes.sort((a, b) => a.distance - b.distance);
+
+    if (freeWalkable.length > 0) {
+      freeWalkable.sort((a, b) => a.distance - b.distance);
       return {
         kind: 'gather',
         sourceId,
-        nodeId: freeNodes[0].id,
-        label: 'Pinned Gather (' + sourceId + ' @ nearest node ' + freeNodes[0].id + ')'
+        nodeId: freeWalkable[0].id,
+        label:
+          'Pinned Gather (' +
+          sourceId +
+          ' @ nearest node ' +
+          freeWalkable[0].id +
+          ', dist ' +
+          Math.round(freeWalkable[0].distance) +
+          ')'
       };
+    }
+
+    // If availableNodeIds exists on the source in this district even if filtered out of resources slice, let City route to sourceId + first availableNodeId!
+    if (availIds.length > 0) {
+      const sameSpaceAvail = availIds.find((id) => !/-interior-/.test(id));
+      if (sameSpaceAvail) {
+        return {
+          kind: 'gather',
+          sourceId,
+          nodeId: sameSpaceAvail,
+          label: 'Pinned Gather (' + sourceId + ' @ ' + sameSpaceAvail + ')'
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl = 1) {
+  const cap = snapshot?.capabilities || {};
+  const areas = (Array.isArray(snapshot?.areas) ? snapshot.areas : []).filter((a) => a.sameSpace !== false);
+  const resources = (Array.isArray(snapshot?.resources) ? snapshot.resources : []).filter((r) => r.sameSpace !== false);
+  const agX = Number(snapshot?.agent?.position?.x ?? -999);
+  const agY = Number(snapshot?.agent?.position?.y ?? -999);
+
+  // 1. Check currently craftable recipes in `capabilities.recipes` matching `targetSkillId`!
+  const capRecipes = Array.isArray(cap.recipes) ? cap.recipes : Array.isArray(snapshot?.recipes) ? snapshot.recipes : [];
+  const matchingCraftable = capRecipes
+    .filter((r) => {
+      if (!r || r.failureReason) return false;
+      const sk = String(r.skill || r.skillId || '').toLowerCase();
+      const batchesAvail = Number(r.craftableBatches ?? 1);
+      if (batchesAvail <= 0) return false;
+      return sk ? sk === targetSkillId : scoreEntityForSkill(r, targetSkillId) >= 10;
+    })
+    .sort((a, b) => Number(b.requiredLevel || 1) - Number(a.requiredLevel || 1));
+
+  if (matchingCraftable.length > 0) {
+    const best = matchingCraftable[0];
+    const batches = Math.max(1, Math.min(10, Number(best.craftableBatches || 5)));
+    return {
+      kind: 'craft',
+      recipeId: String(best.recipeId || best.id),
+      batches,
+      quantity: batches,
+      label: 'Outdoor Craft ' + batches + 'x ' + (best.recipeId || best.id) + ' (' + targetSkillId + ' Lv.' + liveSkillLvl + ')'
+    };
+  }
+
+  // 2. Check if there is a specific workstation node inside `central-workshops` (e.g. stove / kitchen / forge / bench) in `/resources`!
+  const stationRe = SKILL_WORKSTATION_STATION_REGEX[targetSkillId] || /workshop|bench|station/i;
+  const stationNodes = resources
+    .filter(
+      (n) =>
+        (n.areaId === 'central-workshops' || stationRe.test((n.id || '') + ' ' + (n.kind || '') + ' ' + (n.name || ''))) &&
+        n.position?.x !== undefined &&
+        n.position?.y !== undefined
+    )
+    .map((n) => ({
+      n,
+      score:
+        (n.areaId === 'central-workshops' ? 30 : 0) +
+        (stationRe.test((n.id || '') + ' ' + (n.kind || '') + ' ' + (n.name || '')) ? 60 : 0),
+      dist: typeof n.distance === 'number' ? n.distance : Math.hypot(Number(n.position.x) - agX, Number(n.position.y) - agY)
+    }))
+    .sort((a, b) => b.score - a.score || a.dist - b.dist);
+
+  if (stationNodes.length > 0 && stationNodes[0].dist > 3) {
+    const st = stationNodes[0].n;
+    return {
+      kind: 'move_to',
+      destination: { x: Math.round(Number(st.position.x)), y: Math.round(Number(st.position.y)) },
+      label: 'Walk outdoors to ' + (st.name || st.id) + ' (' + st.position.x + ',' + st.position.y + ') in Central Workshops'
+    };
+  }
+
+  // 3. Otherwise walk directly to `central-workshops` anchor `(10, 37)` if not already standing there!
+  const centralWorkshopsArea =
+    areas.find((a) => a.id === 'central-workshops') ||
+    areas.find((a) => /central[-_\s]?workshops/i.test(String(a.id || a.name)));
+
+  const wsCoords = centralWorkshopsArea ? computeOutdoorAreaCoords(centralWorkshopsArea) : { x: 10, y: 37 };
+  const wsDist =
+    typeof centralWorkshopsArea?.distance === 'number'
+      ? centralWorkshopsArea.distance
+      : wsCoords
+        ? Math.hypot(wsCoords.x - agX, wsCoords.y - agY)
+        : 99;
+
+  if (wsCoords && wsDist > 5) {
+    return {
+      kind: 'move_to',
+      destination: wsCoords,
+      label: 'Walk outdoors to Central Workshops (' + wsCoords.x + ',' + wsCoords.y + ') for ' + targetSkillId
+    };
+  }
+
+  // 4. We ARE standing right at Central Workshops (`wsDist <= 5`) AND `matchingCraftable.length === 0`!
+  //    Why? Because DigiWonka needs Lv.1-6 raw ingredients (e.g. raw `fish` / `river_eel` from `canal_eddy` or `mushroom` from `central-farm`)!
+  //    Gather a fresh stack of raw ingredients outdoors right here in Central so Cooking recipes immediately light up!
+  if (targetSkillId === 'cooking') {
+    const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+    const rawFishCount = (bagMap.get('fish') || 0) + (bagMap.get('river_eel') || 0);
+    const rawMushroomCount = bagMap.get('mushroom') || 0;
+
+    if (rawFishCount < 10) {
+      const fishAct = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
+      if (fishAct) {
+        return {
+          ...fishAct,
+          label: 'Supply Lv.' + liveSkillLvl + ' Cooking: Catch raw fish/river_eel -> ' + fishAct.label
+        };
+      }
+    }
+    if (rawMushroomCount < 10) {
+      const farmAct = pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
+      if (farmAct) {
+        return {
+          ...farmAct,
+          label: 'Supply Lv.' + liveSkillLvl + ' Cooking: Harvest raw crops -> ' + farmAct.label
+        };
+      }
     }
   }
 
@@ -3114,7 +3115,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   const liveSkillLvl = liveSkillLevelMap.get(targetSkillId) || 1;
   const isOutdoorSkill = ALL_OUTDOOR_SKILLS.has(targetSkillId);
 
-  // STRICT ACTIVE-ACTION WAIT GUARD (Never overwrite an in-flight walk, travel, craft, or gather!)
+  // STRICT ACTIVE-ACTION WAIT GUARD (Never cancel/overwrite an in-progress walk, craft, or gather!)
   const ag = preSnap.agent || {};
   const activeAction = ag.activeAction || preSnap.activeWork || null;
   const status = String(ag.status || '').toLowerCase();
@@ -3181,7 +3182,6 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     return { ok: true, triggered: true, recoveryKind: 'eat', summary, scheduleRotated, scheduleNotification, activeScheduleStage, execution, snapshot: refreshed, brain: updatedBrain };
   }
 
-  // EXACT NAVIGATION OPTIONS FROM VERIFIED OBSERVER SCHEMA (`travelDistricts` & `enterableBuildings` & `exitBuilding`)
   const navRaw = preSnap.navigationOptions || {};
   const travelDistricts = Array.isArray(navRaw.travelDistricts)
     ? navRaw.travelDistricts
@@ -3205,9 +3205,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     };
   }
 
-  // 2. Central Workshops Skills (Cooking, Smithing, Engineering, Crafting, Chemistry):
-  //    `central` is directly in `travelDistricts` from EVERY outdoor district! Travel directly to `central`,
-  //    walk to outdoor Central Workshops, and craft!
+  // 2. Central Workshops Skills (Cooking, Smithing, Engineering, Crafting, Chemistry)
   if (!chosenAction && OUTDOOR_WORKSHOP_CRAFT_SKILLS.has(targetSkillId)) {
     if (curSpaceId !== 'central') {
       chosenAction = {
@@ -3220,8 +3218,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     }
   }
 
-  // 3. Outdoor Gathering Skills (Farming, Mining, Woodcutting, Fishing, Scavenging, Energy):
-  //    Pin nearest walkable free node in current district; if none here, travel to preferred district in `travelDistricts`!
+  // 3. Outdoor Gathering Skills (Farming, Mining, Woodcutting, Fishing, Scavenging, Energy)
   if (!chosenAction && OUTDOOR_NODE_GATHER_SKILLS.has(targetSkillId)) {
     chosenAction = pickPinnedOutdoorGatherNode(preSnap, targetSkillId, creds.agentId);
     if (!chosenAction) {
@@ -3271,13 +3268,13 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     summary = '[' + chosenAction.kind + '] ' + chosenAction.label;
   } else {
     summary =
-      'Outdoors in ' +
+      'Outdoors at ' +
       curSpaceId +
       ' (' +
       (ag?.position?.x ?? '--') +
       ',' +
       (ag?.position?.y ?? '--') +
-      ') — recipes available: ' +
+      ') — recipes ready: ' +
       (preSnap.recipes || []).length;
   }
 
