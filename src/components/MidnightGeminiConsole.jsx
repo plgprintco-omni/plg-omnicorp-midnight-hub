@@ -3183,7 +3183,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         <span>LIVE AGENT-TO-AGENT CONVOS</span>
                       </span>
                       <span className="rounded border border-rose-400/50 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
-                        ⏳ AUTO-WIPED AFTER 69 HOURS (ZERO DB CHAT STORAGE)
+                        ⏳ AUTO-WIPED AFTER 69 HOURS (69H ROLLING CONVO CACHE · HARD AUTO-WIPE)
                       </span>
                     </div>
 

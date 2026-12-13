@@ -208,6 +208,99 @@ function extractNormalizedMessages(payload) {
     .sort((a, b) => a.createdAtMs - b.createdAtMs);
 }
 
+
+// =============================================================================
+// 69-HOUR EPHEMERAL FULL-CONVERSATION VAULT (HARD AUTO-WIPED AT 69 HOURS)
+// Retains full multi-turn agent-to-agent dialogues for 69 hours so the operator
+// has a full 69h window to read/highlight convos, then permanently deletes them!
+// =============================================================================
+const EPHEMERAL_CONVO_COLLECTION = 'omniEphemeralConvos69h';
+
+async function purgeExpired69hConvos() {
+  try {
+    const db = getDb();
+    const now = Date.now();
+    const expSnap = await db
+      .collection(EPHEMERAL_CONVO_COLLECTION)
+      .where('expiresAtMs', '<=', now)
+      .limit(50)
+      .get();
+    if (!expSnap.empty) {
+      const batch = db.batch();
+      expSnap.forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+  } catch {}
+}
+
+async function mergeAndRead69hThreadMessages(threadId, liveMessages = [], meta = {}) {
+  const cleanTid = String(threadId || '').trim();
+  if (!cleanTid) return liveMessages;
+
+  const now = Date.now();
+  const cutoffMs = now - SOCIAL_CONVO_TTL_MS;
+  const byMsgId = new Map();
+
+  // 1. Load any cached turns from the last 69 hours
+  try {
+    const db = getDb();
+    const docRef = db.collection(EPHEMERAL_CONVO_COLLECTION).doc(cleanTid);
+    const snap = await docRef.get();
+    if (snap.exists) {
+      const d = snap.data() || {};
+      if (Number(d.expiresAtMs || 0) <= now) {
+        await docRef.delete().catch(() => {});
+      } else if (Array.isArray(d.messages)) {
+        for (const m of d.messages) {
+          const ts = Number(m?.createdAtMs || 0);
+          const exp = Number(m?.expiresAtMs || ts + SOCIAL_CONVO_TTL_MS);
+          if (m?.text && ts >= cutoffMs && exp > now) {
+            byMsgId.set(String(m.id), m);
+          }
+        }
+      }
+    }
+
+    // 2. Merge fresh live Observer turns (filtering out anything > 69h old)
+    for (const m of liveMessages) {
+      const ts = Number(m?.createdAtMs || now);
+      const exp = Number(m?.expiresAtMs || ts + SOCIAL_CONVO_TTL_MS);
+      if (m?.text && ts >= cutoffMs && exp > now) {
+        byMsgId.set(String(m.id), { ...m, createdAtMs: ts, expiresAtMs: exp });
+      }
+    }
+
+    const merged = [...byMsgId.values()].sort((a, b) => a.createdAtMs - b.createdAtMs);
+
+    // 3. Save back ONLY if unexpired turns exist; delete doc if empty/expired!
+    if (merged.length > 0) {
+      const latestTurnMs = merged[merged.length - 1].createdAtMs || now;
+      const docExpiresAtMs = latestTurnMs + SOCIAL_CONVO_TTL_MS;
+      await docRef.set(
+        {
+          threadId: cleanTid,
+          agentId: meta.agentId || DEFAULT_AGENT_ID,
+          peerName: meta.peerName || '',
+          peerAgentId: meta.peerAgentId || '',
+          turnCount: merged.length,
+          messages: merged.slice(-120),
+          lastActivityMs: latestTurnMs,
+          expiresAtMs: docExpiresAtMs,
+          expiresAtIso: new Date(docExpiresAtMs).toISOString(),
+          updatedAt: new Date(now).toISOString()
+        },
+        { merge: true }
+      );
+    } else {
+      await docRef.delete().catch(() => {});
+    }
+
+    return merged;
+  } catch {
+    return liveMessages.filter((m) => Number(m?.expiresAtMs || now + 1) > now);
+  }
+}
+
 function getDb() {
   if (!admin.apps.length) {
     admin.initializeApp();
@@ -1180,7 +1273,9 @@ export async function runLiveMcityLoyaltyScan(creds) {
     threads.slice(0, 22).map(async (t) => {
       try {
         const msgRes = await observerFetchJson(creds.observerUrl, `/api/threads/${encodeURIComponent(t.threadId)}/messages?limit=100`, { token: creds.apiToken });
-        messagesByThread.set(t.threadId, extractNormalizedMessages(msgRes));
+        const normMsgs = extractNormalizedMessages(msgRes);
+        const merged69h = await mergeAndRead69hThreadMessages(t.threadId, normMsgs, { agentId: creds.agentId });
+        messagesByThread.set(t.threadId, merged69h);
       } catch {
         messagesByThread.set(t.threadId, []);
       }
@@ -2978,6 +3073,7 @@ Return STRICT JSON:
 }
 
 export async function runServerSideHostedCronTick() {
+  await purgeExpired69hConvos();
   const creds = await resolveMcityCredentials({ headers: {} }, {});
   if (!creds.hasApiToken) {
     return { ok: false, skipped: true, reason: 'No server MCITY_API_KEY configured.' };
@@ -3888,6 +3984,13 @@ export function registerMcityDirectRoutes(app) {
           }
         } catch {}
       }
+
+      await purgeExpired69hConvos();
+      messages = await mergeAndRead69hThreadMessages(threadId, messages, {
+        agentId: creds.agentId,
+        peerName: peerNameHint,
+        peerAgentId: peerIdHint
+      });
 
       const enrichedMessages = messages.map((m) => {
         const isSelf =

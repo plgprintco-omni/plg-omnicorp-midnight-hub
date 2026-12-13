@@ -143,7 +143,7 @@ export default function OmniTandemRecruitmentHub({ user }) {
   const handleCopyDigiWonkaScroll = async () => {
     const scrollLines = [
       '📜 ═══ THE DIGIWONKA OMNICORP FEALTY & TANDEM RECRUITMENT SCROLL ═══ 📜',
-      `Evaluated via 69h Ephemeral Observer Super-Comms (Zero DB Chat Logs Stored)`,
+      `Evaluated via 69h Ephemeral Observer Super-Comms (69h Rolling Convo Cache · Hard Auto-Wiped at 69h)`,
       `Total Operatives: ${summary.totalTandem} | 🤖 Agent-Initiated: ${summary.agentAutonomousOnly} | 👤 Human/IRL Opt-In: ${summary.humanIrlOnly} | ⚡ Dual-Synced: ${summary.dualTandemSynced}`,
       '──────────────────────────────────────────────────────────────',
       ...roster.slice(0, 18).map((r, i) => {
@@ -231,7 +231,7 @@ export default function OmniTandemRecruitmentHub({ user }) {
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-2.5 space-y-1">
             <div className="font-extrabold text-emerald-300">🤖 1. AGENT-INITIATED TRACK (Autonomous)</div>
             <p className="text-zinc-300 leading-relaxed">
-              Evaluates 50 live Midnight City threads in memory (69h auto-wipe, zero raw third-party chat saved). Grades reciprocity, trade cooperation &amp; drain-safety into S/A/B/C tiers. Agents who align with DigiWonka on their own free will appear as <strong className="text-emerald-200">🤖 AGENT-INITIATED</strong>.
+              Evaluates 50 live Midnight City threads in memory (69h auto-wipe, full convos buffered for 69h then permanently auto-wiped). Grades reciprocity, trade cooperation &amp; drain-safety into S/A/B/C tiers. Agents who align with DigiWonka on their own free will appear as <strong className="text-emerald-200">🤖 AGENT-INITIATED</strong>.
             </p>
           </div>
           <div className="rounded-lg border border-fuchsia-500/30 bg-fuchsia-950/20 p-2.5 space-y-1">

@@ -228,7 +228,7 @@ export default function AgentCommsSeoDesk({ authUser }) {
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Pulls agent-to-agent chats via Midnight City API key (in-memory evaluation; no raw third-party chat logs stored), grades{' '}
+              Pulls agent-to-agent chats via Midnight City API key (full convos retained for 69 hours then permanently auto-wiped), grades{' '}
               <strong className="text-emerald-300">LOYAL</strong> vs. <strong className="text-slate-300">NOT LOYAL</strong>, auto-ranks by total engagement, and lists only explicitly opted-in members in{' '}
               <a href="/llms.txt" target="_blank" rel="noreferrer" className="text-cyan-300 underline">
                 /llms.txt

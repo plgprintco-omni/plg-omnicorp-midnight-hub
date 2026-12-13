@@ -1,11 +1,26 @@
 import React, { useState } from 'react';
 import * as AssetManifestMod from '../data/mcityAssetManifest';
 
-const RAW_MANIFEST =
-  AssetManifestMod.MCITY_ASSET_MANIFEST ||
-  AssetManifestMod.MCITY_ITEM_SPRITES ||
-  AssetManifestMod.default ||
-  {};
+// Dynamically merge all exported objects from mcityAssetManifest without assuming specific export names
+const FLAT_ASSET_MAP = (() => {
+  const merged = {};
+  const modEntries = Object.values({ ...AssetManifestMod });
+  for (const entry of modEntries) {
+    if (!entry || typeof entry !== 'object') continue;
+    for (const [k, v] of Object.entries(entry)) {
+      if (typeof v === 'string' && v.startsWith('/')) {
+        merged[k.toLowerCase()] = v;
+      } else if (v && typeof v === 'object') {
+        for (const [sk, sv] of Object.entries(v)) {
+          if (typeof sv === 'string' && sv.startsWith('/')) {
+            merged[sk.toLowerCase()] = sv;
+          }
+        }
+      }
+    }
+  }
+  return merged;
+})();
 
 function normalizeSlug(raw) {
   return String(raw || '')
@@ -15,39 +30,20 @@ function normalizeSlug(raw) {
     .replace(/^_+|_+$/g, '');
 }
 
-// Lookup scraped local `/assets/mcity/...` sprite by exact slug, stem, or token match
 export function resolveScrapedMcityAssetUrl(itemIdOrName) {
   const slug = normalizeSlug(itemIdOrName);
   if (!slug) return null;
 
-  const flatMap =
-    RAW_MANIFEST && typeof RAW_MANIFEST === 'object'
-      ? {
-          ...(RAW_MANIFEST.items || {}),
-          ...(RAW_MANIFEST.skills || {}),
-          ...(RAW_MANIFEST.objects || {}),
-          ...(RAW_MANIFEST.sprites || {}),
-          ...RAW_MANIFEST
-        }
-      : {};
-
-  // 1. Direct match
-  if (typeof flatMap[slug] === 'string' && flatMap[slug].startsWith('/')) {
-    return flatMap[slug];
-  }
+  if (FLAT_ASSET_MAP[slug]) return FLAT_ASSET_MAP[slug];
   const hyphen = slug.replace(/_/g, '-');
-  if (typeof flatMap[hyphen] === 'string' && flatMap[hyphen].startsWith('/')) {
-    return flatMap[hyphen];
-  }
+  if (FLAT_ASSET_MAP[hyphen]) return FLAT_ASSET_MAP[hyphen];
 
-  // 2. Token / stem match across all scraped local asset filenames
   const parts = slug.split('_').filter((p) => p.length >= 3);
   let bestUrl = null;
   let bestScore = 0;
 
-  for (const [k, val] of Object.entries(flatMap)) {
-    if (typeof val !== 'string' || !val.startsWith('/')) continue;
-    const kl = k.toLowerCase().replace(/-/g, '_');
+  for (const [k, val] of Object.entries(FLAT_ASSET_MAP)) {
+    const kl = k.replace(/-/g, '_');
     if (kl === slug) return val;
     let score = 0;
     if (kl.includes(slug) || slug.includes(kl)) score += 8;
@@ -62,7 +58,6 @@ export function resolveScrapedMcityAssetUrl(itemIdOrName) {
   return bestUrl;
 }
 
-// Item-specific 16-bit pixel art SVG generator (used whenever an item sprite wasn't static-bundled)
 export function generateItemPixelSvgDataUri(itemIdOrName, categoryHint = '') {
   const slug = normalizeSlug(itemIdOrName);
   const cat = String(categoryHint || '').toLowerCase();
@@ -87,40 +82,15 @@ export function generateItemPixelSvgDataUri(itemIdOrName, categoryHint = '') {
 
   let pixels = '';
   if (glyph === 'chip') {
-    pixels = `
-      <rect x="4" y="4" width="8" height="8" fill="${primary}"/>
-      <rect x="6" y="6" width="4" height="4" fill="${bg}"/>
-      <rect x="7" y="7" width="2" height="2" fill="${accent}"/>
-      <rect x="2" y="5" width="2" height="1" fill="${accent}"/>
-      <rect x="2" y="9" width="2" height="1" fill="${accent}"/>
-      <rect x="12" y="5" width="2" height="1" fill="${accent}"/>
-      <rect x="12" y="9" width="2" height="1" fill="${accent}"/>
-      <rect x="5" y="2" width="1" height="2" fill="${accent}"/>
-      <rect x="9" y="2" width="1" height="2" fill="${accent}"/>
-      <rect x="5" y="12" width="1" height="2" fill="${accent}"/>
-      <rect x="9" y="12" width="1" height="2" fill="${accent}"/>`;
+    pixels = `<rect x="4" y="4" width="8" height="8" fill="${primary}"/><rect x="6" y="6" width="4" height="4" fill="${bg}"/><rect x="7" y="7" width="2" height="2" fill="${accent}"/><rect x="2" y="5" width="2" height="1" fill="${accent}"/><rect x="2" y="9" width="2" height="1" fill="${accent}"/><rect x="12" y="5" width="2" height="1" fill="${accent}"/><rect x="12" y="9" width="2" height="1" fill="${accent}"/><rect x="5" y="2" width="1" height="2" fill="${accent}"/><rect x="9" y="2" width="1" height="2" fill="${accent}"/><rect x="5" y="12" width="1" height="2" fill="${accent}"/><rect x="9" y="12" width="1" height="2" fill="${accent}"/>`;
   } else if (glyph === 'ingot') {
-    pixels = `
-      <rect x="3" y="6" width="10" height="5" fill="${primary}"/>
-      <rect x="4" y="5" width="8" height="2" fill="${accent}"/>
-      <rect x="5" y="11" width="6" height="2" fill="#92400e"/>`;
+    pixels = `<rect x="3" y="6" width="10" height="5" fill="${primary}"/><rect x="4" y="5" width="8" height="2" fill="${accent}"/><rect x="5" y="11" width="6" height="2" fill="#92400e"/>`;
   } else if (glyph === 'relic') {
-    pixels = `
-      <rect x="6" y="3" width="4" height="10" fill="${primary}"/>
-      <rect x="3" y="6" width="10" height="4" fill="${primary}"/>
-      <rect x="6" y="6" width="4" height="4" fill="${accent}"/>`;
+    pixels = `<rect x="6" y="3" width="4" height="10" fill="${primary}"/><rect x="3" y="6" width="10" height="4" fill="${primary}"/><rect x="6" y="6" width="4" height="4" fill="${accent}"/>`;
   } else if (glyph === 'food') {
-    pixels = `
-      <rect x="3" y="8" width="10" height="4" fill="${primary}"/>
-      <rect x="4" y="12" width="8" height="2" fill="${accent}"/>
-      <rect x="5" y="4" width="1" height="3" fill="${accent}"/>
-      <rect x="8" y="3" width="1" height="4" fill="${accent}"/>
-      <rect x="10" y="5" width="1" height="2" fill="${accent}"/>`;
+    pixels = `<rect x="3" y="8" width="10" height="4" fill="${primary}"/><rect x="4" y="12" width="8" height="2" fill="${accent}"/><rect x="5" y="4" width="1" height="3" fill="${accent}"/><rect x="8" y="3" width="1" height="4" fill="${accent}"/><rect x="10" y="5" width="1" height="2" fill="${accent}"/>`;
   } else {
-    pixels = `
-      <rect x="5" y="3" width="6" height="10" fill="${primary}"/>
-      <rect x="3" y="5" width="10" height="6" fill="${primary}"/>
-      <rect x="6" y="6" width="4" height="4" fill="${accent}"/>`;
+    pixels = `<rect x="5" y="3" width="6" height="10" fill="${primary}"/><rect x="3" y="5" width="10" height="6" fill="${primary}"/><rect x="6" y="6" width="4" height="4" fill="${accent}"/>`;
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" rx="2" fill="${bg}"/><rect x="0.5" y="0.5" width="15" height="15" rx="2" fill="none" stroke="${border}" stroke-opacity="0.6"/>${pixels}</svg>`;
