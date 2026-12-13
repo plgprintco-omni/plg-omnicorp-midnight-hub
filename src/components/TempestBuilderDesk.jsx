@@ -1,253 +1,381 @@
-import TempestAutoDispatchControls from './TempestAutoDispatchControls';
 import React, { useState, useEffect, useCallback } from 'react';
+import TempestAutoDispatchControls from './TempestAutoDispatchControls';
 
-const WEBHOOK_URL = 'https://mc-omnihub.web.app/api/tempest/webhook';
-
-export default function TempestBuilderDesk({ authUser }) {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+export default function TempestBuilderDesk(props = {}) {
+  const user = props.user || null;
+  const [isOpen, setIsOpen] = useState(true);
   const [orders, setOrders] = useState([]);
-  const [owedCrystal, setOwedCrystal] = useState(0);
-  const [paidCrystal, setPaidCrystal] = useState(0);
-  const [toast, setToast] = useState('');
+  const [stats, setStats] = useState({
+    total: 0,
+    queued: 0,
+    crafting: 0,
+    delivered: 0,
+    paid: 0,
+    pendingPayoutCrystals: 0,
+    settledPayoutCrystals: 0
+  });
+  const [loading, setLoading] = useState(false);
+  const [syncNotice, setSyncNotice] = useState('');
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [copiedOfferId, setCopiedOfferId] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newItem, setNewItem] = useState('power_cell');
+  const [newQty, setNewQty] = useState(1);
+  const [newBuyer, setNewBuyer] = useState('Rimuru');
+  const [newGross, setNewGross] = useState(200);
 
-  const isFounder =
-    authUser?.email && authUser.email.toLowerCase() === 'plgprintco@gmail.com';
+  const webhookUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/tempest/webhook`
+      : 'https://mc-omnihub.web.app/api/tempest/webhook';
 
-  const loadDispatches = useCallback(async () => {
-    if (!authUser || !isFounder) return;
-    setLoading(true);
-    try {
-      const token = await authUser.getIdToken();
-      const res = await fetch('/api/tempest/orders', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (data.ok) {
-        setOrders(data.orders || []);
-        setOwedCrystal(data.owedCrystal || 0);
-        setPaidCrystal(data.paidCrystal || 0);
-      }
-    } catch (err) {
-      setToast(`Sync note: ${err.message}`);
-    } finally {
-      setLoading(false);
+  const getHeaders = useCallback(async () => {
+    const h = { 'Content-Type': 'application/json' };
+    if (user && typeof user.getIdToken === 'function') {
+      try {
+        const tok = await user.getIdToken();
+        if (tok) h.Authorization = `Bearer ${tok}`;
+      } catch {}
     }
-  }, [authUser, isFounder]);
+    return h;
+  }, [user]);
+
+  const fetchTempestOrders = useCallback(
+    async (scanThreads = false) => {
+      setLoading(true);
+      try {
+        const headers = await getHeaders();
+        const url = scanThreads
+          ? '/api/mcity/tempest-orders?syncThreads=1'
+          : '/api/mcity/tempest-orders';
+        const res = await fetch(url, { headers });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          setOrders(Array.isArray(data.orders) ? data.orders : []);
+          if (data.stats) setStats(data.stats);
+          if (scanThreads) {
+            setSyncNotice(
+              `✓ Synced ${(data.orders || []).length} orders across all Tempest ledgers & Rimuru agent threads (${new Date().toLocaleTimeString()}).`
+            );
+          }
+        }
+      } catch (err) {
+        setSyncNotice(`Sync warning: ${err.message}`);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [getHeaders]
+  );
 
   useEffect(() => {
-    if (open && isFounder) {
-      loadDispatches();
-    }
-  }, [open, isFounder, loadDispatches]);
+    fetchTempestOrders(true);
+    const iv = setInterval(() => fetchTempestOrders(false), 25000);
+    const onStep = () => fetchTempestOrders(false);
+    window.addEventListener('omni:tempest-step-result', onStep);
+    return () => {
+      clearInterval(iv);
+      window.removeEventListener('omni:tempest-step-result', onStep);
+    };
+  }, [fetchTempestOrders]);
 
-  const updateOrderStatus = async (orderId, status) => {
-    if (!authUser) return;
+  const handlePatchStatus = async (orderObj, nextStatus) => {
     try {
-      const token = await authUser.getIdToken();
-      const res = await fetch('/api/tempest/orders/status', {
+      const headers = await getHeaders();
+      const res = await fetch('/api/mcity/tempest-orders/upsert', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ orderId, status }),
+        headers,
+        body: JSON.stringify({
+          ...orderObj,
+          orderId: orderObj.orderId || orderObj.id,
+          status: nextStatus
+        })
       });
       const data = await res.json();
-      if (data.ok) {
-        setToast(`Order ${orderId} -> ${status}`);
-        loadDispatches();
+      if (res.ok && data.ok) {
+        setOrders(data.orders || []);
+        if (data.stats) setStats(data.stats);
       }
-    } catch (err) {
-      setToast(`Status update error: ${err.message}`);
-    }
+    } catch {}
   };
 
-  const copyText = (txt, label) => {
-    navigator.clipboard.writeText(txt);
-    setToast(`Copied ${label}!`);
-    setTimeout(() => setToast(''), 3000);
+  const handleCreateManualOrder = async (e) => {
+    e.preventDefault();
+    try {
+      const headers = await getHeaders();
+      const res = await fetch('/api/mcity/tempest-orders/upsert', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          orderId: `tf-${Date.now().toString(36)}`,
+          itemId: newItem.trim().toLowerCase().replace(/\s+/g, '_'),
+          quantity: Math.max(1, Number(newQty) || 1),
+          deliverTo: newBuyer.trim() || 'Rimuru',
+          grossCrystals: Math.max(2, Number(newGross) || 200),
+          status: 'queued'
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setOrders(data.orders || []);
+        if (data.stats) setStats(data.stats);
+        setShowAddForm(false);
+        setSyncNotice(`✓ Logged new Tempest order for ${newQty}x ${newItem}!`);
+      }
+    } catch (err) {
+      setSyncNotice(`Error adding order: ${err.message}`);
+    }
   };
 
   return (
-    <div className="max-w-7xl w-full mx-auto px-4 mt-3">
-      <div className="rounded-xl border border-cyan-500/35 bg-slate-950/85 backdrop-blur-md p-3.5 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-xs font-bold tracking-wider uppercase text-cyan-300">
-                TEMPEST FEDERATION 90% BUILDER DISPATCH DESK
+    <section className="my-5 rounded-2xl border border-cyan-500/35 bg-[#060a14] p-4 text-zinc-100 font-mono shadow-[0_0_35px_rgba(34,211,238,0.1)]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+              ⚡ TEMPEST FEDERATION 90% BUILDER DISPATCH DESK
+            </span>
+            <span className="rounded border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+              DigiWonka Registered • Live Auto-Sync ({orders.length} Orders)
+            </span>
+            {stats.pendingPayoutCrystals > 0 && (
+              <span className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                Owed Share: {stats.pendingPayoutCrystals.toLocaleString()}c
               </span>
-              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                DigiWonka Registered • Manual Escrow Gate
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Receives build-to-order JSON dispatches from{' '}
-              <a
-                href="https://tempest-federation-shop.netlify.app"
-                target="_blank"
-                rel="noreferrer"
-                className="text-cyan-400 underline hover:text-cyan-300"
-              >
-                Tempest Federation Shop
-              </a>{' '}
-              (90% net after 3% City fee • Weekly / 5,000c settlement • Never auto-sends unapproved 2c offers).
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => copyText(WEBHOOK_URL, 'Tempest Builder Webhook URL')}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:border-cyan-400"
-            >
-              Copy Webhook URL
-            </button>
-            <button
-              type="button"
-              onClick={() => setOpen((prev) => !prev)}
-              className="rounded-lg bg-cyan-500/20 border border-cyan-400/50 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30"
-            >
-              {open ? 'Hide Builder Desk ▲' : `Open Builder Desk (${orders.length}) ▼`}
-            </button>
-          </div>
-        </div>
-
-        {toast && (
-          <div className="mt-2 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-3 py-1.5 text-xs text-cyan-200">
-            {toast}
-          </div>
-        )}
-
-        {open && (
-          <div className="mt-3 pt-3 border-t border-slate-800 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
-                <div className="text-slate-400">Active Builder Webhook</div>
-                <div className="font-mono text-[11px] text-cyan-300 break-all mt-0.5">
-                  {WEBHOOK_URL}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
-                <div className="text-slate-400">Pending 90% Builder Share (Toward 5,000c)</div>
-                <div className="text-base font-bold text-amber-300 mt-0.5">
-                  {owedCrystal.toLocaleString()} Crystal
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 flex items-center justify-between">
-                <div>
-                  <div className="text-slate-400">Settled Federation Payouts</div>
-                  <div className="text-base font-bold text-emerald-300 mt-0.5">
-                    {paidCrystal.toLocaleString()} Crystal
-                  </div>
-                </div>
-                {isFounder && (
-                  <button
-                    type="button"
-                    onClick={loadDispatches}
-                    disabled={loading}
-                    className="rounded border border-cyan-500/40 bg-cyan-950/40 px-2.5 py-1 text-xs text-cyan-200 hover:bg-cyan-900/50"
-                  >
-                    {loading ? 'Syncing...' : 'Refresh Queue'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!isFounder ? (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400">
-                Sign in as PLG OMNIcorp Treasury Founder (`DigiWonka`) to view and approve incoming Tempest Federation build dispatches.
-              </div>
-            ) : orders.length === 0 ? (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-300">
-                No queued Tempest build dispatches yet. Webhook is live and listening for{' '}
-                <code className="text-cyan-300">type=&quot;build_order&quot;</code> POSTs!
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {orders.map((o) => {
-                  const craftPrompt = `Craft ${o.qty} ${o.itemId}.`;
-                  const handoffPrompt = `Send a named trade offer to ${o.deliverToAgent} offering ${o.qty} ${o.itemId} for 2 crystal.`;
-                  return (
-                    <div
-                      key={o.orderId}
-                      className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 text-xs space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="font-semibold text-slate-100">
-                          <span className="text-cyan-300">{o.itemId}</span> × {o.qty}{' '}
-                          <span className="text-slate-400 font-normal">
-                            (Order #{o.orderId})
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-emerald-300 font-bold">
-                            Your 90% Share: {Number(o.yourShareCrystal || 0).toLocaleString()}c
-                          </span>
-                          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-amber-300">
-                            {o.status}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="text-slate-400">
-                        Deliver to Federation Agent:{' '}
-                        <strong className="text-slate-200">{o.deliverToAgent}</strong>{' '}
-                        {!o.knownDeliveryAgent && (
-                          <span className="text-rose-400 font-semibold">
-                            (Warning: Unrecognized delivery callsign — verify with blackwolfx before sending 2c offer!)
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => copyText(craftPrompt, 'DigiWonka Craft Prompt')}
-                          className="rounded border border-cyan-500/40 bg-cyan-950/30 px-2.5 py-1 text-cyan-200 hover:bg-cyan-900/40"
-                        >
-                          1. Copy Craft Prompt
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyText(handoffPrompt, 'Named 2c Delivery Prompt')}
-                          className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2.5 py-1 text-emerald-200 hover:bg-emerald-900/40"
-                        >
-                          2. Copy Named 2c Delivery Offer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateOrderStatus(o.orderId, 'CRAFTING')}
-                          className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200"
-                        >
-                          Mark Crafting
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateOrderStatus(o.orderId, 'DELIVERED_AWAITING_PAYOUT')}
-                          className="rounded border border-amber-500/40 bg-amber-950/30 px-2 py-1 text-amber-200"
-                        >
-                          Mark Delivered (Owed)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateOrderStatus(o.orderId, 'PAID_SETTLED')}
-                          className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-emerald-200"
-                        >
-                          Mark Paid
-                        </button>
-                      </div>
-                    <TempestAutoDispatchControls order={o}  onOrderPatched={() => {}} />
-                    </div>
-                  );
-                })}
-              </div>
             )}
           </div>
-        )}
+          <p className="mt-1 text-[11px] text-zinc-400">
+            Syncs dispatches from{' '}
+            <a
+              href="https://tempest-federation-shop.netlify.app"
+              target="_blank"
+              rel="noreferrer"
+              className="text-cyan-300 underline hover:text-white"
+            >
+              Tempest Federation Shop
+            </a>{' '}
+            + Rimuru in-game order threads (90% net after 3% City fee • Weekly / 5,000c settlement).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => fetchTempestOrders(true)}
+            disabled={loading}
+            className="rounded-lg border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/35 transition disabled:opacity-50"
+          >
+            {loading ? '🔄 SYNCING...' : '🔄 Sync Orders & Rimuru Threads'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/30"
+          >
+            + Log Order
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(webhookUrl);
+                setCopiedWebhook(true);
+                setTimeout(() => setCopiedWebhook(false), 2200);
+              } catch {}
+            }}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-cyan-400"
+          >
+            {copiedWebhook ? '✓ Copied URL' : 'Copy Webhook URL'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsOpen((v) => !v)}
+            className="rounded-lg border border-cyan-500/40 bg-cyan-950/30 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200"
+          >
+            {isOpen ? `Hide Desk (${orders.length}) ▲` : `Open Builder Desk (${orders.length}) ▼`}
+          </button>
+        </div>
       </div>
-    </div>
+
+      {syncNotice && (
+        <div className="mt-2.5 rounded-lg border border-cyan-500/30 bg-cyan-950/25 px-3 py-1.5 text-[11px] text-cyan-200 flex items-center justify-between">
+          <span>{syncNotice}</span>
+          <button type="button" onClick={() => setSyncNotice('')} className="text-zinc-400 hover:text-white">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {showAddForm && (
+        <form
+          onSubmit={handleCreateManualOrder}
+          className="mt-3 rounded-xl border border-fuchsia-500/35 bg-zinc-950 p-3 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
+        >
+          <input
+            type="text"
+            value={newItem}
+            onChange={(e) => setNewItem(e.target.value)}
+            placeholder="item_id (e.g. power_cell)"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+          />
+          <input
+            type="number"
+            min="1"
+            value={newQty}
+            onChange={(e) => setNewQty(Number(e.target.value))}
+            placeholder="Qty"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+          />
+          <input
+            type="text"
+            value={newBuyer}
+            onChange={(e) => setNewBuyer(e.target.value)}
+            placeholder="Deliver to (Rimuru)"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+          />
+          <input
+            type="number"
+            min="2"
+            value={newGross}
+            onChange={(e) => setNewGross(Number(e.target.value))}
+            placeholder="Shop Gross Crystals"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+          />
+          <button
+            type="submit"
+            className="rounded-lg border border-emerald-400 bg-emerald-500/25 px-3 py-1.5 font-bold text-emerald-100 hover:bg-emerald-500/40"
+          >
+            Save to Queue ↵
+          </button>
+        </form>
+      )}
+
+      {isOpen && (
+        <div className="mt-3 space-y-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-xl border border-zinc-800 bg-zinc-950/85 p-2.5 text-center text-[11px]">
+            <div>
+              <div className="text-[10px] text-zinc-500">QUEUED</div>
+              <div className="font-bold text-amber-300">{stats.queued}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">CRAFTING</div>
+              <div className="font-bold text-cyan-300">{stats.crafting}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">DELIVERED</div>
+              <div className="font-bold text-emerald-300">{stats.delivered}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">OWED 90%</div>
+              <div className="font-bold text-amber-200">{stats.pendingPayoutCrystals.toLocaleString()}c</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-500">SETTLED</div>
+              <div className="font-bold text-emerald-400">{stats.settledPayoutCrystals.toLocaleString()}c</div>
+            </div>
+          </div>
+
+          {orders.length === 0 ? (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/75 p-4 text-center text-xs text-zinc-400">
+              No active dispatches in queue yet — click{' '}
+              <strong className="text-emerald-300">🔄 Sync Orders &amp; Rimuru Threads</strong> to scan in-game dispatches or{' '}
+              <strong className="text-fuchsia-300">+ Log Order</strong> to queue a manual build.
+            </div>
+          ) : (
+            orders.map((ord) => {
+              const oid = ord.orderId || ord.id;
+              const cliCmd = `node scripts/mcity-control.mjs offer-trade ${ord.itemId} ${ord.quantity} crystal 2 --taker ${ord.deliverTo || 'Rimuru'}`;
+              return (
+                <div
+                  key={oid}
+                  className="rounded-xl border border-zinc-800 bg-zinc-950/95 p-3 space-y-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-extrabold text-white">
+                        {ord.itemName || ord.itemId} × {ord.quantity}
+                      </span>
+                      <span className="ml-2 text-[10px] text-zinc-400">
+                        (Order #{oid} · Deliver to{' '}
+                        <strong className="text-cyan-300">{ord.deliverTo || 'Rimuru'}</strong>)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-emerald-300">
+                        90% Share: +{Number(ord.builderShare || 0).toLocaleString()}c
+                      </span>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                          ord.status === 'paid'
+                            ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
+                            : ord.status === 'delivered'
+                              ? 'bg-amber-500/25 text-amber-200 border border-amber-400/60'
+                              : ord.status === 'crafting'
+                                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
+                                : 'bg-zinc-800 text-zinc-300'
+                        }`}
+                      >
+                        {ord.status}
+                      </span>
+                    </div>
+                  </div>
+
+                  {ord.notes && (
+                    <div className="text-[11px] text-zinc-400 truncate">Note: {ord.notes}</div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(cliCmd);
+                          setCopiedOfferId(oid);
+                          setTimeout(() => setCopiedOfferId(''), 2000);
+                        } catch {}
+                      }}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-200 hover:border-cyan-400"
+                    >
+                      {copiedOfferId === oid ? '✓ Copied 2c CLI' : 'Copy Named 2c Delivery Offer'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePatchStatus(ord, 'crafting')}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-cyan-200 hover:border-cyan-400"
+                    >
+                      Mark Crafting
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePatchStatus(ord, 'delivered')}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-amber-200 hover:border-amber-400"
+                    >
+                      Mark Delivered
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePatchStatus(ord, 'paid')}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-emerald-200 hover:border-emerald-400"
+                    >
+                      Mark Paid
+                    </button>
+                  </div>
+
+                  <TempestAutoDispatchControls
+                    order={ord}
+                    user={user}
+                    onOrderPatched={() => fetchTempestOrders(false)}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </section>
   );
 }

@@ -292,6 +292,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [socialHighlights, setSocialHighlights] = useState(() => loadPrunedSocialHighlights());
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
   const [threadMessages, setThreadMessages] = useState([]);
+  const [selectedPeerPresence, setSelectedPeerPresence] = useState(null);
+  const [socialActionNotice, setSocialActionNotice] = useState(null);
   const [loadingThread, setLoadingThread] = useState(false);
   const [autoRespondingThread, setAutoRespondingThread] = useState(false);
   const [chatTargetAgentId, setChatTargetAgentId] = useState('');
@@ -1675,6 +1677,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Could not load thread');
       setThreadMessages(data.messages || []);
+      setSelectedPeerPresence(data.peerLivePresence || null);
     } catch (err) {
       setThreadMessages([{ id: 'err', text: `Failed to load transcript: ${err.message}` }]);
     } finally {
@@ -1699,6 +1702,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Auto-respond failed');
+      setSocialActionNotice({
+        tone: data.firstStepExecution?.ok ? 'emerald' : 'amber',
+        text: data.firstStepExecution?.ok
+          ? `✓ Sent live in-world reply to ${selectedThread.counterpartName}: "${data.replyText}"`
+          : `🤖 Drafted for ${selectedThread.counterpartName} (${data.peerInSameRoom ? 'in room' : 'currently in another space'}): "${data.replyText}"`
+      });
 
       appendChatMessage({
         id: `ar-${Date.now()}`,
@@ -1750,10 +1759,16 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             };
       const out = await handleExecuteCityAction(actionPayload);
       if (out?.ok) {
+        setSocialActionNotice({
+          tone: 'emerald',
+          text: `✓ Sent [${actionPayload.kind.toUpperCase()}] in Midnight City: "${trimmed}"`
+        });
         setChatText('');
-        if (selectedThread) openThreadTranscript(selectedThread);
+        if (selectedThread) setTimeout(() => openThreadTranscript(selectedThread), 900);
       }
-    } catch {}
+    } catch (chatErr) {
+      setSocialActionNotice({ tone: 'rose', text: `✗ ${chatErr.message}` });
+    }
     setSendingCityChat(false);
   };
 
@@ -2826,7 +2841,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               </button>
               <button
                 type="button"
-                onClick={() => setRightPaneTab('chat')}
+                onClick={() => {
+                  setRightPaneTab('chat');
+                  if (!selectedThread && Array.isArray(snapshot?.threads) && snapshot.threads.length > 0) {
+                    openThreadTranscript(snapshot.threads[0]);
+                  }
+                }}
                 className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
                   rightPaneTab === 'chat'
                     ? 'border-amber-400 text-amber-300 bg-amber-500/10'

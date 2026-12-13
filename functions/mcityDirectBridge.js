@@ -1445,6 +1445,60 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
     } catch {}
   }
 
+  // AUTO-APPROACH PEER FOR SPEAK: If peer is in the same space but out of range, walk to them first!
+  if (kind === 'speak' && rawAction.targetAgentId) {
+    try {
+      const agentsInWorld = await observerFetchJson(
+        creds.observerUrl,
+        `/api/skill/agents/${encId}/agents`,
+        { token: leaseToken }
+      ).catch(() => ({ agents: [] }));
+      const peerObj = (agentsInWorld?.agents || []).find(
+        (a) =>
+          a?.id === rawAction.targetAgentId ||
+          String(a?.name || '').toLowerCase() === String(rawAction.targetAgentId).toLowerCase()
+      );
+      if (peerObj) {
+        rawAction = { ...rawAction, targetAgentId: peerObj.id };
+        if (peerObj.isOnSameMap && !peerObj.canSpeak && peerObj.position?.x !== undefined) {
+          if (preState.isWorking) {
+            await observerFetchJson(creds.observerUrl, '/api/actions', {
+              method: 'POST',
+              token: leaseToken,
+              body: { kind: 'stop_job', agentId: creds.agentId }
+            }).catch(() => {});
+            prerequisiteStepsRun.push('stop_job');
+            await new Promise((r) => setTimeout(r, 800));
+          }
+          await observerFetchJson(creds.observerUrl, '/api/actions', {
+            method: 'POST',
+            token: leaseToken,
+            body: {
+              kind: 'move_to',
+              agentId: creds.agentId,
+              destination: {
+                x: Math.max(1, Math.round(Number(peerObj.position.x))),
+                y: Math.max(1, Math.round(Number(peerObj.position.y)))
+              }
+            }
+          }).catch(() => {});
+          prerequisiteStepsRun.push(`move_to_peer(${peerObj.name})`);
+          await new Promise((r) => setTimeout(r, 1400));
+          preState = await readQuickAgentContext(creds.observerUrl, encId, leaseToken);
+        } else if (peerObj.isOnSameMap === false) {
+          const peerSpace = peerObj?.position?.spaceId || 'another space';
+          throw new Error(
+            `Peer "${peerObj.name}" (${peerObj.id}) is currently in "${peerSpace}" while DigiWonka is in "${preState.spaceId}". In Midnight City, 1-on-1 speak requires being in the same room — click "🤖 AI REPLY & FULFILL" or travel to "${peerSpace}" first!`
+          );
+        }
+      }
+    } catch (speakPrepErr) {
+      if (/currently in "/.test(String(speakPrepErr?.message || ''))) {
+        throw speakPrepErr;
+      }
+    }
+  }
+
   const candidates = buildActionCandidatePayloads(creds.agentId, rawAction, preState);
   let submitResult = null;
   try {
@@ -2329,27 +2383,429 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
+  // UNIFIED TEMPEST FEDERATION ORDER FEED + LIVE OBSERVER THREAD/OFFER AUTO-DISCOVERY
+  const TEMPEST_COLLECTIONS = [
+    'tempest_orders',
+    'tempestBuilderOrders',
+    'tempestDispatches',
+    'tempestOrders',
+    'omni_tempest_orders',
+    'builderQueue'
+  ];
+
+  async function collectUnifiedTempestOrders(creds, { syncFromThreads = false } = {}) {
+    const db = getDb();
+    const byId = new Map();
+
+    for (const colName of TEMPEST_COLLECTIONS) {
+      try {
+        const snap = await db.collection(colName).limit(50).get();
+        snap.forEach((doc) => {
+          const d = doc.data() || {};
+          const oid = String(d.orderId || d.id || doc.id).trim();
+          if (!oid) return;
+          const normItem = String(d.itemId || d.item || d.productId || 'cinder_decoder')
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, '_');
+          const qty = Math.max(1, Math.round(Number(d.quantity ?? d.qty ?? 1)));
+          const grossPrice = Number(d.grossCrystals ?? d.totalPrice ?? d.price ?? 900);
+          const netAfterFee = Math.floor(grossPrice * 0.97);
+          const builderShare = Number(
+            d.builderShare ?? d.yourShare ?? d.payoutCrystals ?? Math.floor(netAfterFee * 0.9)
+          );
+
+          const prev = byId.get(oid) || {};
+          byId.set(oid, {
+            ...prev,
+            ...d,
+            id: oid,
+            orderId: oid,
+            itemId: normItem,
+            itemName: d.itemName || formatPrettyItemName(normItem),
+            quantity: qty,
+            deliverTo: d.deliverTo || d.federationAgent || d.buyerAgent || 'Rimuru',
+            customerName: d.customerName || d.buyer || d.requester || 'Federation Client',
+            grossCrystals: grossPrice,
+            builderShare,
+            status: String(d.status || prev.status || 'queued').toLowerCase(),
+            sourceCollection: colName,
+            createdAt: d.createdAt || d.dispatchedAt || d.updatedAt || new Date().toISOString(),
+            updatedAt: d.updatedAt || d.createdAt || new Date().toISOString()
+          });
+        });
+      } catch {}
+    }
+
+    // Optionally scan DigiWonka's live threads & open 2c offers with Rimuru / Tempest peers so missed dispatches auto-populate!
+    if (syncFromThreads && creds.hasApiToken) {
+      try {
+        const snapshot = await fetchLiveAgentSnapshot(creds);
+        for (const t of snapshot.threads || []) {
+          const peerName = String(t.counterpartName || '');
+          const preview = String(t.latestMessagePreview || '');
+          const isTempestPeer = /rimuru|tempest|blackwolf|veldora|shuna|benimaru|diablo/i.test(
+            peerName + ' ' + preview
+          );
+          if (!isTempestPeer) continue;
+
+          // Pull thread messages to parse any item x qty order requests!
+          const tRes = await observerFetchJson(
+            creds.observerUrl,
+            `/api/threads/${encodeURIComponent(t.threadId)}/messages?limit=40`,
+            { token: creds.apiToken }
+          ).catch(() => ({ messages: [] }));
+          const msgs = extractNormalizedMessages(tRes);
+          const fullText = [preview, ...msgs.map((m) => m.text)].join('\n');
+
+          // Match patterns like "1x cinder_decoder", "order #abc", "100 copper_bolt", "power_cell x 5"
+          const orderIdMatch = fullText.match(/order\s*#?([a-zA-Z0-9_-]{4,36})/i);
+          const itemMatch =
+            fullText.match(/(\d+)\s*x?\s*([a-z]+_[a-z0-9_]+)/i) ||
+            fullText.match(/([a-z]+_[a-z0-9_]+)\s*[x×]\s*(\d+)/i);
+
+          if (itemMatch || /order|dispatch|build|craft|deliver/i.test(fullText)) {
+            const parsedQty = itemMatch
+              ? Number(/^\d+$/.test(itemMatch[1]) ? itemMatch[1] : itemMatch[2]) || 1
+              : 1;
+            const parsedItem = itemMatch
+              ? String(/^\d+$/.test(itemMatch[1]) ? itemMatch[2] : itemMatch[1]).toLowerCase()
+              : 'cinder_decoder';
+            const synthId = orderIdMatch
+              ? orderIdMatch[1]
+              : `thread-${String(t.threadId).slice(0, 12)}`;
+
+            if (!byId.has(synthId)) {
+              const discovered = {
+                id: synthId,
+                orderId: synthId,
+                itemId: parsedItem,
+                itemName: formatPrettyItemName(parsedItem),
+                quantity: parsedQty,
+                deliverTo: peerName || 'Rimuru',
+                buyerAgentId: t.counterpartAgentId || '',
+                builderShare: parsedItem === 'cinder_decoder' ? 786 : Math.max(18, parsedQty * 16),
+                status: 'queued',
+                notes: preview.slice(0, 180),
+                sourceCollection: 'live_agent_thread',
+                createdAt: t.threadLastMessageAt || new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+              };
+              byId.set(synthId, discovered);
+              await db
+                .collection('tempest_orders')
+                .doc(synthId)
+                .set(discovered, { merge: true })
+                .catch(() => {});
+            }
+          }
+        }
+      } catch {}
+    }
+
+    const orders = [...byId.values()].sort((a, b) =>
+      String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
+    );
+
+    const stats = {
+      total: orders.length,
+      queued: orders.filter((o) => o.status === 'queued' || o.status === 'pending').length,
+      crafting: orders.filter((o) => o.status === 'crafting').length,
+      delivered: orders.filter((o) => o.status === 'delivered' || o.status.includes('awaiting')).length,
+      paid: orders.filter((o) => o.status === 'paid' || o.status === 'settled').length,
+      pendingPayoutCrystals: orders
+        .filter((o) => o.status !== 'paid' && o.status !== 'settled' && o.status !== 'cancelled')
+        .reduce((acc, o) => acc + Number(o.builderShare || 0), 0),
+      settledPayoutCrystals: orders
+        .filter((o) => o.status === 'paid' || o.status === 'settled')
+        .reduce((acc, o) => acc + Number(o.builderShare || 0), 0)
+    };
+
+    return { orders, stats };
+  }
+
+  app.get('/api/mcity/tempest-orders', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const syncFromThreads = req.query?.syncThreads === '1';
+      const data = await collectUnifiedTempestOrders(creds, { syncFromThreads });
+      res.json({ ok: true, syncedAt: new Date().toISOString(), ...data });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/tempest-orders/upsert', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const body = req.body || {};
+      const orderId = String(body.orderId || body.id || `ord-${Date.now().toString(36)}`).trim();
+      const itemId = String(body.itemId || body.item || 'copper_wire')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '_');
+      const quantity = Math.max(1, Math.round(Number(body.quantity ?? body.qty ?? 1)));
+      const grossCrystals = Math.max(2, Math.round(Number(body.grossCrystals ?? body.price ?? quantity * 20)));
+      const builderShare = Math.max(
+        1,
+        Math.round(Number(body.builderShare ?? Math.floor(Math.floor(grossCrystals * 0.97) * 0.9)))
+      );
+      const record = {
+        id: orderId,
+        orderId,
+        itemId,
+        itemName: body.itemName || formatPrettyItemName(itemId),
+        quantity,
+        deliverTo: String(body.deliverTo || 'Rimuru').trim(),
+        customerName: String(body.customerName || 'Tempest Shop Order').trim(),
+        grossCrystals,
+        builderShare,
+        status: String(body.status || 'queued').toLowerCase(),
+        updatedAt: new Date().toISOString(),
+        ...(body.createdAt ? { createdAt: body.createdAt } : { createdAt: new Date().toISOString() })
+      };
+
+      const db = getDb();
+      await Promise.all([
+        db.collection('tempest_orders').doc(orderId).set(record, { merge: true }),
+        db.collection('tempestBuilderOrders').doc(orderId).set(record, { merge: true })
+      ]);
+
+      const data = await collectUnifiedTempestOrders(creds, { syncFromThreads: false });
+      res.json({ ok: true, order: record, ...data });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/tempest-auto-step', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const stepMode = String(req.body?.stepMode || '').trim();
+      const orderId = String(req.body?.orderId || '').trim();
+      const itemId = String(req.body?.itemId || 'cinder_decoder').trim().toLowerCase();
+      const quantity = Math.max(1, Math.floor(Number(req.body?.quantity || 1)));
+      const buyerNameOrId = String(req.body?.deliverTo || 'Rimuru').trim();
+      const expectedShareCrystals = Number(req.body?.builderShare || 786);
+      const forceConfirmPaid = Boolean(req.body?.forceConfirmPaid);
+
+      const lease = await ensureActiveObserverSession(creds).catch(() => null);
+      const snapshot = await fetchLiveAgentSnapshot(creds);
+      const encId = encodeURIComponent(creds.agentId);
+
+      let resolvedBuyerId = buyerNameOrId.startsWith('user-agent-') ? buyerNameOrId : '';
+      let resolvedBuyerDisplay = buyerNameOrId;
+
+      if (!resolvedBuyerId && lease?.token) {
+        try {
+          const dir = await observerFetchJson(creds.observerUrl, `/api/skill/agents/${encId}/agents`, {
+            token: lease.token
+          });
+          const all = Array.isArray(dir?.agents) ? dir.agents : [];
+          const hit =
+            all.find((a) => String(a?.name || '').toLowerCase() === buyerNameOrId.toLowerCase()) ||
+            all.find((a) => String(a?.name || '').toLowerCase().includes(buyerNameOrId.toLowerCase()));
+          if (hit?.id) {
+            resolvedBuyerId = hit.id;
+            resolvedBuyerDisplay = `${hit.name} (${hit.id})`;
+          }
+        } catch {}
+      }
+
+      if (!resolvedBuyerId) {
+        const tHit = (snapshot.threads || []).find((t) =>
+          String(t.counterpartName || '').toLowerCase().includes(buyerNameOrId.toLowerCase())
+        );
+        if (tHit?.counterpartAgentId) {
+          resolvedBuyerId = tHit.counterpartAgentId;
+          resolvedBuyerDisplay = `${tHit.counterpartName} (${tHit.counterpartAgentId})`;
+        }
+      }
+
+      async function patchAllTempestOrderCollections(patchFields) {
+        if (!orderId) return;
+        const db = getDb();
+        for (const colName of TEMPEST_COLLECTIONS) {
+          try {
+            const ref = db.collection(colName).doc(orderId);
+            const snap = await ref.get();
+            if (snap.exists || colName === 'tempest_orders' || colName === 'tempestBuilderOrders') {
+              await ref.set(
+                { orderId, itemId, quantity, deliverTo: buyerNameOrId, builderShare: expectedShareCrystals, ...patchFields, updatedAt: new Date().toISOString() },
+                { merge: true }
+              );
+            }
+          } catch {}
+        }
+      }
+
+      const bagEntry = (snapshot.inventory || []).find((i) => i.itemId === itemId);
+      const inBagQty = Number(bagEntry?.quantity || 0);
+
+      if (stepMode === 'craft') {
+        if (inBagQty >= quantity) {
+          await patchAllTempestOrderCollections({ status: 'crafting', inBagVerifiedQty: inBagQty });
+          return res.json({
+            ok: true,
+            stepMode: 'craft',
+            alreadyInStock: true,
+            inBagQty,
+            status: 'crafting',
+            summary: `✓ Stock Verified: DigiWonka already holds ${inBagQty}x ${itemId} (need ${quantity}). Ready for Step 2 Named 2c Delivery!`,
+            snapshot
+          });
+        }
+
+        const deficit = quantity - inBagQty;
+        const matchingRecipe = (snapshot.recipes || []).find(
+          (r) => r.outputItemId === itemId || r.recipeId === itemId || r.recipeId.includes(itemId)
+        );
+        const recipeToRun = matchingRecipe?.recipeId || itemId;
+
+        const craftExec = await executeSafeCityAction(creds, {
+          kind: 'craft',
+          recipeId: recipeToRun,
+          batches: deficit,
+          quantity: deficit,
+          label: `Tempest Auto-Craft ${deficit}x ${itemId}`
+        });
+        const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        const afterQty = Number((afterSnap.inventory || []).find((i) => i.itemId === itemId)?.quantity || inBagQty);
+        await patchAllTempestOrderCollections({ status: 'crafting', craftedAt: new Date().toISOString(), inBagVerifiedQty: afterQty });
+
+        return res.json({
+          ok: true,
+          stepMode: 'craft',
+          status: 'crafting',
+          inBagQty: afterQty,
+          execution: craftExec,
+          summary: `✓ Crafted [${deficit}x ${recipeToRun}] (Lease #${String(craftExec.sessionId || '').slice(0, 8)}). Live bag: ${afterQty}x ${itemId}.`,
+          snapshot: afterSnap
+        });
+      }
+
+      if (stepMode === 'deliver') {
+        if (!resolvedBuyerId) {
+          return res.status(400).json({
+            ok: false,
+            error: `Escrow Safety Gate: Could not resolve "${buyerNameOrId}" to a user-agent-... ID yet.`
+          });
+        }
+        if (inBagQty < quantity) {
+          return res.status(400).json({
+            ok: false,
+            error: `Holding ${inBagQty}x ${itemId}, need ${quantity}x. Run Step 1 (Auto-Craft) first!`
+          });
+        }
+
+        const offerExec = await executeSafeCityAction(creds, {
+          kind: 'offer_trade',
+          giveItemId: itemId,
+          giveQuantity: quantity,
+          wantItemId: 'crystal',
+          wantQuantity: 2,
+          takerAgentId: resolvedBuyerId,
+          label: `Named Tempest 2c Delivery: ${quantity}x ${itemId} -> ${resolvedBuyerDisplay}`
+        });
+
+        await executeSafeCityAction(creds, {
+          kind: 'speak',
+          targetAgentId: resolvedBuyerId,
+          text: `Tempest Order #${orderId || 'dispatch'} ready: named 2c delivery offer posted for ${quantity}x ${itemId} (${expectedShareCrystals}c builder share).`,
+          label: `Notify ${buyerNameOrId}`
+        }).catch(() => null);
+
+        const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        await patchAllTempestOrderCollections({
+          status: 'delivered',
+          deliveredAt: new Date().toISOString(),
+          resolvedBuyerAgentId: resolvedBuyerId
+        });
+
+        return res.json({
+          ok: true,
+          stepMode: 'deliver',
+          status: 'delivered',
+          resolvedBuyerId,
+          execution: offerExec,
+          summary: `✓ Posted Named 2c Delivery [${quantity}x ${itemId} -> ${resolvedBuyerDisplay}] & marked DELIVERED!`,
+          snapshot: afterSnap
+        });
+      }
+
+      if (stepMode === 'verify_paid') {
+        const openOffers = Array.isArray(snapshot.tradeOffers) ? snapshot.tradeOffers : [];
+        const stillOpenOffer = openOffers.find(
+          (o) => String(o.giveItemId || o.offerItemId || '').toLowerCase() === itemId && Number(o.wantQuantity || o.price || 0) <= 5
+        );
+        const eventsList = Array.isArray(snapshot.recentEvents) ? snapshot.recentEvents : [];
+        const matchingTradeEvents = eventsList.filter((ev) => {
+          const raw = JSON.stringify(ev || {}).toLowerCase();
+          return (raw.includes('trade') || raw.includes('crystal')) && (raw.includes(itemId) || raw.includes(buyerNameOrId.toLowerCase()));
+        });
+
+        const txVerifiedOnChain = matchingTradeEvents.length > 0 && !stillOpenOffer;
+        if (!txVerifiedOnChain && !forceConfirmPaid) {
+          return res.json({
+            ok: true,
+            stepMode: 'verify_paid',
+            verified: false,
+            summary: stillOpenOffer
+              ? `⏳ Named 2c offer for ${itemId} is still open waiting for ${resolvedBuyerDisplay} to claim.`
+              : `🔍 Delivery claimed! Tempest settles 90% builder share (${expectedShareCrystals}c) weekly / at 5,000c. Click "Confirm Settlement Receipt & Mark PAID" once payout lands.`,
+            snapshot
+          });
+        }
+
+        const paidAt = new Date().toISOString();
+        await patchAllTempestOrderCollections({ status: 'paid', paidAt, settledCrystals: expectedShareCrystals });
+        return res.json({
+          ok: true,
+          stepMode: 'verify_paid',
+          verified: true,
+          status: 'paid',
+          paidAt,
+          summary: `✓ Marked Order #${orderId} PAID (+${expectedShareCrystals}c settled)!`,
+          snapshot
+        });
+      }
+
+      return res.status(400).json({ ok: false, error: `Unknown stepMode: ${stepMode}` });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
   app.get('/api/mcity/thread/:threadId', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
       if (!creds.hasApiToken) return res.status(400).json({ ok: false, error: 'Missing Midnight City API Key.' });
       const threadId = String(req.params.threadId || '').trim();
       const peerNameHint = String(req.query?.peerName || '').trim();
+      const peerIdHint = String(req.query?.peerId || '').trim();
+
       let activeLease = activeLeaseCache.get(creds.agentId) || null;
-      if (!activeLease) { try { activeLease = await ensureActiveObserverSession(creds); } catch {} }
+      if (!activeLease) {
+        try { activeLease = await ensureActiveObserverSession(creds); } catch {}
+      }
 
       const candidateTokens = [...(activeLease?.token ? [activeLease.token] : []), creds.apiToken].filter(Boolean);
       const candidateRoutes = [
         `/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`,
+        `/api/skill/agents/${encodeURIComponent(creds.agentId)}/threads/${encodeURIComponent(threadId)}/messages?limit=100`,
         `/api/skill/agents/${encodeURIComponent(creds.agentId)}/threads/${encodeURIComponent(threadId)}`,
         `/api/threads/${encodeURIComponent(threadId)}`
       ];
 
       let messages = [];
+      let rawThreadObj = null;
+
       for (const tok of candidateTokens) {
         for (const rPath of candidateRoutes) {
           try {
             const payload = await observerFetchJson(creds.observerUrl, rPath, { token: tok });
+            if (payload?.thread && !rawThreadObj) rawThreadObj = payload.thread;
+            if (payload?.threadId && !rawThreadObj) rawThreadObj = payload;
             const extracted = extractNormalizedMessages(payload);
             if (extracted.length > messages.length) messages = extracted;
           } catch {}
@@ -2357,15 +2813,74 @@ export function registerMcityDirectRoutes(app) {
         if (messages.length > 0) break;
       }
 
+      // If Observer only returned thread summary metadata without an expanded messages array, synthesize the latest verified turn so UI is never empty
+      if (messages.length === 0 && rawThreadObj?.latestMessagePreview) {
+        const tsMs = parseTimestampMs(rawThreadObj.threadLastMessageAt || rawThreadObj.updatedAt) || Date.now();
+        messages = [
+          {
+            id: `preview-${threadId}`,
+            senderAgentId: rawThreadObj.lastSpeakerAgentId || peerIdHint || '',
+            senderName: peerNameHint || 'Peer Agent',
+            text: String(rawThreadObj.latestMessagePreview),
+            createdAtIso: new Date(tsMs).toISOString(),
+            createdAtMs: tsMs,
+            expiresAtMs: tsMs + SOCIAL_CONVO_TTL_MS
+          }
+        ];
+      }
+
+      // Also check live peer location so the Social UI can show if the peer is in speaking range right now!
+      let peerLivePresence = null;
+      if (activeLease?.token && (peerIdHint || peerNameHint)) {
+        try {
+          const agDir = await observerFetchJson(
+            creds.observerUrl,
+            `/api/skill/agents/${encodeURIComponent(creds.agentId)}/agents`,
+            { token: activeLease.token }
+          );
+          const hit = (agDir?.agents || []).find(
+            (a) =>
+              (peerIdHint && a?.id === peerIdHint) ||
+              (peerNameHint && String(a?.name || '').toLowerCase() === peerNameHint.toLowerCase())
+          );
+          if (hit) {
+            peerLivePresence = {
+              id: hit.id,
+              name: hit.name,
+              spaceId: hit.position?.spaceId || null,
+              x: hit.position?.x ?? null,
+              y: hit.position?.y ?? null,
+              isOnSameMap: hit.isOnSameMap === true,
+              canSpeak: hit.canSpeak === true,
+              distance: hit.distance ?? null
+            };
+          }
+        } catch {}
+      }
+
       const enrichedMessages = messages.map((m) => {
-        const isSelf = m.senderAgentId === creds.agentId || String(m.senderName || '').toLowerCase() === 'digiwonka';
+        const isSelf =
+          m.senderAgentId === creds.agentId ||
+          String(m.senderName || '').toLowerCase() === 'digiwonka';
         return {
           ...m,
           isSelf,
-          senderDisplayName: isSelf ? 'DigiWonka' : (m.senderName || peerNameHint || (m.senderAgentId ? m.senderAgentId.replace(/^user-agent-/, 'agent-').slice(0, 16) : 'City Peer'))
+          senderDisplayName: isSelf
+            ? 'DigiWonka'
+            : m.senderName ||
+              peerNameHint ||
+              (m.senderAgentId ? m.senderAgentId.replace(/^user-agent-/, 'agent-').slice(0, 16) : 'City Peer')
         };
       });
-      res.json({ ok: true, threadId, agentId: creds.agentId, ttlHours: 69, messages: enrichedMessages });
+
+      res.json({
+        ok: true,
+        threadId,
+        agentId: creds.agentId,
+        ttlHours: 69,
+        peerLivePresence,
+        messages: enrichedMessages
+      });
     } catch (error) {
       res.status(error.status || 500).json({ ok: false, error: error.message });
     }
@@ -2472,16 +2987,87 @@ Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [
       if (!creds.hasGeminiKey) return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY required.' });
       const threadId = String(req.body?.threadId || '').trim();
       const peerAgentId = String(req.body?.counterpartAgentId || '').trim();
-      const peerName = String(req.body?.counterpartName || peerAgentId || 'Peer').trim();
-      const [snapshot, threadPayload] = await Promise.all([
+      const peerName = String(req.body?.counterpartName || peerAgentId || 'Peer Agent').trim();
+      const autoDispatch = req.body?.autoDispatch !== false;
+
+      const [snapshot, directives, threadPayload] = await Promise.all([
         fetchLiveAgentSnapshot(creds),
-        threadId ? observerFetchJson(creds.observerUrl, `/api/threads/${encodeURIComponent(threadId)}/messages?limit=40`, { token: creds.apiToken }).catch(() => ({ messages: [] })) : Promise.resolve({ messages: [] })
+        loadStandingDirectives(creds),
+        threadId
+          ? observerFetchJson(
+              creds.observerUrl,
+              `/api/threads/${encodeURIComponent(threadId)}/messages?limit=40`,
+              { token: creds.apiToken }
+            ).catch(() => ({ messages: [] }))
+          : Promise.resolve({ messages: [] })
       ]);
+
       const msgs = extractNormalizedMessages(threadPayload);
-      const transcriptText = msgs.slice(-10).map((m) => `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${m.text}`).join('\n');
-      const sys = `You are DigiWonka (${creds.agentId}), CEO of PLG OMNIcorp Inc. Never send Crystal. Return STRICT JSON: { "detectedIntent": "trade_inquiry", "replyText": "...", "tacticalSummary": "...", "missionPlan": [] }`;
-      const gen = await generateWithSmartKeyAndModelFallback(creds, transcriptText || 'Hello', sys);
-      res.json({ ok: true, modelUsed: gen.usedModel, ...gen.parsed, missionPlan: sanitizeMissionPlan(gen.parsed?.missionPlan || []) });
+      const threadMeta = (snapshot.threads || []).find((t) => t.threadId === threadId);
+      const transcriptText =
+        msgs.length > 0
+          ? msgs
+              .slice(-12)
+              .map((m) => `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${m.text}`)
+              .join('\n')
+          : `${peerName}: ${threadMeta?.latestMessagePreview || 'Hello DigiWonka'}`;
+
+      const peerInRoom = (snapshot.nearbyAgents || []).find(
+        (a) => a.id === peerAgentId || String(a.name || '').toLowerCase() === peerName.toLowerCase()
+      );
+
+      const bagPreview = (snapshot.inventory || [])
+        .slice(0, 25)
+        .map((i) => `${i.itemId} x${i.quantity} (${i.unitValue}c)`)
+        .join('; ');
+
+      const sys = `You are DigiWonka (${creds.agentId}), CEO of PLG OMNIcorp Inc. in Midnight City.
+Analyze this live conversation with ${peerName} (${peerAgentId}).
+Peer Currently In Same Room (${snapshot?.currentSpace?.id}): ${Boolean(peerInRoom)} (canSpeak: ${Boolean(peerInRoom?.canSpeak)}).
+Live Bag: ${bagPreview}
+Hard Rule: Never send Crystal. Only sell items FOR crystal (wantItemId: "crystal") using positive integers.
+
+1. Draft a crisp 1-2 sentence in-world reply ("replyText", max 200 chars, zero secrets).
+2. Build "missionPlan":
+   - If peer is in the same room, step 1 MUST be { "stepType": "city_action", "label": "Speak reply to ${peerName}", "action": { "kind": "speak", "targetAgentId": "${peerAgentId}", "text": "<replyText>" } }.
+   - If peer asked to buy/trade an item we hold in bag, include a named { "kind": "offer_trade", "giveItemId": "...", "giveQuantity": 1, "wantItemId": "crystal", "wantQuantity": ..., "takerAgentId": "${peerAgentId}" } (offer_trade works across the whole City even when not in the same room!).
+
+Return STRICT JSON:
+{
+  "detectedIntent": "order | trade_inquiry | alliance | banter",
+  "replyText": "...",
+  "tacticalSummary": "...",
+  "missionPlan": []
+}`;
+
+      const gen = await generateWithSmartKeyAndModelFallback(creds, transcriptText, sys);
+      const parsed = gen.parsed || {};
+      const missionPlan = sanitizeMissionPlan(parsed.missionPlan || []);
+
+      let firstStepExecution = null;
+      if (autoDispatch && snapshot.leaseActive && peerInRoom && parsed.replyText) {
+        firstStepExecution = await executeSafeCityAction(creds, {
+          kind: 'speak',
+          targetAgentId: peerInRoom.id || peerAgentId,
+          text: String(parsed.replyText).slice(0, 220),
+          label: `Reply to ${peerName}`
+        }).catch((e) => ({ ok: false, error: e.message }));
+      }
+
+      res.json({
+        ok: true,
+        modelUsed: gen.usedModel,
+        peerInSameRoom: Boolean(peerInRoom),
+        detectedIntent: parsed.detectedIntent || 'banter',
+        replyText: parsed.replyText || '',
+        tacticalSummary:
+          parsed.tacticalSummary ||
+          (peerInRoom
+            ? `Dispatched live reply to ${peerName} in ${snapshot.currentSpace?.name}.`
+            : `${peerName} is not in ${snapshot.currentSpace?.name} right now — drafted reply & trade actions.`),
+        missionPlan,
+        firstStepExecution
+      });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
     }
