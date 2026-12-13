@@ -2108,32 +2108,60 @@ function scoreEntityForSkill(entityObjOrStr, targetSkillId) {
 function extractRealNavLists(navObj = {}, areasList = []) {
   const flatBuildings = [];
   const flatDistricts = [];
+  const seenB = new Set();
+  const seenD = new Set();
 
-  const scanArr = (arr, kindHint) => {
-    if (!Array.isArray(arr)) return;
-    for (const item of arr) {
-      if (!item) continue;
-      const id = typeof item === 'string' ? item : String(item.id || item.buildingId || item.districtId || item.spaceId || item.destination || '');
-      if (!id) continue;
-      const entry = typeof item === 'string' ? { id, name: id } : { ...item, id };
-      const rawType = String(item?.kind || item?.type || kindHint || '').toLowerCase();
-      if (rawType.includes('district') || kindHint === 'district') flatDistricts.push(entry);
-      else flatBuildings.push(entry);
+  const addEntry = (item, kindHint) => {
+    if (!item) return;
+    const id =
+      typeof item === 'string'
+        ? item
+        : String(
+            item.buildingId ||
+              item.districtId ||
+              item.targetSpaceId ||
+              item.destination ||
+              item.spaceId ||
+              item.id ||
+              ''
+          ).trim();
+    if (!id) return;
+    const entry = typeof item === 'string' ? { id, name: id } : { ...item, id };
+    const rawType = String(item?.kind || item?.type || item?.actionKind || kindHint || '').toLowerCase();
+    if (
+      rawType.includes('district') ||
+      rawType.includes('travel') ||
+      Boolean(item?.districtId) ||
+      kindHint === 'district'
+    ) {
+      if (!seenD.has(id)) {
+        seenD.add(id);
+        flatDistricts.push(entry);
+      }
+    } else {
+      if (!seenB.has(id)) {
+        seenB.add(id);
+        flatBuildings.push(entry);
+      }
     }
   };
 
-  scanArr(navObj.buildings, 'building');
-  scanArr(navObj.enterableBuildings, 'building');
-  scanArr(navObj.nearbyBuildings, 'building');
-  scanArr(navObj.places, 'building');
-  scanArr(navObj.districts, 'district');
-  scanArr(navObj.travelOptions, 'district');
-  scanArr(navObj.connectedDistricts, 'district');
-  scanArr(navObj.destinations, 'auto');
-  scanArr(navObj.options, 'auto');
+  if (navObj && typeof navObj === 'object') {
+    for (const [key, val] of Object.entries(navObj)) {
+      if (!Array.isArray(val)) continue;
+      const kl = key.toLowerCase();
+      const hint = /district|travel|transit|zone|region/.test(kl) ? 'district' : 'building';
+      for (const item of val) addEntry(item, hint);
+    }
+  }
 
   return {
-    canExit: Boolean(navObj.canExitBuilding || navObj.exitBuilding || navObj.canExit),
+    canExit: Boolean(
+      navObj?.canExitBuilding ||
+        navObj?.exitBuilding ||
+        navObj?.canExit ||
+        (Array.isArray(navObj?.actions) && navObj.actions.some((a) => String(a?.kind || a).includes('exit')))
+    ),
     buildings: flatBuildings,
     districts: flatDistricts,
     areas: Array.isArray(areasList) ? areasList : []
@@ -2156,12 +2184,19 @@ function collectAllCapabilityArrays(obj, bucket = { jobs: [], recipes: [] }, dep
 
 function detectCurrentWorkMatchesSkill(snapshot, targetSkillId) {
   if (!targetSkillId) return true;
+  const curSpace = String(snapshot?.currentSpace?.id || snapshot?.agent?.position?.spaceId || '').toLowerCase();
+  const curAct = String(snapshot?.agent?.activity || snapshot?.activeWork?.kind || snapshot?.activeWork?.jobId || '').toLowerCase();
+
+  // HARD GUARD: Never treat Trade Crypto / Hacker House as matching Cooking, Engineering, Smithing, or Scavenging!
+  if (targetSkillId !== 'hacking' && (curSpace.includes('hacker-house') || curAct.includes('crypto') || curAct.includes('hack'))) {
+    return false;
+  }
   const workStr = JSON.stringify({
     activeWork: snapshot?.activeWork,
     activity: snapshot?.agent?.activity,
     space: snapshot?.currentSpace
   }).toLowerCase();
-  return scoreEntityForSkill(workStr, targetSkillId) >= 7;
+  return scoreEntityForSkill(workStr, targetSkillId) >= 12;
 }
 
 function findDirectSkillActionHere(snapshot, targetSkillId) {
@@ -2881,6 +2916,10 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const isCurrentlyIndoors =
       navLists.canExit || /interior|house|workshop|forge|kitchen|lab|hall/i.test(curSpaceId);
 
+    const dynamicStationTokens = (preSnap.recipes || [])
+      .filter((r) => String(r.skill || '').toLowerCase() === targetSkillId && r.station)
+      .map((r) => String(r.station).toLowerCase());
+
     if (targetSkillId) {
       const directHere = findDirectSkillActionHere(preSnap, targetSkillId);
       if (directHere) {
@@ -2956,7 +2995,11 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
     if (!nextNavDispatched && creds.hasGeminiKey) {
       try {
-        const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain));
+        const untriedBlds = navLists.buildings.filter((b) => {
+        if (wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain)) return false;
+        if (targetSkillId && targetSkillId !== 'hacking' && /hacker-house|always-good-times|goodtimes|ada-arena/i.test(String(b.id))) return false;
+        return true;
+      });
         const realBuildingsTxt = untriedBlds.map((b) => `${b.id} ("${b.name || b.id}")`).join(', ') || 'NONE_UNTRIED_HERE';
         const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain));
         const realDistrictsTxt = untriedDists.map((d) => `${d.id} ("${d.name || d.id}")`).join(', ') || 'NONE_UNTRIED';
