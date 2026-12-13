@@ -129,7 +129,7 @@ export default function AgentCommsSeoDesk({ authUser }) {
       const data = await res.json();
       if (!data.ok) return flash(data.error || 'No MC API chat turns returned.');
       flash(
-        `Assessed ${data.turnsAssessedInMemory} MC API turns across ${data.evaluatedCount} agent(s) (${data.loyalCount} LOYAL) — ranked by total engagement!`
+        `Assessed ${(data.turnsAssessedInMemory) ?? data.totalTurns ?? 0} MC API turns across ${(data.evaluatedCount) ?? data.totalAgents ?? (data.rankings || []).length} agent(s) (${data.loyalCount} LOYAL) — ranked by total engagement!`
       );
       loadRoster();
     } catch (err) {

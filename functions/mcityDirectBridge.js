@@ -777,7 +777,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       }),
       observerFetchJson(observerUrl, `/api/skill/agents/${encId}/agents`, { token: readToken }),
       activeLease?.token
-        ? observerFetchJson(observerUrl, `/api/agents/${encId}/trade-offers`, {
+        ? observerFetchJson(observerUrl, `/api/skill/agents/${encId}/trade-offers`, {
             token: activeLease.token
           })
         : Promise.resolve({ offers: [] }),
@@ -3171,23 +3171,6 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
 // Executes any customized item/action N exact times without overlapping activeAction!
 // =============================================================================
 export async function runQueuedRepeatJobStep(creds, preSnap = null) {
-  // PRIORITY #0.5: Execute operator-customized Per-Item / Per-Action Repeat Queue (`× Times`)
-  try {
-    const repeatOut = await runQueuedRepeatJobStep(creds);
-    if (repeatOut?.triggered || repeatOut?.waiting) {
-      const brainNow = await loadHostedBrainState(creds.agentId);
-      return {
-        ok: true,
-        triggered: Boolean(repeatOut.triggered),
-        recoveryKind: 'custom_repeat_job',
-        summary: repeatOut.summary,
-        repeatJob: repeatOut.job,
-        snapshot: repeatOut.snapshot || (await fetchLiveAgentSnapshot(creds)),
-        brain: brainNow
-      };
-    }
-  } catch {}
-
   const brain = await loadHostedBrainState(creds.agentId);
   const job = brain.queuedRepeatJob;
   if (!job || job.status !== 'active' || Number(job.targetRuns || 0) <= 0) {
@@ -3196,15 +3179,50 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
 
   const targetRuns = Math.max(1, Math.min(5000, Math.round(Number(job.targetRuns))));
   let completedRuns = Math.max(0, Math.round(Number(job.completedRuns || 0)));
+
+  // Helper to restore the previous running task/plan cleanly when the repeat queue finishes!
+  const restorePreviousTaskIfAny = async (doneJobObj) => {
+    const prev = doneJobObj?.previousTaskState || null;
+    const patch = {
+      queuedRepeatJob: doneJobObj
+    };
+    let resumeNote = '';
+    if (prev) {
+      if (prev.hostedGoal) patch.hostedGoal = prev.hostedGoal;
+      if (prev.skillSchedule) patch.skillSchedule = prev.skillSchedule;
+      if (prev.taskTargetQty !== undefined) patch.taskTargetQty = prev.taskTargetQty;
+      if (prev.taskCompletedQty !== undefined) patch.taskCompletedQty = prev.taskCompletedQty;
+      resumeNote =
+        ' ↩ Resuming prior task: ' +
+        (prev.activeStageLabel || prev.hostedGoal || '24/7 Autonomous Schedule').slice(0, 90);
+    }
+    patch.lastCronTickAt = new Date().toISOString();
+    patch.lastCronSummary =
+      '✅ Finished ' + targetRuns + 'x ' + (doneJobObj.label || doneJobObj.action?.kind || 'task') + '!' + resumeNote;
+    await saveHostedBrainState(creds.agentId, patch);
+    return resumeNote;
+  };
+
   if (completedRuns >= targetRuns) {
-    const doneJob = { ...job, status: 'completed', completedRuns: targetRuns, completedAt: new Date().toISOString() };
-    await saveHostedBrainState(creds.agentId, { queuedRepeatJob: doneJob });
-    return { active: false, justCompleted: true, job: doneJob };
+    const doneJob = {
+      ...job,
+      status: 'completed',
+      completedRuns: targetRuns,
+      completedAt: new Date().toISOString()
+    };
+    const resumeNote = await restorePreviousTaskIfAny(doneJob);
+    return { active: false, justCompleted: true, job: doneJob, resumeNote };
   }
 
   const snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
   if (!snapshot.leaseActive) {
-    return { active: true, waiting: true, summary: 'Waiting for Direct-Control lease to run custom repeat task.', job };
+    return {
+      active: true,
+      waiting: true,
+      summary: 'Waiting for Direct-Control lease to continue custom repeat task.',
+      job,
+      snapshot
+    };
   }
 
   const ag = snapshot.agent || {};
@@ -3213,7 +3231,16 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
     return {
       active: true,
       waiting: true,
-      summary: `⏳ Custom Repeat [${completedRuns}/${targetRuns}x ${job.label || job.action?.kind}]: in-flight tick running, waiting cleanly...`,
+      summary:
+        '⏳ Custom Repeat [' +
+        completedRuns +
+        '/' +
+        targetRuns +
+        'x ' +
+        (job.label || job.action?.kind) +
+        ']: action in progress (' +
+        (ag.activeAction?.kind || status) +
+        '), waiting cleanly for tick completion...',
       job,
       snapshot
     };
@@ -3225,42 +3252,97 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
   let stepIncrement = 1;
 
   if (kind === 'craft') {
-    // Cap this step's batch size to min(remaining, 25, affordable batches if listed)
     const recSlug = String(baseAction.recipeId || baseAction.itemId || '').trim();
     const liveRec = (snapshot.recipes || []).find(
       (r) => r.recipeId === recSlug || r.outputItemId === recSlug || String(r.recipeId || '').includes(recSlug)
     );
-    const maxNow = liveRec?.craftableBatches ? Math.max(1, Number(liveRec.craftableBatches)) : 25;
+    const maxNow = liveRec?.craftableBatches ? Math.max(1, Number(liveRec.craftableBatches)) : Math.min(10, remaining);
     stepIncrement = Math.max(1, Math.min(remaining, 25, maxNow));
     baseAction.recipeId = liveRec?.recipeId || recSlug;
     baseAction.batches = stepIncrement;
     baseAction.quantity = stepIncrement;
-  } else if (kind === 'gather' && !baseAction.nodeId) {
-    // Automatically pin nearest free walkable node for the requested gather sourceId or skill!
-    const pinned = pickPinnedOutdoorGatherNode(
-      snapshot,
-      String(baseAction.skillId || 'farming').toLowerCase(),
-      creds.agentId,
-      remaining
+  } else if (kind === 'gather') {
+    // CRITICAL FIX: ALWAYS re-pin a FRESH non-depleted walkable node on EVERY repeat iteration!
+    // Never reuse `nodeId` from Step 1 because Step 1 depleted that node!
+    delete baseAction.nodeId;
+    const requestedSourceId = String(baseAction.sourceId || '').trim();
+    const resources = Array.isArray(snapshot.resources) ? snapshot.resources : [];
+    const resById = new Map(resources.map((r) => [r.id, r]));
+    const matchingSrc = (snapshot.capabilities?.sources || []).find(
+      (s) => String(s.sourceId || s.id || '') === requestedSourceId
     );
-    if (pinned) {
-      Object.assign(baseAction, pinned);
+
+    let freshNodeId = null;
+    if (matchingSrc) {
+      const availIds = Array.isArray(matchingSrc.availableNodeIds) ? matchingSrc.availableNodeIds : [];
+      const allIds = Array.isArray(matchingSrc.nodeIds) ? matchingSrc.nodeIds : [];
+      const pool = availIds.length > 0 ? availIds : allIds;
+      const freeNodes = pool
+        .map((id) => resById.get(id))
+        .filter(
+          (n) =>
+            n &&
+            n.sameSpace !== false &&
+            n.availableToAgent !== false &&
+            n.state !== 'depleted' &&
+            (n.reservedBy == null || n.reservedBy === creds.agentId) &&
+            typeof n.distance === 'number'
+        )
+        .sort((a, b) => a.distance - b.distance);
+
+      if (freeNodes.length > 0) {
+        freshNodeId = freeNodes[0].id;
+      } else if (availIds.length > 0) {
+        freshNodeId = availIds.find((id) => !/-interior-/.test(id)) || availIds[0];
+      }
+    }
+
+    if (freshNodeId) {
+      baseAction.sourceId = requestedSourceId;
+      baseAction.nodeId = freshNodeId;
+    } else {
+      const fallbackPinned = pickPinnedOutdoorGatherNode(
+        snapshot,
+        String(baseAction.skillId || matchingSrc?.skill || 'scavenging').toLowerCase(),
+        creds.agentId,
+        remaining
+      );
+      if (fallbackPinned) {
+        baseAction.sourceId = fallbackPinned.sourceId;
+        baseAction.nodeId = fallbackPinned.nodeId;
+      }
     }
   } else if (kind === 'offer_trade') {
-    // Check 5-slot cap before posting repeated trade batches
     if ((snapshot.tradeOffers || []).length >= 5) {
       return {
         active: true,
         waiting: true,
-        summary: `⏸️ Custom Trade Repeat [${completedRuns}/${targetRuns}]: 5/5 Trade Hall slots full — waiting for a slot to clear.`,
+        summary: '⏸️ Custom Trade Repeat [' + completedRuns + '/' + targetRuns + ']: 5/5 Trade Hall slots full.',
         job,
         snapshot
       };
     }
   }
 
-  baseAction.label = `Custom Repeat [${completedRuns + stepIncrement}/${targetRuns}x] ${job.label || kind}`;
-  const execRes = await executeSafeCityAction(creds, baseAction, { fromAutonomousLoop: true });
+  baseAction.label = 'Custom Repeat [' + (completedRuns + stepIncrement) + '/' + targetRuns + 'x] ' + (job.label || kind);
+
+  let execRes = null;
+  try {
+    execRes = await executeSafeCityAction(creds, baseAction, { fromAutonomousLoop: true });
+  } catch (stepErr) {
+    // Surface exact error in job note instead of silently swallowing it!
+    const errNote =
+      '⚠️ Custom Repeat [' +
+      completedRuns +
+      '/' +
+      targetRuns +
+      'x] retry notice: ' +
+      String(stepErr.message || 'Node busy/cooling down');
+    const retryJob = { ...job, lastError: errNote, lastStepAt: new Date().toISOString() };
+    await saveHostedBrainState(creds.agentId, { queuedRepeatJob: retryJob, lastCronSummary: errNote });
+    return { active: true, waiting: true, summary: errNote, job: retryJob, snapshot };
+  }
+
   completedRuns = Math.min(targetRuns, completedRuns + stepIncrement);
   const isFinished = completedRuns >= targetRuns;
 
@@ -3268,29 +3350,54 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
     ...job,
     targetRuns,
     completedRuns,
+    lastError: null,
     status: isFinished ? 'completed' : 'active',
     lastStepAt: new Date().toISOString(),
     ...(isFinished ? { completedAt: new Date().toISOString() } : {})
   };
 
-  const stepSummary = isFinished
-    ? `✅ COMPLETED CUSTOM REPEAT TASK: ${completedRuns}/${targetRuns}x ${job.label || kind}!`
-    : `🔁 EXECUTED CUSTOM REPEAT STEP: ${completedRuns}/${targetRuns}x ${job.label || kind} (${targetRuns - completedRuns} remaining)`;
+  let resumeNote = '';
+  if (isFinished) {
+    resumeNote = await restorePreviousTaskIfAny(updatedJob);
+  } else {
+    const stepSummary =
+      '🔁 EXECUTED CUSTOM REPEAT STEP: ' +
+      completedRuns +
+      '/' +
+      targetRuns +
+      'x ' +
+      (job.label || kind) +
+      ' (' +
+      (targetRuns - completedRuns) +
+      ' remaining)';
+    await saveHostedBrainState(creds.agentId, {
+      queuedRepeatJob: updatedJob,
+      lastCronTickAt: new Date().toISOString(),
+      lastCronSummary: stepSummary
+    });
+  }
 
-  await saveHostedBrainState(creds.agentId, {
-    queuedRepeatJob: updatedJob,
-    lastCronTickAt: new Date().toISOString(),
-    lastCronSummary: stepSummary
-  });
+  const finalSummary = isFinished
+    ? '✅ COMPLETED CUSTOM REPEAT TASK: ' + completedRuns + '/' + targetRuns + 'x ' + (job.label || kind) + '!' + resumeNote
+    : '🔁 EXECUTED CUSTOM REPEAT STEP: ' +
+      completedRuns +
+      '/' +
+      targetRuns +
+      'x ' +
+      (job.label || kind) +
+      ' (' +
+      (targetRuns - completedRuns) +
+      ' remaining)';
 
   const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
   return {
     active: !isFinished,
     triggered: true,
     completed: isFinished,
+    justCompleted: isFinished,
     execution: execRes,
     job: updatedJob,
-    summary: stepSummary,
+    summary: finalSummary,
     snapshot: afterSnap
   };
 }
@@ -4680,31 +4787,102 @@ Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const creds = await resolveMcityCredentials(req, body);
+      const currentBrain = await loadHostedBrainState(creds.agentId);
 
+      // Cancel & immediately restore previous task/plan if one was snapshotted!
       if (body.cancel) {
-        const brain = await saveHostedBrainState(creds.agentId, {
+        const prev = currentBrain?.queuedRepeatJob?.previousTaskState || null;
+        const restorePatch = {
           queuedRepeatJob: null,
-          lastCronSummary: '⏹️ Cancelled custom repeat queue.'
+          ...(prev?.hostedGoal ? { hostedGoal: prev.hostedGoal } : {}),
+          ...(prev?.skillSchedule ? { skillSchedule: prev.skillSchedule } : {}),
+          ...(prev?.taskTargetQty !== undefined ? { taskTargetQty: prev.taskTargetQty } : {}),
+          ...(prev?.taskCompletedQty !== undefined ? { taskCompletedQty: prev.taskCompletedQty } : {}),
+          lastCronSummary: prev
+            ? '⏹️ Stopped custom repeat queue — resumed prior task: ' + (prev.activeStageLabel || prev.hostedGoal || '24/7 Schedule')
+            : '⏹️ Stopped custom repeat queue.'
+        };
+        const brain = await saveHostedBrainState(creds.agentId, restorePatch);
+        // Fire immediate resume tick on previous plan when agent is idle!
+        const resumeTick = await executeAutonomousHostedStep(creds, { forceOverrideCooldown: true }).catch(() => null);
+        return res.json({
+          ok: true,
+          cancelled: true,
+          resumedPrevious: Boolean(prev),
+          summary: resumeTick?.summary || restorePatch.lastCronSummary,
+          brain
         });
-        return res.json({ ok: true, cancelled: true, brain });
+      }
+
+      // Advance tick on an ALREADY-ACTIVE repeat queue (driven every 4.5s by UI + 2m by Cloud Cron!)
+      if (body.tickOnly) {
+        const stepOut = await runQueuedRepeatJobStep(creds);
+        // The moment the final N/N run finishes, wait for idle or trigger immediate resume of prior task!
+        if (stepOut?.justCompleted) {
+          const resumeTick = await executeAutonomousHostedStep(creds, { forceOverrideCooldown: true }).catch(() => null);
+          return res.json({
+            ok: true,
+            completed: true,
+            resumedPrevious: true,
+            job: stepOut.job,
+            summary: (stepOut.summary || '') + (resumeTick?.summary ? ' -> ' + resumeTick.summary : ''),
+            snapshot: resumeTick?.snapshot || stepOut.snapshot || null
+          });
+        }
+        return res.json({
+          ok: true,
+          active: Boolean(stepOut?.active),
+          waiting: Boolean(stepOut?.waiting),
+          job: stepOut?.job || currentBrain.queuedRepeatJob || null,
+          summary: stepOut?.summary || 'Checking repeat queue...',
+          snapshot: stepOut?.snapshot || null
+        });
       }
 
       const rawAct = body.action && typeof body.action === 'object' ? body.action : body;
       const normalized = normalizeIncomingCityAction(rawAct);
+      // Never freeze a single nodeId into the saved template for multi-run gather jobs!
+      if (normalized.kind === 'gather' && Number(body.repeatCount ?? 1) > 1) {
+        delete normalized.nodeId;
+      }
       validateSafeActionObject(normalized);
 
       const repeatCount = Math.max(1, Math.min(5000, Math.round(Number(body.repeatCount ?? body.times ?? body.quantity ?? 1))));
-      const label =
-        String(body.label || normalized.label || `${normalized.kind} ${normalized.recipeId || normalized.giveItemId || normalized.sourceId || ''}`).trim();
+      const label = String(
+        body.label || normalized.label || (normalized.kind + ' ' + (normalized.recipeId || normalized.giveItemId || normalized.sourceId || ''))
+      ).trim();
 
-      // If repeatCount === 1 (or single instant trade/move), run immediately if desired, OR queue & fire Step #1 right now!
+      // Snapshot whatever task/plan was actively running BEFORE launching this sequencer!
+      const priorSnap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => null);
+      const stages = currentBrain?.skillSchedule?.stages || [];
+      const activeIdx = Number(currentBrain?.skillSchedule?.currentStageIndex || 0);
+      const activeStage = stages[activeIdx] || stages.find((s) => s.status === 'active') || null;
+
+      // Preserve original pre-sequencer snapshot if user replaces one repeat queue with another mid-run!
+      const previousTaskState =
+        currentBrain?.queuedRepeatJob?.status === 'active' && currentBrain?.queuedRepeatJob?.previousTaskState
+          ? currentBrain.queuedRepeatJob.previousTaskState
+          : {
+              hostedGoal: currentBrain.hostedGoal || '',
+              skillSchedule: currentBrain.skillSchedule || null,
+              activeStageLabel: activeStage
+                ? activeStage.skillName + ' (Lv.' + (activeStage.currentLevel || activeStage.startLevel) + ' -> Lv.' + activeStage.targetLevel + ')'
+                : currentBrain.hostedGoal || '',
+              taskTargetQty: currentBrain.taskTargetQty || 0,
+              taskCompletedQty: currentBrain.taskCompletedQty || 0,
+              spaceId: priorSnap?.currentSpace?.id || 'central',
+              position: priorSnap?.agent?.position || null,
+              savedAt: new Date().toISOString()
+            };
+
       const jobRecord = {
-        id: `rep-${Date.now().toString(36)}`,
+        id: 'rep-' + Date.now().toString(36),
         label,
         action: normalized,
         targetRuns: repeatCount,
         completedRuns: 0,
         status: 'active',
+        previousTaskState,
         createdAt: new Date().toISOString()
       };
 
@@ -4714,14 +4892,14 @@ Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [
         taskCompletedQty: 0
       });
 
-      const firstStep = await runQueuedRepeatJobStep(creds);
+      const firstStep = await runQueuedRepeatJobStep(creds, priorSnap);
       res.json({
         ok: true,
         repeatCount,
         job: firstStep.job || jobRecord,
-        summary: firstStep.summary || `Queued ${repeatCount}x ${label}`,
+        summary: firstStep.summary || ('Queued ' + repeatCount + 'x ' + label),
         execution: firstStep.execution || null,
-        snapshot: firstStep.snapshot || (await fetchLiveAgentSnapshot(creds).catch(() => null))
+        snapshot: firstStep.snapshot || priorSnap
       });
     } catch (error) {
       const status = error.status && Number.isInteger(error.status) ? error.status : 400;
