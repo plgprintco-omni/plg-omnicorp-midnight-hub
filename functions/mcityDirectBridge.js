@@ -14,12 +14,16 @@ import {
 
 const DEFAULT_OBSERVER_URL = 'https://midnight.city/observer';
 const DEFAULT_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
-const DEFAULT_GEMINI_MODEL = 'gemini-4-carbon';
-const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro'];
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const FALLBACK_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 const GEMINI_KEY_RE = /^(AQ\.|AIza)[A-Za-z0-9._-]{12,}$/;
 const SOCIAL_CONVO_TTL_MS = 69 * 60 * 60 * 1000; // Hard 69-hour ephemeral auto-wipe
 
 const ALLOWED_CITY_ACTION_KINDS = new Set([
+  'gather',
+  'interact',
+  'complete_quest',
+  'turn_in_quest',
   'move_to',
   'travel_to_district',
   'enter_building',
@@ -1936,6 +1940,17 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
 }
 
 
+function parseCleanGeminiJson(rawText) {
+  let clean = String(rawText || '').trim();
+  clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    clean = clean.slice(firstBrace, lastBrace + 1);
+  }
+  return JSON.parse(clean);
+}
+
 async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstruction) {
   const keys =
     Array.isArray(creds.candidateGeminiKeys) && creds.candidateGeminiKeys.length > 0
@@ -1948,8 +1963,11 @@ async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstr
     throw new Error('GEMINI_API_KEY is missing.');
   }
 
-  const preferredModel = creds.geminiModel || DEFAULT_GEMINI_MODEL;
-  const models = [preferredModel, ...FALLBACK_GEMINI_MODELS.filter((m) => m !== preferredModel)].filter(Boolean);
+  let reqModel = String(creds.geminiModel || DEFAULT_GEMINI_MODEL).trim();
+  if (/2.5|1.5|4-carbon/i.test(reqModel)) {
+    reqModel = 'gemini-3.8-flash';
+  }
+  const models = [reqModel, ...FALLBACK_GEMINI_MODELS.filter((m) => m !== reqModel)].filter(Boolean);
 
   let lastErr = null;
   for (const apiKey of keys) {
@@ -1968,7 +1986,7 @@ async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstr
           });
           return {
             usedModel: modelName,
-            parsed: JSON.parse(String(gemRes?.text || '').trim())
+            parsed: parseCleanGeminiJson(gemRes?.text)
           };
         } catch (err) {
           lastErr = err;
@@ -1977,8 +1995,8 @@ async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstr
             attempt = 99;
             break;
           }
-          if (attempt === 1 && /503|UNAVAILABLE|high demand|overloaded/i.test(msg)) {
-            await new Promise((r) => setTimeout(r, 900));
+          if (attempt === 1 && /503|UNAVAILABLE|high demand|overloaded|429/i.test(msg)) {
+            await new Promise((r) => setTimeout(r, 1200));
             continue;
           }
           break;
@@ -2958,14 +2976,9 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
     areas.find((a) => /central[-_\s]?workshops/i.test(String(a.id || a.name)));
 
   const wsCoords = centralWorkshopsArea ? computeOutdoorAreaCoords(centralWorkshopsArea) : { x: 10, y: 37 };
-  const wsDist =
-    typeof centralWorkshopsArea?.distance === 'number'
-      ? centralWorkshopsArea.distance
-      : wsCoords
-        ? Math.hypot(wsCoords.x - agX, wsCoords.y - agY)
-        : 99;
+  const wsDist = wsCoords ? Math.hypot(wsCoords.x - agX, wsCoords.y - agY) : 99;
 
-  if (wsCoords && wsDist > 5) {
+  if (wsCoords && wsDist > 12) {
     return {
       kind: 'move_to',
       destination: wsCoords,
