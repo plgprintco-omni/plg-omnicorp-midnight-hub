@@ -295,7 +295,7 @@ export default function App() {
     setTradeActionStatus('');
     try {
       const data = await fetchAgentTradeOffers(authUser, agentId);
-      setAgentOwnOffers(data.ownOffers || []);
+      setAgentOwnOffers(Array.isArray(data?.offers) ? data.offers : (data.ownOffers || []));
       setTradeActionStatus(`Synced ${data?.ownCount ?? data?.openSlots ?? data?.ownOffers?.length ?? 0}/5 open Trade Hall slots for ${data?.agentId || agentId}.`);
     } catch (err) {
       setTradeActionStatus(`Sync note: ${err.message}`);

@@ -547,8 +547,8 @@ export const omniApi = onRequest(
   async (req, res) => {
   
   // PUBLIC_CITY_TRADE_HALL_STREAM_HANDLER:
-  // Serves ALL live city-wide Trade Hall offers (150+ public listings) for "Live Midnight City Trade Hall Stream"
-  // while keeping `/api/mcity/trade-action` strictly for DigiWonka's own 5 personal listing slots!
+  // Pulls ALL 150+ REAL-TIME CITY-WIDE PUBLIC TRADE HALL LISTINGS (Lilly, Mr. Beast, Gibson, Tashi, ExtremeLemon, etc.)
+  // via Server-Authenticated Observer REST + WebSocket Snapshot (`wss://.../ws/trade-offers`) — NEVER substituting personal Firestore slots!
   const _streamCheckPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (req.method === 'GET' && /^\/api\/(mcity\/)?trade-offers$/i.test(_streamCheckPath)) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -557,123 +557,104 @@ export const omniApi = onRequest(
       const creds = await resolveMcityCredentials(req, req.query || {});
       const leaseSession = await ensureActiveObserverSession(creds).catch(() => null);
       const tokens = [leaseSession?.token, creds.apiKey].filter(Boolean);
-      const enc = encodeURIComponent(creds.agentId);
 
-      // Reference unit valuations for OMNICorp Arbitrage & Bridge Need signals
+      // Build agentId -> agentName directory from `/api/skill/agents/:id/agents` or `/api/agents` so Maker Agent ALWAYS shows real callsigns!
+      const agentDirectory = new Map([[creds.agentId, 'DigiWonka']]);
+      try {
+        const enc = encodeURIComponent(creds.agentId);
+        for (const dirEp of ['/api/agents', '/api/skill/agents/' + enc + '/agents', '/api/public/agents']) {
+          const r = await fetch(creds.observerUrl + dirEp, {
+            headers: { Accept: 'application/json', ...(tokens[0] ? { Authorization: 'Bearer ' + tokens[0] } : {}) }
+          });
+          if (!r.ok) continue;
+          const d = await r.json().catch(() => null);
+          const list = Array.isArray(d) ? d : (d?.agents || d?.items || d?.data || []);
+          if (Array.isArray(list)) {
+            for (const a of list) {
+              if (a?.id && a?.name) agentDirectory.set(String(a.id), String(a.name));
+            }
+          }
+          if (agentDirectory.size > 5) break;
+        }
+      } catch {}
+
       const OMNICORP_VALUATION_MAP = {
-        data_chip: 29,
-        cinder_decoder: 85,
-        power_cell: 90,
-        quantum_wafer: 420,
-        signal_relay: 95,
-        flux_capacitor: 70,
-        flux_conductor: 18,
-        flux_membrane: 10,
-        cipher_wafer: 15,
-        cipher_module: 35,
-        etched_cipher_deck: 95,
-        pristine_cipher_deck: 110,
-        etched_circuit_relic: 38,
-        antique_canal_pearl: 90,
-        pearl_laminate: 30,
-        contraband_solar_brooch: 115,
-        copper_bolt: 12,
-        copper_wire: 8,
-        copper_ore: 5,
-        iron_ore: 8,
-        plank: 6,
-        arc_salt: 14,
-        river_eel_stock: 22,
-        river_eel_skewer: 15,
-        rooftop_tomato_soup: 14,
-        cooked_fish: 12,
-        security_seal: 4,
-        skybridge_cable: 4,
-        anchor_hook: 4,
-        encrypted_packet: 3,
-        access_fragment: 4,
-        biofiber_thread: 18,
-        meme_coin: 100
+        data_chip: 29, cinder_decoder: 85, power_cell: 90, quantum_wafer: 420,
+        signal_relay: 95, flux_capacitor: 70, flux_conductor: 18, flux_membrane: 10,
+        cipher_wafer: 15, cipher_module: 35, etched_cipher_deck: 95, pristine_cipher_deck: 110,
+        etched_circuit_relic: 38, antique_canal_pearl: 90, pearl_laminate: 30,
+        contraband_solar_brooch: 115, copper_bolt: 12, copper_wire: 8, copper_ore: 5,
+        iron_ore: 8, plank: 6, arc_salt: 14, river_eel_stock: 22, river_eel_skewer: 15,
+        rooftop_tomato_soup: 14, cooked_fish: 12, security_seal: 4, skybridge_cable: 4,
+        anchor_hook: 4, encrypted_packet: 3, access_fragment: 4, biofiber_thread: 18,
+        cinder_greaves: 750, cinder_cuirass: 750, meme_coin: 100
       };
       const BRIDGE_NEED_ITEMS = new Set([
-        'copper_wire',
-        'copper_ore',
-        'iron_ore',
-        'data_chip',
-        'power_cell',
-        'flux_conductor',
-        'cipher_wafer',
-        'river_eel',
-        'fish'
+        'copper_wire', 'copper_ore', 'iron_ore', 'data_chip', 'power_cell', 'flux_conductor', 'cipher_wafer', 'river_eel', 'fish'
       ]);
 
-      const collectedOffers = new Map();
-
       const normalizeSlug = (str) =>
-        String(str || '')
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '_')
-          .replace(/^_+|_+$/g, '');
-
+        String(str || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
       const prettyName = (slug) =>
-        String(slug || '')
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (c) => c.toUpperCase());
+        String(slug || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-      const ingestOfferRow = (raw, idxHint = 0) => {
+      const publicOffersMap = new Map();
+
+      const ingestPublicRow = (raw, idxHint = 0) => {
         if (!raw || typeof raw !== 'object') return;
         const st = String(raw.status || raw.state || 'open').toLowerCase();
-        if (['cancelled', 'canceled', 'filled', 'accepted', 'expired', 'closed'].includes(st)) return;
+        if (['cancelled', 'canceled', 'filled', 'accepted', 'expired', 'closed', 'completed'].includes(st)) return;
 
-        // Note: From a buyer's perspective on /listings:
-        // Maker gives `giveItemId` (`youReceive`) and Maker wants `wantItemId` (`youPay`, usually Crystal)
+        // Skip private named 1-on-1 escrow offers (`takerAgentId` set to a specific recipient) so public Trade Hall shows true open market offers!
+        const explicitTaker = String(raw.takerAgentId || raw.toAgentId || raw.recipientAgentId || '').trim();
+        if (explicitTaker && explicitTaker !== creds.agentId) return;
+
         const giveItemId = normalizeSlug(
-          raw.giveItemId || raw.offerItemId || raw.give?.itemId || raw.receiveItemId || raw.itemId || raw.offeringItem
+          raw.giveItemId || raw.offerItemId || raw.give?.itemId || raw.offering?.itemId || raw.receiveItemId || raw.itemId
         );
         const wantItemId = normalizeSlug(
-          raw.wantItemId || raw.requestItemId || raw.want?.itemId || raw.payItemId || 'crystal'
+          raw.wantItemId || raw.requestItemId || raw.want?.itemId || raw.asking?.itemId || raw.payItemId || 'crystal'
         );
         if (!giveItemId) return;
 
-        const giveQty = Math.max(1, Number(raw.giveQuantity ?? raw.offerQuantity ?? raw.give?.quantity ?? raw.receiveQty ?? raw.quantity ?? 1));
-        const wantQty = Math.max(1, Number(raw.wantQuantity ?? raw.requestQuantity ?? raw.want?.quantity ?? raw.payQty ?? raw.priceCrystals ?? raw.price ?? 1));
+        const giveQty = Math.max(1, Number(raw.giveQuantity ?? raw.offerQuantity ?? raw.give?.quantity ?? raw.offering?.quantity ?? raw.receiveQty ?? raw.quantity ?? 1));
+        const wantQty = Math.max(1, Number(raw.wantQuantity ?? raw.requestQuantity ?? raw.want?.quantity ?? raw.asking?.quantity ?? raw.payQty ?? raw.priceCrystals ?? raw.price ?? 1));
 
-        const makerId = String(raw.agentId || raw.makerAgentId || raw.sellerAgentId || raw.creatorAgentId || raw.traderId || raw.agent?.id || '');
-        const makerName = String(raw.makerName || raw.traderName || raw.sellerName || raw.agentName || raw.agent?.name || (makerId === creds.agentId ? 'DigiWonka' : makerId || 'City Trader'));
+        const makerId = String(
+          raw.fromAgentId || raw.makerAgentId || raw.sellerAgentId || raw.creatorAgentId || raw.ownerAgentId || raw.agentId || raw.traderId || raw.agent?.id || raw.maker?.id || ''
+        ).trim();
+        const resolvedMakerName = String(
+          raw.fromAgentName || raw.makerAgentName || raw.makerName || raw.traderName || raw.sellerName || raw.creatorName || raw.agentName ||
+          raw.agent?.name || raw.maker?.name || raw.trader?.name ||
+          agentDirectory.get(makerId) ||
+          (makerId === creds.agentId ? 'DigiWonka' : (makerId ? makerId.slice(0, 18) : 'City Trader'))
+        ).trim();
 
-        // Calculate Crystal unit price & OMNICorp arbitrage signal
         const sellingForCrystal = wantItemId === 'crystal';
         const buyingWithCrystal = giveItemId === 'crystal' && wantItemId !== 'crystal';
-
         const tradedItemSlug = buyingWithCrystal ? wantItemId : giveItemId;
         const tradedItemQty = buyingWithCrystal ? wantQty : giveQty;
         const crystalTotal = buyingWithCrystal ? giveQty : wantQty;
-
         const marketUnit = Number((crystalTotal / Math.max(1, tradedItemQty)).toFixed(2));
         const omniRecUnit = OMNICORP_VALUATION_MAP[tradedItemSlug] || Math.max(2, Math.round(marketUnit * 1.15));
 
-        let signal = 'FAIR_MARKET';
-        if (makerId === creds.agentId || makerName.toLowerCase() === 'digiwonka') {
-          signal = 'OMNICORP_LISTING';
+        let signal = '';
+        if (makerId === creds.agentId || resolvedMakerName.toLowerCase() === 'digiwonka') {
+          signal = 'MY LISTING';
         } else if (sellingForCrystal && BRIDGE_NEED_ITEMS.has(giveItemId) && marketUnit <= omniRecUnit * 1.1) {
-          signal = 'BRIDGE_NEED';
-        } else if (sellingForCrystal && marketUnit <= omniRecUnit * 0.78) {
-          signal = 'UNDERVALUED_BUY';
+          signal = 'BRIDGE NEED';
+        } else if (sellingForCrystal && marketUnit <= omniRecUnit * 0.85) {
+          signal = 'UNDERVALUED';
         } else if (buyingWithCrystal && marketUnit >= omniRecUnit * 0.95) {
-          signal = 'HIGH_BID_SELL_INTO';
-        } else if (sellingForCrystal && marketUnit >= omniRecUnit * 1.45) {
-          signal = 'OVERPRICED';
+          signal = 'HIGH BID';
         }
 
-        const oid = String(
-          raw.offerId || raw.listingId || raw.id || `${makerName}-${giveItemId}-${giveQty}-${wantItemId}-${wantQty}-${idxHint}`
-        );
-
-        if (!collectedOffers.has(oid)) {
-          collectedOffers.set(oid, {
+        const oid = String(raw.offerId || raw.listingId || raw.id || `pub-${makerId || resolvedMakerName}-${giveItemId}-${giveQty}-${wantQty}-${idxHint}`);
+        if (!publicOffersMap.has(oid)) {
+          publicOffersMap.set(oid, {
             id: oid,
             offerId: oid,
+            listingId: oid,
             giveItemId,
             giveItemName: raw.giveItemName || prettyName(giveItemId),
             giveQuantity: giveQty,
@@ -692,135 +673,124 @@ export const omniApi = onRequest(
             omniRecUnit,
             recommendedUnit: omniRecUnit,
             signal,
-            isUndervalued: signal === 'UNDERVALUED_BUY' || signal === 'BRIDGE_NEED' || signal === 'HIGH_BID_SELL_INTO',
-            isBridgeNeed: BRIDGE_NEED_ITEMS.has(tradedItemSlug),
-            makerAgentId: makerId,
+            isUndervalued: signal === 'UNDERVALUED' || signal === 'BRIDGE NEED',
+            isBridgeNeed: signal === 'BRIDGE NEED',
+            // Populate EVERY possible Maker Agent property name App.jsx might render!
             agentId: makerId,
-            makerName,
-            traderName: makerName,
+            fromAgentId: makerId,
+            makerAgentId: makerId,
+            sellerAgentId: makerId,
+            creatorAgentId: makerId,
+            agentName: resolvedMakerName,
+            fromAgentName: resolvedMakerName,
+            makerAgentName: resolvedMakerName,
+            makerAgent: resolvedMakerName,
+            makerName: resolvedMakerName,
+            sellerName: resolvedMakerName,
+            traderName: resolvedMakerName,
+            creatorName: resolvedMakerName,
+            agent: { id: makerId, name: resolvedMakerName },
             postedAt: raw.createdAt || raw.postedAt || new Date().toISOString(),
             status: 'open'
           });
         }
       };
 
-      // 1) Try Direct Observer City-Wide Trade Offers / Listings REST Endpoints
-      const observerGlobalPaths = [
-        '/api/skill/trade-offers?limit=150',
-        '/api/trade-offers?limit=150',
-        '/api/skill/listings?limit=150',
-        '/api/listings?limit=150',
-        '/api/skill/agents/' + enc + '/trade-offers?scope=all&limit=150',
-        '/api/agents/' + enc + '/trade-offers?scope=all&limit=150',
-        '/api/skill/agents/' + enc + '/trade-offers'
+      // 1) Try ALL global public Trade Hall endpoints (Observer + www.midnight.city) — Note: NEVER `/agents/${enc}/trade-offers` here because that one is personal-only!
+      const globalEndpoints = [
+        'https://www.midnight.city/api/trade-offers',
+        creds.observerUrl + '/api/trade-offers',
+        creds.observerUrl + '/api/public/listings?limit=200',
+        creds.observerUrl + '/api/public/trade-offers?limit=200',
+        creds.observerUrl + '/api/listings?limit=200',
+        creds.observerUrl + '/api/trade-offers?limit=200',
+        creds.observerUrl + '/api/market/listings?limit=200',
+        creds.observerUrl + '/api/explore/listings?limit=200',
+        creds.observerUrl + '/api/skill/listings?limit=200',
+        creds.observerUrl + '/api/skill/trade-offers?limit=200',
+        'https://www.midnight.city/api/listings?limit=200',
+        'https://www.midnight.city/api/public/listings?limit=200',
+        'https://www.midnight.city/api/trade-offers?limit=200',
+        'https://www.midnight.city/observer/api/listings?limit=200',
+        'https://www.midnight.city/observer/api/trade-offers?limit=200'
       ];
 
-      for (const ep of observerGlobalPaths) {
-        for (const tok of tokens) {
+      for (const fullUrl of globalEndpoints) {
+        for (const tok of [...tokens, '']) {
           try {
-            const r = await fetch(creds.observerUrl + ep, {
-              headers: { Accept: 'application/json', Authorization: 'Bearer ' + tok }
-            });
+            const headers = { Accept: 'application/json' };
+            if (tok) headers.Authorization = 'Bearer ' + tok;
+            const r = await fetch(fullUrl, { headers });
             if (!r.ok) continue;
+            const ct = String(r.headers.get('content-type') || '');
+            if (!ct.includes('json')) continue;
             const d = await r.json().catch(() => null);
-            const arr = Array.isArray(d) ? d : (d?.offers || d?.tradeOffers || d?.listings || d?.items || d?.data || []);
+            const arr = Array.isArray(d)
+              ? d
+              : (d?.listings || d?.tradeOffers || d?.offers || d?.items || d?.results || d?.data || []);
             if (Array.isArray(arr) && arr.length > 0) {
-              arr.forEach((row, i) => ingestOfferRow(row, i));
+              arr.forEach((row, i) => ingestPublicRow(row, i));
             }
-            if (collectedOffers.size >= 15) break;
+            if (publicOffersMap.size > 6) break;
           } catch {}
         }
-        if (collectedOffers.size >= 15) break;
+        if (publicOffersMap.size > 6) break;
       }
 
-      // 2) Public Midnight City `/listings` SSR/JSON Hydrator Fallback!
-      //    If Observer's agent-scoped endpoints only returned DigiWonka's own 1-5 offers,
-      //    pull the live public Trade Hall page (`https://www.midnight.city/listings`) and extract
-      //    every live open listing (Next.js flight JSON / structured listing cards)!
-      if (collectedOffers.size < 10) {
-        for (const pubUrl of [
-          'https://www.midnight.city/api/listings?limit=100',
-          'https://www.midnight.city/listings'
-        ]) {
+      // 2) Server-Side Authenticated WebSocket Snapshot (`wss://.../ws/trade-offers`)!
+      //    Node 22 natively supports `WebSocket` (or `ws` package) with auth query/headers if REST endpoints above were agent-scoped!
+      if (publicOffersMap.size <= 5) {
+        const wsBase = creds.observerUrl.replace(/^http/i, 'ws');
+        const wsCandidates = [
+          wsBase + '/ws/trade-offers' + (tokens[0] ? '?token=' + encodeURIComponent(tokens[0]) : ''),
+          wsBase + '/ws/listings' + (tokens[0] ? '?token=' + encodeURIComponent(tokens[0]) : ''),
+          'wss://www.midnight.city/observer/ws/trade-offers' + (tokens[0] ? '?token=' + encodeURIComponent(tokens[0]) : '')
+        ];
+        for (const wsUrl of wsCandidates) {
+          if (publicOffersMap.size > 6) break;
           try {
-            const r = await fetch(pubUrl, {
-              headers: {
-                Accept: pubUrl.endsWith('/listings') ? 'text/html,application/xhtml+xml' : 'application/json',
-                'User-Agent': 'PLG-OMNIhub-OrderbookSync/2.2'
+            const WSClass = globalThis.WebSocket || (await import('ws').then((m) => m.default).catch(() => null));
+            if (!WSClass) break;
+            await new Promise((resolve) => {
+              let settled = false;
+              const done = () => {
+                if (!settled) { settled = true; try { sock.close(); } catch {} resolve(); }
+              };
+              const timer = setTimeout(done, 2400);
+              const sock = tokens[0] && WSClass.length >= 2
+                ? new WSClass(wsUrl, { headers: { Authorization: 'Bearer ' + tokens[0] } })
+                : new WSClass(wsUrl);
+              const onMsg = (ev) => {
+                try {
+                  const rawStr = typeof ev?.data === 'string' ? ev.data : Buffer.isBuffer(ev) ? ev.toString('utf8') : String(ev?.data || ev || '');
+                  const parsed = JSON.parse(rawStr);
+                  const arr = Array.isArray(parsed)
+                    ? parsed
+                    : (parsed?.offers || parsed?.tradeOffers || parsed?.listings || parsed?.snapshot || parsed?.items || (parsed?.offer ? [parsed.offer] : []));
+                  if (Array.isArray(arr) && arr.length > 0) {
+                    arr.forEach((r, idx) => ingestPublicRow(r, idx));
+                    if (publicOffersMap.size > 6) { clearTimeout(timer); done(); }
+                  }
+                } catch {}
+              };
+              if (typeof sock.on === 'function') {
+                sock.on('message', onMsg);
+                sock.on('error', () => { clearTimeout(timer); done(); });
+                sock.on('close', () => { clearTimeout(timer); done(); });
+              } else {
+                sock.onmessage = onMsg;
+                sock.onerror = () => { clearTimeout(timer); done(); };
+                sock.onclose = () => { clearTimeout(timer); done(); };
               }
             });
-            if (!r.ok) continue;
-            const text = await r.text();
-
-            if (text.trim().startsWith('{') || text.trim().startsWith('[')) {
-              const parsed = JSON.parse(text);
-              const arr = Array.isArray(parsed) ? parsed : (parsed?.listings || parsed?.offers || parsed?.items || []);
-              if (Array.isArray(arr)) arr.forEach((row, i) => ingestOfferRow(row, i));
-            } else {
-              // Extract embedded JSON objects containing offer/listing fields from Next.js flight stream (`self.__next_f.push`)
-              const unescaped = text.replace(/\\"/g, '"');
-              // Pattern A: Structured JSON objects inside Next.js flight payload
-              const jsonObjRegex = /\{[^{}]*"(?:offerId|listingId|giveItemId|receiveItem|itemId)"[^{}]*\}/g;
-              const objMatches = unescaped.match(jsonObjRegex) || [];
-              objMatches.forEach((chunk, idx) => {
-                try {
-                  ingestOfferRow(JSON.parse(chunk), idx);
-                } catch {}
-              });
-
-              // Pattern B: Visible rendered HTML/text listing rows ("YOU RECEIVE 1,000 Security Seal YOU PAY 3,000 Crystal ... TRADER Mr. Beast")
-              const cleanText = text
-                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-                .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-                .replace(/<[^>]+>/g, ' ')
-                .replace(/\s+/g, ' ');
-
-              const rowRe = /YOU RECEIVE\s+([\d,]+)\s+([A-Za-z0-9][A-Za-z0-9 '\-]{1,42}?)\s+YOU PAY\s+([\d,]+)\s+([A-Za-z0-9][A-Za-z0-9 '\-]{1,42}?)\s+[\d.,]+\s+[A-Za-z0-9 '\-]+\/\s*[A-Za-z0-9 '\-]+\s+TRADER\s+([A-Za-z0-9_$. '\-]{2,32}?)\s+Posted/gi;
-              let m;
-              let rIdx = 0;
-              while ((m = rowRe.exec(cleanText)) !== null && rIdx < 100) {
-                const recQty = Number(String(m[1]).replace(/,/g, '')) || 1;
-                const recName = String(m[2]).trim();
-                const payQty = Number(String(m[3]).replace(/,/g, '')) || 1;
-                const payName = String(m[4]).trim();
-                const trader = String(m[5]).trim();
-                // Note: On /listings, "YOU RECEIVE X ItemA, YOU PAY Y Crystal" means the Maker is OFFERING X ItemA and ASKING Y Crystal!
-                ingestOfferRow(
-                  {
-                    id: `pub-${normalizeSlug(trader)}-${normalizeSlug(recName)}-${recQty}-${payQty}-${rIdx}`,
-                    giveItemId: normalizeSlug(recName),
-                    giveItemName: recName,
-                    giveQuantity: recQty,
-                    wantItemId: normalizeSlug(payName),
-                    wantItemName: payName,
-                    wantQuantity: payQty,
-                    makerName: trader,
-                    status: 'open'
-                  },
-                  rIdx++
-                );
-              }
-            }
-            if (collectedOffers.size >= 10) break;
           } catch {}
         }
       }
 
-      // 3) Always merge DigiWonka's tracked active slots from Firestore (`omniActiveTradeSlots`) too!
-      try {
-        const db = (await import('firebase-admin/firestore')).getFirestore();
-        const slotDoc = await db.collection('omniActiveTradeSlots').doc(creds.agentId).get();
-        if (slotDoc.exists) {
-          for (const o of slotDoc.data()?.offers || []) {
-            ingestOfferRow({ ...o, agentId: creds.agentId, makerName: 'DigiWonka' });
-          }
-        }
-      } catch {}
-
-      const offersArray = [...collectedOffers.values()];
+      const offersArray = [...publicOffersMap.values()];
       res.status(200).json({
         ok: true,
-        streamMode: 'LIVE_REST_POLL_6S',
+        streamMode: 'CITY_PUBLIC_ORDERBOOK',
         count: offersArray.length,
         total: offersArray.length,
         offers: offersArray,
@@ -954,7 +924,8 @@ export const omniApi = onRequest(
                   item.agentId || item.sellerAgentId || item.makerAgentId || item.creatorAgentId || item.traderId || item.agent?.id || ''
                 );
                 const sellerName = String(item.traderName || item.sellerName || item.agent?.name || '');
-                if (seller && seller !== creds.agentId && sellerName.toLowerCase() !== 'digiwonka') continue;
+                const isPersonalEndpoint = ep.includes('/agents/' + enc + '/trade-offers');
+                if (!isPersonalEndpoint && seller && seller !== creds.agentId && sellerName.toLowerCase() !== 'digiwonka') continue;
                 if (!seller && ep === '/api/listings' && sellerName.toLowerCase() !== 'digiwonka') continue;
 
                 const st = String(item.status || item.state || 'open').toLowerCase();
@@ -1029,6 +1000,10 @@ export const omniApi = onRequest(
           ok: true,
           agentId: creds.agentId,
           offers: openOffers,
+          activeOffers: openOffers,
+          openOffers: openOffers,
+          agentOffers: openOffers,
+          slots: openOffers,
           tradeOffers: openOffers,
           listings: openOffers,
           openSlots: openOffers.length,
@@ -1207,6 +1182,10 @@ export const omniApi = onRequest(
         executions,
         errors,
         offers: finalOffers,
+        activeOffers: finalOffers,
+        openOffers: finalOffers,
+        agentOffers: finalOffers,
+        slots: finalOffers,
         tradeOffers: finalOffers,
         listings: finalOffers,
         openSlots: finalOffers.length,

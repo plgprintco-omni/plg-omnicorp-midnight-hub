@@ -777,7 +777,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       }),
       observerFetchJson(observerUrl, `/api/skill/agents/${encId}/agents`, { token: readToken }),
       activeLease?.token
-        ? observerFetchJson(observerUrl, `/api/skill/agents/${encId}/trade-offers`, {
+        ? observerFetchJson(observerUrl, `/api/agents/${encId}/trade-offers`, {
             token: activeLease.token
           })
         : Promise.resolve({ offers: [] }),
