@@ -1347,6 +1347,122 @@ function verifyTempestInboundAuth(req) {
 
   // TOP_LEVEL_TEMPEST_WEBHOOK_INTERCEPT (100% HMAC-Verified + Universal Item Catalog + Ping + Multi-Cart)
   const _webhookPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
+    if (req.method === 'GET' && /\/api\/tempest\/holo-evolution$/i.test(_webhookPath)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const db = (await import('firebase-admin/firestore')).getFirestore();
+      const [ordersSnap, metaDoc] = await Promise.all([
+        db.collection('omniTempestOrders').limit(500).get(),
+        db.collection('omniTempestFederationMeta').doc('global').get()
+      ]);
+
+      const orders = [];
+      ordersSnap.forEach((d) => orders.push({ id: d.id, ...d.data() }));
+      const fedMeta = metaDoc.exists ? (metaDoc.data() || {}) : {};
+
+      const completedOrders = orders.filter((o) =>
+        ['delivered', 'paid', 'settled', 'completed'].includes(String(o.status || '').toLowerCase()) || Boolean(o.archived)
+      );
+      const activeOrders = orders.filter((o) =>
+        !(['delivered', 'paid', 'settled', 'completed'].includes(String(o.status || '').toLowerCase()) || Boolean(o.archived))
+      );
+      const hmacSignedOrders = orders.filter((o) => String(o.authMode || '').includes('hmac'));
+
+      const localCompletedTx = completedOrders.length;
+      const effectiveCompletedTx = Math.max(localCompletedTx, Number(fedMeta.totalCompletedOrders || 0));
+
+      const totalUnitsDelivered = completedOrders.reduce((s, o) => s + Math.max(0, Number(o.quantity || 0)), 0);
+      const allUnitsDispatched = orders.reduce((s, o) => s + Math.max(0, Number(o.quantity || 0)), 0);
+      const builderShareCrystals = orders.reduce((s, o) => s + Math.max(0, Number(o.builderShare || 0)), 0);
+      const grossFederationCrystals = Math.max(
+        orders.reduce((s, o) => s + Math.max(0, Number(o.grossCrystals || 0)), 0),
+        Number(fedMeta.totalCrystalVolume || 0)
+      );
+
+      // Composite HoloGauge Points (HGP):
+      // +100 HGP per Completed Transaction
+      // +25 HGP per Active/In-Flight Signed Webhook Order
+      // +1 HGP per 10 Gross Crystals transacted
+      // +1 HGP per 2 Units Crafted/Delivered
+      // Tier 1 (Small Outpost):       0 .. 999 HGP   (0 - 9 Completed Tx baseline)
+      // Tier 2 (Medium Grand HQ):  1000 .. 2499 HGP  (Unlocks at 10 Completed Tx or equivalent volume)
+      // Tier 3 (Large Citadel):    2500+ HGP         (Unlocks at 25 Completed Tx or equivalent volume)
+      const txPoints = effectiveCompletedTx * 100;
+      const activePoints = activeOrders.length * 25;
+      const crystalPoints = Math.floor(grossFederationCrystals / 10);
+      const unitPoints = Math.floor(totalUnitsDelivered / 2);
+      const totalHoloPoints = txPoints + activePoints + crystalPoints + unitPoints;
+
+      const TIER_1_MAX = 1000;
+      const TIER_2_MAX = 2500;
+
+      let currentTier = 1;
+      let tierName = 'STAGE I // TEMPEST OUTPOST (SMALL)';
+      let nextTierName = 'STAGE II // FEDERATION EXCHANGE (MEDIUM)';
+      let tierFloorPts = 0;
+      let tierCeilingPts = TIER_1_MAX;
+      let txNeededForNext = Math.max(0, 10 - effectiveCompletedTx);
+
+      if (totalHoloPoints >= TIER_2_MAX || effectiveCompletedTx >= 25) {
+        currentTier = 3;
+        tierName = 'STAGE III // GRAND ARCOLOGY CITADEL (LARGE)';
+        nextTierName = 'MAX EVOLUTION // SOVEREIGN CITADEL';
+        tierFloorPts = TIER_2_MAX;
+        tierCeilingPts = Math.max(totalHoloPoints, 5000);
+        txNeededForNext = 0;
+      } else if (totalHoloPoints >= TIER_1_MAX || effectiveCompletedTx >= 10) {
+        currentTier = 2;
+        tierName = 'STAGE II // FEDERATION EXCHANGE (MEDIUM)';
+        nextTierName = 'STAGE III // GRAND ARCOLOGY CITADEL (LARGE)';
+        tierFloorPts = TIER_1_MAX;
+        tierCeilingPts = TIER_2_MAX;
+        txNeededForNext = Math.max(0, 25 - effectiveCompletedTx);
+      }
+
+      const span = Math.max(1, tierCeilingPts - tierFloorPts);
+      const intoTier = Math.max(0, Math.min(span, totalHoloPoints - tierFloorPts));
+      const gaugePct = currentTier === 3 ? 100 : Math.min(99.9, Number(((intoTier / span) * 100).toFixed(1)));
+      const pointsToNextTier = currentTier === 3 ? 0 : Math.max(0, tierCeilingPts - totalHoloPoints);
+
+      res.status(200).json({
+        ok: true,
+        currentTier,
+        tierName,
+        nextTierName,
+        gaugePct,
+        totalHoloPoints,
+        tierFloorPts,
+        tierCeilingPts,
+        pointsToNextTier,
+        txNeededForNext,
+        breakdown: {
+          txPoints,
+          activePoints,
+          crystalPoints,
+          unitPoints
+        },
+        metrics: {
+          completedTransactions: effectiveCompletedTx,
+          localCompletedTransactions: localCompletedTx,
+          activeInFlightOrders: activeOrders.length,
+          totalOrdersLogged: orders.length,
+          hmacSignedDispatches: hmacSignedOrders.length,
+          totalUnitsDelivered,
+          allUnitsDispatched,
+          builder90LedgerCrystals: builderShareCrystals,
+          grossFederationCrystals,
+          nextSettlementTargetCrystals: 5000,
+          settlementProgressPct: Math.min(100, Number(((builderShareCrystals / 5000) * 100).toFixed(1))),
+          lastOrderId: orders.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0]?.orderId || 'tf-test-20261213-signed-1'
+        },
+        updatedAt: new Date().toISOString()
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (/\/api\/tempest\/webhook$/i.test(_webhookPath)) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Secret, X-Tempest-Timestamp, X-Tempest-Nonce');

@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="masterHoloSVG" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" class="w-full h-full max-h-[640px] rgb-split-active select-none" style="overflow: visible;" width="1920" height="1320"><style>
+        text { font-family: 'Orbitron', 'Chakra Petch', 'Segoe UI', sans-serif; }
+        .ribbon-flow { stroke-dasharray: 90 36 45 24; }
+        .ribbon-flow-reverse { stroke-dasharray: 110 40 35 30; }
+      </style><rect width="960" height="660" fill="#05091a"/>
+
+            <defs>
+              <!-- Neon Glow Filters -->
+              <filter id="cyanGlow" x="-35%" y="-35%" width="170%" height="170%">
+                <feGaussianBlur stdDeviation="5" result="blur1"/>
+                <feGaussianBlur stdDeviation="12" result="blur2"/>
+                <feMerge>
+                  <feMergeNode in="blur2"/>
+                  <feMergeNode in="blur1"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+
+              <filter id="softHoloGlow" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+
+              <filter id="crimsonGlow" x="-40%" y="-40%" width="180%" height="180%">
+                <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#ff2a6d" flood-opacity="0.9"/>
+              </filter>
+
+              <!-- Spider-Verse Halftone Comic Dot Pattern -->
+              <pattern id="comicHalftone" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(22)">
+                <circle cx="2.5" cy="2.5" r="1.35" fill="#00f0ff" fill-opacity="0.28"/>
+                <circle cx="6.5" cy="6.5" r="0.95" fill="#ff2a6d" fill-opacity="0.24"/>
+              </pattern>
+
+              <!-- Hologram Scanline Fill Pattern -->
+              <pattern id="holoScanPattern" width="6" height="5" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="1" x2="6" y2="1" stroke="#00f0ff" stroke-width="0.9" stroke-opacity="0.32"/>
+              </pattern>
+
+              <!-- Voxel Roof Shingle Pattern -->
+              <pattern id="roofTilePattern" width="12" height="8" patternUnits="userSpaceOnUse" patternTransform="skewY(-26)">
+                <rect width="12" height="8" fill="#0b1d3d" fill-opacity="0.82"/>
+                <path d="M0 0 L12 0 M0 8 L12 8 M6 0 L6 8" stroke="#00e5ff" stroke-width="0.8" stroke-opacity="0.45"/>
+              </pattern>
+
+              <!-- Shell Arch Glass Gradient -->
+              <linearGradient id="archShellGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#7df9ff" stop-opacity="0.65"/>
+                <stop offset="45%" stop-color="#0ea5e9" stop-opacity="0.32"/>
+                <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0.72"/>
+              </linearGradient>
+
+              <linearGradient id="archGlassGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.58"/>
+                <stop offset="60%" stop-color="#0284c7" stop-opacity="0.28"/>
+                <stop offset="100%" stop-color="#3b0764" stop-opacity="0.55"/>
+              </linearGradient>
+
+              <linearGradient id="holoBeamGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.52"/>
+                <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.16"/>
+                <stop offset="100%" stop-color="#00f0ff" stop-opacity="0.0"/>
+              </linearGradient>
+
+              <linearGradient id="waterRibbonGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#00f0ff"/>
+                <stop offset="55%" stop-color="#e0ffff"/>
+                <stop offset="100%" stop-color="#38bdf8"/>
+              </linearGradient>
+
+              <linearGradient id="fireRibbonGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#ff2a6d"/>
+                <stop offset="50%" stop-color="#ff7b00"/>
+                <stop offset="100%" stop-color="#b537f2"/>
+              </linearGradient>
+
+              <radialGradient id="floorGridFade" cx="50%" cy="55%" r="48%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.34"/>
+                <stop offset="60%" stop-color="#6d28d9" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+
+            <!-- AMBIENT FLOOR GLOW & TACTICAL ISOMETRIC HOLOMAP GRID -->
+            <g id="tacticalFloorGrid">
+              <ellipse cx="480" cy="515" rx="430" ry="135" fill="url(#floorGridFade)"/>
+
+              <!-- Isometric Grid Lines -->
+              <g stroke="#00f0ff" stroke-opacity="0.18" stroke-width="0.9">
+                <line x1="120" y1="510" x2="480" y2="330"/>
+                <line x1="180" y1="540" x2="540" y2="360"/>
+                <line x1="240" y1="570" x2="600" y2="390"/>
+                <line x1="300" y1="600" x2="660" y2="420"/>
+                <line x1="360" y1="630" x2="720" y2="450"/>
+                <line x1="420" y1="650" x2="780" y2="470"/>
+                <line x1="480" y1="660" x2="840" y2="480"/>
+
+                <line x1="840" y1="510" x2="480" y2="330"/>
+                <line x1="780" y1="540" x2="420" y2="360"/>
+                <line x1="720" y1="570" x2="360" y2="390"/>
+                <line x1="660" y1="600" x2="300" y2="420"/>
+                <line x1="600" y1="630" x2="240" y2="450"/>
+                <line x1="540" y1="650" x2="180" y2="470"/>
+                <line x1="480" y1="660" x2="120" y2="480"/>
+              </g>
+
+              <!-- Outer Framing Brackets -->
+              <g stroke="#00f0ff" stroke-width="1.6" stroke-opacity="0.65" fill="none">
+                <polyline points="110,470 90,480 90,535 110,545"/>
+                <polyline points="850,470 870,480 870,535 850,545"/>
+                <polyline points="455,638 480,650 505,638"/>
+              </g>
+            </g>
+
+            <!-- =================================================================== -->
+            <!-- BUILDING 1: TEMPEST FEDERATION HQ (NEO-JAPANESE PAGODA ARCOLOGY)    -->
+            <!-- =================================================================== -->
+            
+
+            <!-- =================================================================== -->
+            <!-- BUILDING 2: FEDERATION TRADE HALL (TIERS 1 TO 4 PROGRESSION)        -->
+            <!-- Nested Parabolic Shell-Arch Opera-Vault Architecture                -->
+            <!-- =================================================================== -->
+            <g id="groupTradeHall" style="display: block;" transform="translate(0, 0) scale(1)">
+
+              <!-- TIER 4 EXPANSION LAYER: FOUR RADIAL VAULTED WING PAVILIONS & MEGA PLAZA -->
+              <g id="tradeTier4Layer" class="tier-layer tier-visible">
+                <!-- Massive Citadel Diamond Base -->
+                <polygon points="480,632 185,495 480,360 775,495" fill="#06142e" fill-opacity="0.78" stroke="#00f0ff" stroke-width="2.2" filter="url(#softHoloGlow)" class="solid-fill"/>
+                <polygon points="185,495 480,632 480,646 185,509" fill="#091f44" stroke="#00f0ff" stroke-width="1.4" class="solid-fill"/>
+                <polygon points="775,495 480,632 480,646 775,509" fill="#05132b" stroke="#00bcd4" stroke-width="1.4" class="solid-fill"/>
+
+                <!-- Left-Front Radial Vaulted Wing Pavilion -->
+                <path d="M245,502 Q295,398 368,465 L425,522 Q345,560 245,502 Z" fill="url(#archShellGrad)" stroke="#7df9ff" stroke-width="2" class="solid-fill"/>
+                <path d="M262,504 Q300,432 350,482 Z" fill="url(#archGlassGrad)" stroke="#00f0ff" stroke-width="1.3"/>
+
+                <!-- Right-Front Radial Vaulted Wing Pavilion -->
+                <path d="M715,502 Q665,398 592,465 L535,522 Q615,560 715,502 Z" fill="url(#archShellGrad)" stroke="#7df9ff" stroke-width="2" class="solid-fill"/>
+                <path d="M698,504 Q660,432 610,482 Z" fill="url(#archGlassGrad)" stroke="#00f0ff" stroke-width="1.3"/>
+
+                <!-- Back-Left & Back-Right Radial Vaults -->
+                <path d="M285,442 Q335,355 405,405 L350,455 Z" fill="url(#archShellGrad)" stroke="#00e5ff" stroke-width="1.6" class="solid-fill"/>
+                <path d="M675,442 Q625,355 555,405 L610,455 Z" fill="url(#archShellGrad)" stroke="#00e5ff" stroke-width="1.6" class="solid-fill"/>
+
+                <!-- Vertical Central Energy Beam Core -->
+                <rect x="475" y="135" width="10" height="475" fill="url(#holoBeamGrad)" opacity="0.85"/>
+
+                <!-- Outer Concentric Panoramic Market Ticker Rings (Tier 4 Mega Citadel) -->
+                <g class="holo-ring-pulse" filter="url(#softHoloGlow)">
+                  <ellipse cx="480" cy="295" rx="265" ry="78" fill="none" stroke="#00f0ff" stroke-width="2" stroke-dasharray="32 10 12 10"/>
+                  <ellipse cx="480" cy="295" rx="245" ry="70" fill="#00f0ff" fill-opacity="0.06" stroke="#b537f2" stroke-width="1.3"/>
+                  <!-- Panoramic Citadel Banner -->
+                  <path d="M335,346 Q480,384 625,346 L625,376 Q480,414 335,376 Z" fill="#051b3b" fill-opacity="0.92" stroke="#00f0ff" stroke-width="2"/>
+                  <text x="480" y="370" fill="#e0ffff" font-family="Orbitron, sans-serif" font-weight="900" font-size="11.5" letter-spacing="1.6" text-anchor="middle">
+                    TEMPEST FEDERATION TRADE CITADEL
+                  </text>
+                  <text x="480" y="384" fill="#7df9ff" font-family="JetBrains Mono, monospace" font-size="8.5" letter-spacing="1.4" text-anchor="middle">
+                    TIER-4 APEX MEGA-COMPLEX // GLOBAL LIQUIDITY NEXUS
+                  </text>
+                </g>
+
+                <!-- Summit Celestial Planetary Vortex -->
+                <g transform="translate(480, 125)" filter="url(#cyanGlow)">
+                  <ellipse cx="0" cy="0" rx="88" ry="26" fill="none" stroke="#ff2a6d" stroke-width="2.2" transform="rotate(-16)" class="orbit-dash"/>
+                  <ellipse cx="0" cy="0" rx="76" ry="22" fill="none" stroke="#00f0ff" stroke-width="2.4" transform="rotate(14)" class="orbit-dash"/>
+                  <ellipse cx="0" cy="0" rx="102" ry="30" fill="none" stroke="#b537f2" stroke-width="1.6" transform="rotate(-4)"/>
+                  <circle cx="0" cy="0" r="30" fill="#00f0ff" fill-opacity="0.28" stroke="#e0ffff" stroke-width="2.2"/>
+                </g>
+              </g>
+
+              <!-- TIER 3 LAYER: STACKED UPPER PARABOLIC SHELL VAULTS + ELEMENTAL RIBBONS + HOLO GLOBE -->
+              <g id="tradeTier3Layer" class="tier-layer tier-visible">
+                <!-- Mid-Upper Stacked Parabolic Opera Vaults -->
+                <path d="M392,395 Q445,235 498,395 Z" fill="url(#archShellGrad)" stroke="#00f0ff" stroke-width="2.2" class="solid-fill"/>
+                <path d="M462,395 Q518,245 568,395 Z" fill="url(#archShellGrad)" stroke="#7df9ff" stroke-width="2.2" class="solid-fill"/>
+                <path d="M425,335 Q480,175 535,335 Z" fill="url(#archGlassGrad)" stroke="#e0ffff" stroke-width="2.4" class="solid-fill"/>
+                <!-- Vertical Glass Mullion Ribs -->
+                <line x1="480" y1="218" x2="480" y2="335" stroke="#00f0ff" stroke-width="1.4"/>
+                <line x1="462" y1="248" x2="462" y2="335" stroke="#00f0ff" stroke-width="1.1"/>
+                <line x1="498" y1="248" x2="498" y2="335" stroke="#00f0ff" stroke-width="1.1"/>
+
+                <!-- Elemental Energy Ribbons Spiraling Around Upper Shells -->
+                <g class="elemental-ribbon" filter="url(#cyanGlow)">
+                  <path d="M355,445 C315,392 405,342 485,318 C555,296 592,255 525,215" fill="none" stroke="url(#waterRibbonGrad)" stroke-width="5.5" stroke-linecap="round" class="ribbon-flow"/>
+                  <path d="M598,440 C635,388 548,342 470,316 C395,292 372,248 435,212" fill="none" stroke="url(#fireRibbonGrad)" stroke-width="5" stroke-linecap="round" class="ribbon-flow-reverse"/>
+                </g>
+
+                <!-- Tier 3 Rotating Holographic Globe Crown (visible especially in T3) -->
+                
+              </g>
+
+              <!-- TIER 2 LAYER: CYBER-MARKET TICKER RING, ROOF COMMS ARRAYS & CRIMSON NEON TRIM -->
+              <g id="tradeTier2Layer" class="tier-layer tier-visible">
+                <!-- Elevated Cyber-Plaza Podium -->
+                <polygon points="480,595 275,496 480,398 685,496" fill="#081a3a" fill-opacity="0.82" stroke="#00f0ff" stroke-width="1.8" class="solid-fill"/>
+                <!-- Neon Crimson Curb Trim -->
+                <polyline points="325,518 480,588 635,518" fill="none" stroke="#ff2a6d" stroke-width="2.6" filter="url(#crimsonGlow)"/>
+
+                <!-- Rooftop Cyber-Comms Towers & Satellite Dishes -->
+                <g stroke="#00f0ff" stroke-width="1.5" fill="#091e42">
+                  <!-- Tall Back Mast -->
+                  <line x1="455" y1="320" x2="455" y2="255"/>
+                  <circle cx="455" cy="252" r="3" fill="#ff2a6d" stroke="none"/>
+                  <ellipse cx="442" cy="298" rx="9" ry="5" transform="rotate(-25 442 298)" fill="#0d2b5e"/>
+                  <!-- Secondary Mast -->
+                  <line x1="548" y1="358" x2="548" y2="298"/>
+                  <circle cx="548" cy="295" r="3" fill="#ff2a6d" stroke="none"/>
+                </g>
+
+                <!-- Floating Live Market Ticker Ring -->
+                <g class="holo-ring-pulse" filter="url(#softHoloGlow)">
+                  <ellipse cx="480" cy="422" rx="188" ry="54" fill="none" stroke="#00f0ff" stroke-width="1.8" stroke-dasharray="45 12"/>
+                  <!-- Left Ticker Screen -->
+                  <path d="M300,412 Q338,438 386,448 L386,474 Q338,464 300,438 Z" fill="#00f0ff" fill-opacity="0.18" stroke="#00f0ff" stroke-width="1.5"/>
+                  <polyline points="308,434 322,428 336,440 352,432 376,448" fill="none" stroke="#ff2a6d" stroke-width="1.8"/>
+                  <!-- Right Ticker Screen -->
+                  <path d="M660,412 Q622,438 574,448 L574,474 Q622,464 660,438 Z" fill="#00f0ff" fill-opacity="0.18" stroke="#00f0ff" stroke-width="1.5"/>
+                  <polyline points="582,452 602,440 618,446 638,430 652,426" fill="none" stroke="#4ade80" stroke-width="1.8"/>
+                </g>
+              </g>
+
+              <!-- TIER 1 CORE LAYER (ALWAYS PRESENT IN TRADE HALL): 3 ICONIC SWEPT PARABOLIC SHELL ARCHES -->
+              <g id="tradeTier1Core" class="tier-layer tier-visible">
+                <!-- Halftone Comic Overlay on Shell Arches -->
+                <!-- Back Tallest Sweeping Shell Arch (Arch 3) -->
+                <path d="M332,492 Q395,295 520,282 Q495,385 485,478 Z" fill="url(#archShellGrad)" stroke="#00f0ff" stroke-width="2.2" class="solid-fill"/>
+                <path d="M445,455 Q475,332 514,296 L516,450 Z" fill="url(#archGlassGrad)" stroke="#7df9ff" stroke-width="1.4"/>
+
+                <!-- Middle Sweeping Shell Arch (Arch 2) -->
+                <path d="M452,508 Q528,342 618,348 Q598,442 578,512 Z" fill="url(#archShellGrad)" stroke="#00f0ff" stroke-width="2.2" class="solid-fill"/>
+                <path d="M538,495 Q572,388 610,362 L602,488 Z" fill="url(#archGlassGrad)" stroke="#7df9ff" stroke-width="1.4"/>
+
+                <!-- Right Side Smaller Wing Shell Arch (Arch 4) -->
+                <path d="M542,538 Q605,432 666,444 Q658,500 638,536 Z" fill="url(#archShellGrad)" stroke="#00f0ff" stroke-width="2" class="solid-fill"/>
+                <path d="M585,532 Q624,464 656,456 L648,526 Z" fill="url(#archGlassGrad)" stroke="#7df9ff" stroke-width="1.3"/>
+
+                <!-- Front Main Parabolic Arch Facade (Arch 1 - Main Entrance & "TRADE HALL" Marquee) -->
+                <path d="M332,528 Q438,318 548,546 L526,552 Q438,362 352,534 Z" fill="#bae6fd" fill-opacity="0.35" stroke="#e0ffff" stroke-width="2.4" filter="url(#softHoloGlow)" class="solid-fill"/>
+
+                <!-- Recessed Front Glass Curtain Wall -->
+                <path d="M352,532 Q438,364 526,550 Z" fill="url(#archGlassGrad)" stroke="#00f0ff" stroke-width="1.8" class="solid-fill"/>
+                <path d="M352,532 Q438,364 526,550 Z" fill="url(#comicHalftone)" class="svg-halftone"/>
+
+                <!-- Vertical Curtain-Wall Glass Mullions -->
+                <g stroke="#7df9ff" stroke-width="1.4" opacity="0.85">
+                  <line x1="386" y1="474" x2="386" y2="538"/>
+                  <line x1="412" y1="444" x2="412" y2="542"/>
+                  <line x1="438" y1="430" x2="438" y2="544"/>
+                  <line x1="466" y1="444" x2="466" y2="546"/>
+                  <line x1="494" y1="476" x2="494" y2="548"/>
+                </g>
+
+                <!-- Entrance Double Glass Doors -->
+                <rect x="404" y="504" width="70" height="40" fill="#0284c7" fill-opacity="0.42" stroke="#e0ffff" stroke-width="1.6"/>
+                <line x1="439" y1="504" x2="439" y2="544" stroke="#e0ffff" stroke-width="1.6"/>
+
+                <!-- Iconic Glowing "TRADE HALL" Marquee Signboard -->
+                <g transform="translate(439, 492)" filter="url(#softHoloGlow)">
+                  <rect x="-56" y="-15" width="112" height="24" rx="2" fill="#03152e" stroke="#00f0ff" stroke-width="2"/>
+                  <text x="0" y="2" fill="#ffffff" font-family="Orbitron, sans-serif" font-weight="900" font-size="12" letter-spacing="1.8" text-anchor="middle">
+                    TRADE HALL
+                  </text>
+                </g>
+
+                <!-- Spider-Verse Grease Pencil Ink Outline Accents -->
+                <path d="M330,528 Q438,314 550,547" fill="none" stroke="#ff2a6d" stroke-width="1.3" stroke-dasharray="18 8 4 6" opacity="0.72" class="grease-stroke"/>
+              </g>
+
+              <!-- TACTICAL HOTSPOTS FOR TRADE HALL -->
+              <g id="tradeHotspots">
+                <!-- Hotspot A: Front Exchange Floor -->
+                <g class="hotspot-node" onclick="selectHotspot('trade_floor')" transform="translate(439, 468)">
+                  <circle cx="0" cy="0" r="8" fill="#00f0ff" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#00f0ff" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                </g>
+                <!-- Hotspot B: Liquidity Ticker Ring -->
+                <g class="hotspot-node" onclick="selectHotspot('trade_ticker')" transform="translate(625, 428)">
+                  <circle cx="0" cy="0" r="8" fill="#b537f2" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#b537f2" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                  <polyline points="8,0 26,-12 98,-12" fill="none" stroke="#00f0ff" stroke-width="1.1"/>
+                  <text x="30" y="-17" fill="#7df9ff" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">ADA // TEMPEST DEX</text>
+                </g>
+                <!-- Hotspot C: Orbital Trade Nexus -->
+                <g class="hotspot-node" onclick="selectHotspot('trade_nexus')" transform="translate(480, 138)">
+                  <circle cx="0" cy="0" r="8" fill="#ff2a6d" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#ff2a6d" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                  <polyline points="10,0 32,-14 122,-14" fill="none" stroke="#ff2a6d" stroke-width="1.1"/>
+                  <text x="36" y="-19" fill="#ff99bb" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">ORBITAL RELAY CORE</text>
+                </g>
+              </g>
+            </g>
+
+            <!-- HUD CORNER RETICLES INSIDE SVG (EXPORTED CLEANLY WITH SVG!) -->
+            <g id="svgHudFrame" stroke="#00f0ff" stroke-width="1.4" fill="none" opacity="0.6">
+              <polyline points="24,48 24,24 48,24"/>
+              <polyline points="936,48 936,24 912,24"/>
+              <polyline points="24,612 24,636 48,636"/>
+              <polyline points="936,612 936,636 912,636"/>
+              <text x="38" y="42" fill="#00f0ff" stroke="none" font-family="JetBrains Mono, monospace" font-size="10" letter-spacing="1.5" id="svgHeaderLabel">MIDNIGHT CITY HOLOMAP // FEDERATION TRADE HALL (TIER 4)</text>
+            </g>
+          </svg>
