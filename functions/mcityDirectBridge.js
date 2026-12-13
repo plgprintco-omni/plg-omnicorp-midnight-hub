@@ -15,7 +15,7 @@ import {
 const DEFAULT_OBSERVER_URL = 'https://midnight.city/observer';
 const DEFAULT_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-carbon';
-const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro'];
 const GEMINI_KEY_RE = /^(AQ\.|AIza)[A-Za-z0-9._-]{12,}$/;
 const SOCIAL_CONVO_TTL_MS = 69 * 60 * 60 * 1000; // Hard 69-hour ephemeral auto-wipe
 
@@ -64,24 +64,61 @@ const memorySnapshotCache = new Map();
 const manualMoveCooldownMap = new Map();
 const visitedEmptySpacesMap = new Map();
 
-function markSpaceEmptyForSkill(agentId, skillId, spaceOrBldId) {
+function normalizeSpaceStem(idStr) {
+  return String(idStr || '')
+    .toLowerCase()
+    .replace(/-interior$/, '')
+    .replace(/^always-/, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function markSpaceEmptyForSkill(agentId, skillId, spaceOrBldId, brainObj = null) {
   if (!skillId || !spaceOrBldId) return;
   const key = `${agentId}:${skillId}`;
   if (!visitedEmptySpacesMap.has(key)) visitedEmptySpacesMap.set(key, new Map());
   const m = visitedEmptySpacesMap.get(key);
-  const exp = Date.now() + 25 * 60 * 1000;
+  const exp = Date.now() + 45 * 60 * 1000;
   const raw = String(spaceOrBldId).toLowerCase();
+  const stem = normalizeSpaceStem(raw);
   m.set(raw, exp);
-  m.set(raw.replace(/-interior$/, ''), exp);
+  if (stem) m.set(stem, exp);
+
+  if (brainObj) {
+    if (!brainObj.triedSpacesBySkill || typeof brainObj.triedSpacesBySkill !== 'object') {
+      brainObj.triedSpacesBySkill = {};
+    }
+    if (!brainObj.triedSpacesBySkill[skillId] || typeof brainObj.triedSpacesBySkill[skillId] !== 'object') {
+      brainObj.triedSpacesBySkill[skillId] = {};
+    }
+    brainObj.triedSpacesBySkill[skillId][raw] = exp;
+    if (stem) brainObj.triedSpacesBySkill[skillId][stem] = exp;
+  }
 }
 
-function wasSpaceTriedForSkill(agentId, skillId, spaceOrBldId) {
+function wasSpaceTriedForSkill(agentId, skillId, spaceOrBldId, brainObj = null) {
   if (!skillId || !spaceOrBldId) return false;
-  const m = visitedEmptySpacesMap.get(`${agentId}:${skillId}`);
-  if (!m) return false;
+  const now = Date.now();
   const raw = String(spaceOrBldId).toLowerCase();
-  const base = raw.replace(/-interior$/, '');
-  return Math.max(m.get(raw) || 0, m.get(base) || 0) > Date.now();
+  const stem = normalizeSpaceStem(raw);
+
+  const m = visitedEmptySpacesMap.get(`${agentId}:${skillId}`);
+  if (m) {
+    if ((m.get(raw) || 0) > now || (stem && (m.get(stem) || 0) > now)) return true;
+    for (const [k, exp] of m.entries()) {
+      if (exp > now && stem && k.length >= 4 && (stem.includes(k) || k.includes(stem))) return true;
+    }
+  }
+
+  const persisted = brainObj?.triedSpacesBySkill?.[skillId];
+  if (persisted && typeof persisted === 'object') {
+    if ((persisted[raw] || 0) > now || (stem && (persisted[stem] || 0) > now)) return true;
+    for (const [k, exp] of Object.entries(persisted)) {
+      if (Number(exp) > now && stem && k.length >= 4 && (stem.includes(k) || k.includes(stem))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function parseTimestampMs(val) {
@@ -2110,7 +2147,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
     if (targetSkillId && !isCurrentlyIndoors && navLists.buildings.length > 0) {
       const scoredBlds = navLists.buildings
-        .filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id))
+        .filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain))
         .map((b) => ({ b, score: scoreEntityForSkill(b, targetSkillId) }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score);
@@ -2131,7 +2168,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     }
 
     if (isCurrentlyIndoors) {
-      markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId);
+      markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId, brain);
       try {
         lastExecution = await executeSafeCityAction(
           creds,
@@ -2147,7 +2184,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     let nextNavDispatched = false;
     if (targetSkillId && navLists.districts.length > 0) {
       const scoredDist = navLists.districts
-        .filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id))
+        .filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain))
         .map((d) => ({ d, score: scoreEntityForSkill(d, targetSkillId) }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score);
@@ -2170,9 +2207,9 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
     if (!nextNavDispatched && creds.hasGeminiKey) {
       try {
-        const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id));
+        const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain));
         const realBuildingsTxt = untriedBlds.map((b) => `${b.id} ("${b.name || b.id}")`).join(', ') || 'NONE_UNTRIED_HERE';
-        const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id));
+        const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain));
         const realDistrictsTxt = untriedDists.map((d) => `${d.id} ("${d.name || d.id}")`).join(', ') || 'NONE_UNTRIED';
         const realAreasTxt = navLists.areas.slice(0, 20).map((a) => `${a.id || a.areaId} ("${a.name || a.kind || 'area'}", x:${a.x ?? a.position?.x ?? '?'}, y:${a.y ?? a.position?.y ?? '?'})`).join('; ') || 'NONE';
         const realRecipesTxt = (preSnap.recipes || []).slice(0, 20).map((r) => `${r.recipeId} (canCraft:${r.canCraftNow})`).join('; ') || 'NONE';
@@ -2206,7 +2243,7 @@ Return STRICT JSON:
         if (
           proposed &&
           !(!isCurrentlyIndoors && proposed.kind === 'exit_building') &&
-          !(proposed.kind === 'enter_building' && wasSpaceTriedForSkill(creds.agentId, targetSkillId, propTarget))
+          !(proposed.kind === 'enter_building' && wasSpaceTriedForSkill(creds.agentId, targetSkillId, propTarget, brain))
         ) {
           lastExecution = await executeSafeCityAction(creds, proposed, { fromAutonomousLoop: true });
           executedStepsLog.push(`[${proposed.kind}] ${gen.parsed?.thought || activeGoal}`);
@@ -2220,7 +2257,7 @@ Return STRICT JSON:
 
     // Systematic Untried Building / District Explorer Fallback (never sits idle on sidewalk!)
     if (!nextNavDispatched) {
-      const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id));
+      const untriedBlds = navLists.buildings.filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain));
       if (!isCurrentlyIndoors && untriedBlds.length > 0) {
         const nextBld = untriedBlds[0];
         try {
@@ -2233,13 +2270,13 @@ Return STRICT JSON:
           preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
           continue;
         } catch {
-          markSpaceEmptyForSkill(creds.agentId, targetSkillId, nextBld.id);
+          markSpaceEmptyForSkill(creds.agentId, targetSkillId, nextBld.id, brain);
         }
       }
 
-      const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id));
+      const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain));
       if (!isCurrentlyIndoors && untriedDists.length > 0) {
-        markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId);
+        markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId, brain);
         const nextDist = untriedDists[0];
         try {
           lastExecution = await executeSafeCityAction(
@@ -2263,6 +2300,7 @@ Return STRICT JSON:
   const nowIso = new Date().toISOString();
 
   const updatedBrain = await saveHostedBrainState(creds.agentId, {
+    triedSpacesBySkill: brain.triedSpacesBySkill || {},
     lastCronTickAt: nowIso,
     lastCronSummary: summary,
     recentCronLogs: [
