@@ -3037,21 +3037,6 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
     }
   }
 
-  const bagMapEarly = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
-  const rawEelsHeld = bagMapEarly.get('river_eel') || 0;
-  const rawFishHeld = bagMapEarly.get('fish') || 0;
-  // If we have < 6 river_eel in bag while training Cooking, stay at canal_eddy catching fish + river_eel (and cooking cook_fish right on the spot!)
-  // until we hold >= 6 river_eel — THEN walk across to Central Workshops (10,37) to batch-craft 6+ refine_river_eel_stock in one trip!
-  if (targetSkillId === 'cooking' && rawEelsHeld < 6 && rawFishHeld === 0) {
-    const fishNow = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
-    if (fishNow) {
-      return {
-        ...fishNow,
-        label: 'Batch-Catch Cooking Supply (' + rawEelsHeld + '/6 river_eel banked) -> ' + fishNow.label
-      };
-    }
-  }
-
   if (wsCoords && wsDist > 12) {
     return {
       kind: 'move_to',
