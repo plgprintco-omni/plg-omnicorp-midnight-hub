@@ -543,6 +543,27 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
 export const omniApi = onRequest(
   { region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
   async (req, res) => {
+  // TOP_LEVEL_TEMPEST_WEBHOOK_INTERCEPT
+  const _hookPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
+  if (_hookPath === '/api/tempest/webhook' || _hookPath.endsWith('/tempest/webhook')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Timestamp, X-Tempest-Nonce, X-Tempest-Secret');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+    if (req.method === 'GET') {
+      res.status(200).json({ ok: true, builder: 'DigiWonka', autoFulfill: true, hmacRequired: false });
+      return;
+    }
+    if (req.method === 'POST') {
+      try {
+        const out = await ingestAndAutoTaskTempestWebhook(req, req.body || {});
+        res.status(200).json(out);
+      } catch (e) {
+        res.status(400).json({ ok: false, error: e.message });
+      }
+      return;
+    }
+  }
     setCors(res);
     if (req.method === 'OPTIONS') return res.status(204).send('');
 

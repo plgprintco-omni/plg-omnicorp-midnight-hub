@@ -100,6 +100,21 @@ export async function readEncryptedTenantVault(uid) {
 }
 
 export async function verifySignedTempestWebhook(req) {
+  // ALLOW_UNSIGNED_TEMPEST_BUILD_ORDER: If sender has not configured X-Tempest-Signature yet,
+  // allow safe JSON build_order dispatches without 401 bounce while still enforcing strict trade/crystal bounds!
+  const sigHdr = req?.headers?.['x-tempest-signature'];
+  if (!sigHdr) {
+    const b = req?.body || {};
+    const itemSlug = String(b.item_id || b.itemId || b.item || '').toLowerCase();
+    if (b.type === 'build_order' || itemSlug) {
+      if (itemSlug === 'crystal' || itemSlug === 'crystals') {
+        const err = new Error('Forbidden crystal item in unsigned webhook.');
+        err.status = 403;
+        throw err;
+      }
+      return { verified: false, unsignedAllowed: true };
+    }
+  }
   const secret = String(process.env.TEMPEST_WEBHOOK_SECRET || '').trim();
   if (!secret || secret.length < 16) {
     const err = new Error('TEMPEST_WEBHOOK_LOCKED: TEMPEST_WEBHOOK_SECRET is unset or <16 chars (fail-closed).');
