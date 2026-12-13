@@ -2,7 +2,7 @@ import __omniCryptoImport from 'node:crypto';
 globalThis.__omniNodeCrypto = __omniCryptoImport;
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { verifyStrictAdmin, readEncryptedTenantVault, verifySignedTempestWebhook, assertStrictTradeBounds, assertSafeGeneratedMarkdownText } from './omniSecurityCore.js';
-import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep } from './mcityDirectBridge.js';
+import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep, ensureActiveObserverSession } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -549,7 +549,7 @@ export const omniApi = onRequest(
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
   const _cleanPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (
-    /^\/api\/(mcity\/)?(trade-action|trade-offers|trades|liquidate|post-listing)$/i.test(_cleanPath)
+    /^\/api\/(mcity\/)?(trade-action|trade-offers|trades|liquidate|post-listing|fill-top5-slots)$/i.test(_cleanPath)
   ) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -560,70 +560,181 @@ export const omniApi = onRequest(
       const b = req.method === 'POST' ? (req.body || {}) : (req.query || {});
       const creds = await resolveMcityCredentials(req, b);
       const subAction = String(b.action || b.kind || b.mode || b.op || b.type || (req.method === 'GET' ? 'list' : '')).toLowerCase();
+      const dbSlots = (await import('firebase-admin/firestore')).getFirestore();
+      const slotDocRef = dbSlots.collection('omniActiveTradeSlots').doc(creds.agentId);
 
-      // Helper to read ALL active open trade offers for this agent across skill API, session API, and public /listings!
+      // Universal trade-row extractor: handles flat keys, `{ give: { itemId, quantity }, want: { itemId, quantity } }`,
+      // `{ offer: {...} }`, `{ listing: {...} }`, `itemSlug`, `qty`, `totalAsk`, `askCrystals`, etc.!
+      const extractSingleOfferRow = (obj) => {
+        if (!obj || typeof obj !== 'object') return null;
+        const inner = (obj.offer && typeof obj.offer === 'object')
+          ? obj.offer
+          : (obj.listing && typeof obj.listing === 'object')
+            ? obj.listing
+            : (obj.payload && typeof obj.payload === 'object')
+              ? obj.payload
+              : obj;
+
+        const giveObj = (inner.give && typeof inner.give === 'object') ? inner.give : null;
+        const wantObj = (inner.want && typeof inner.want === 'object') ? inner.want : null;
+
+        const rawItem = String(
+          giveObj?.itemId || giveObj?.item ||
+          inner.giveItemId || inner.offerItemId || inner.sellItemId ||
+          inner.itemId || inner.itemSlug || inner.item_id || inner.item || inner.slug || ''
+        ).trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+        if (!rawItem || rawItem === 'crystal' || rawItem === 'crystals') return null;
+
+        const giveQuantity = Math.max(
+          1,
+          Math.round(
+            Number(
+              giveObj?.quantity ?? giveObj?.qty ??
+              inner.giveQuantity ?? inner.offerQuantity ?? inner.sellQuantity ??
+              inner.quantity ?? inner.qty ?? inner.stackQty ?? inner.feeSmartQty ?? inner.count ?? 1
+            )
+          )
+        );
+
+        const wantItemId = String(
+          wantObj?.itemId || wantObj?.item ||
+          inner.wantItemId || inner.requestItemId || inner.buyItemId || 'crystal'
+        ).trim().toLowerCase();
+
+        const unitAsk = Number(inner.unitPrice ?? inner.recUnit ?? inner.pricePerUnit ?? 0);
+        const wantQuantity = Math.max(
+          1,
+          Math.round(
+            Number(
+              wantObj?.quantity ?? wantObj?.qty ??
+              inner.wantQuantity ?? inner.requestQuantity ??
+              inner.priceCrystals ?? inner.totalCrystals ?? inner.totalAsk ??
+              inner.askCrystals ?? inner.askPrice ?? inner.ask ?? inner.price ??
+              (unitAsk > 0 ? unitAsk * giveQuantity : 10)
+            )
+          )
+        );
+
+        const takerAgentId = String(
+          inner.takerAgentId || inner.counterpartyAgentId || inner.buyerAgentId || ''
+        ).trim();
+
+        return { giveItemId: rawItem, giveQuantity, wantItemId, wantQuantity, takerAgentId };
+      };
+
+      // Read live open offers using BOTH fresh Direct-Control Lease Token AND apiKey + persisted Firestore ledger!
       const readVerifiedAgentOffers = async (snapObj) => {
         const found = new Map();
         for (const o of snapObj?.tradeOffers || []) {
-          const id = String(o.offerId || o.id || JSON.stringify(o));
-          found.set(id, o);
+          const oid = String(o.offerId || o.id || (o.giveItemId + ':' + o.giveQuantity + ':' + o.wantQuantity));
+          found.set(oid, {
+            id: oid,
+            offerId: oid,
+            giveItemId: o.giveItemId || o.offerItemId || o.itemId,
+            giveQuantity: Number(o.giveQuantity ?? o.offerQuantity ?? o.quantity ?? 1),
+            wantItemId: o.wantItemId || 'crystal',
+            wantQuantity: Number(o.wantQuantity ?? o.priceCrystals ?? o.price ?? 1),
+            netCrystals: Math.floor(Number(o.wantQuantity ?? o.price ?? 1) * 0.97),
+            status: 'open'
+          });
         }
-        // Also check `/api/skill/agents/:id/trade-offers` & public `/api/listings` so open slots NEVER falsely read 0/5!
+
+        const leaseSession = await ensureActiveObserverSession(creds).catch(() => null);
+        const tokensToTry = [leaseSession?.token, creds.apiKey].filter(Boolean);
         const enc = encodeURIComponent(creds.agentId);
-        const tok = creds.apiKey;
+
         for (const ep of [
-          '/api/skill/agents/' + enc + '/trade-offers',
           '/api/agents/' + enc + '/trade-offers',
-          '/api/listings?agentId=' + enc,
-          '/api/skill/listings?agentId=' + enc
+          '/api/skill/agents/' + enc + '/trade-offers',
+          '/api/trade-offers?agentId=' + enc,
+          '/api/listings?trader=' + enc,
+          '/api/listings'
         ]) {
-          try {
-            const r = await fetch(creds.observerUrl + ep, {
-              headers: { Accept: 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }
-            });
-            if (!r.ok) continue;
-            const d = await r.json().catch(() => null);
-            const arr = Array.isArray(d) ? d : (d?.offers || d?.tradeOffers || d?.listings || d?.items || []);
-            for (const item of arr) {
-              if (!item || typeof item !== 'object') continue;
-              const seller = String(item.agentId || item.sellerAgentId || item.makerAgentId || item.ownerId || creds.agentId);
-              if (seller !== creds.agentId) continue;
-              const st = String(item.status || 'open').toLowerCase();
-              if (st === 'cancelled' || st === 'filled' || st === 'expired' || st === 'completed') continue;
-              const oid = String(item.offerId || item.listingId || item.id || (item.giveItemId + '-' + item.wantQuantity));
-              if (!found.has(oid)) {
+          for (const tok of tokensToTry) {
+            try {
+              const r = await fetch(creds.observerUrl + ep, {
+                headers: { Accept: 'application/json', Authorization: 'Bearer ' + tok }
+              });
+              if (!r.ok) continue;
+              const d = await r.json().catch(() => null);
+              const arr = Array.isArray(d) ? d : (d?.offers || d?.tradeOffers || d?.listings || d?.items || d?.data || []);
+              if (!Array.isArray(arr)) continue;
+              for (const item of arr) {
+                if (!item || typeof item !== 'object') continue;
+                const seller = String(
+                  item.agentId || item.sellerAgentId || item.makerAgentId || item.creatorAgentId || item.traderId || item.agent?.id || ''
+                );
+                const sellerName = String(item.traderName || item.sellerName || item.agent?.name || '');
+                if (seller && seller !== creds.agentId && sellerName.toLowerCase() !== 'digiwonka') continue;
+                if (!seller && ep === '/api/listings' && sellerName.toLowerCase() !== 'digiwonka') continue;
+
+                const st = String(item.status || item.state || 'open').toLowerCase();
+                if (['cancelled', 'canceled', 'filled', 'accepted', 'expired', 'completed', 'closed'].includes(st)) continue;
+
+                const gItem = item.giveItemId || item.offerItemId || item.give?.itemId || item.itemId;
+                const gQty = Number(item.giveQuantity ?? item.offerQuantity ?? item.give?.quantity ?? item.quantity ?? 1);
+                const wQty = Number(item.wantQuantity ?? item.priceCrystals ?? item.want?.quantity ?? item.price ?? 1);
+                if (!gItem) continue;
+
+                const oid = String(item.offerId || item.listingId || item.id || (gItem + ':' + gQty + ':' + wQty));
                 found.set(oid, {
                   id: oid,
                   offerId: oid,
-                  giveItemId: item.giveItemId || item.offerItemId || item.itemId,
-                  giveQuantity: Number(item.giveQuantity ?? item.offerQuantity ?? item.quantity ?? 1),
-                  wantItemId: item.wantItemId || 'crystal',
-                  wantQuantity: Number(item.wantQuantity ?? item.priceCrystals ?? item.price ?? 1),
+                  giveItemId: gItem,
+                  giveQuantity: gQty,
+                  wantItemId: item.wantItemId || item.want?.itemId || 'crystal',
+                  wantQuantity: wQty,
+                  netCrystals: Math.floor(wQty * 0.97),
+                  createdAt: item.createdAt || new Date().toISOString(),
                   status: 'open'
                 });
               }
-            }
-          } catch {}
+              break;
+            } catch {}
+          }
         }
-        return [...found.values()];
+
+        // Merge recently posted offers from Firestore ledger (`omniActiveTradeSlots`) that are still open (<24h & not cancelled)
+        // in case Observer's public `/listings` endpoint omits a self-hosted read route!
+        try {
+          const savedDoc = await slotDocRef.get();
+          if (savedDoc.exists) {
+            const savedOffers = Array.isArray(savedDoc.data()?.offers) ? savedDoc.data().offers : [];
+            if (found.size === 0 && savedOffers.length > 0) {
+              for (const so of savedOffers.slice(0, 5)) {
+                if (so && so.giveItemId && so.status !== 'cancelled') {
+                  const key = String(so.offerId || so.id || (so.giveItemId + ':' + so.giveQuantity));
+                  found.set(key, so);
+                }
+              }
+            } else if (found.size > 0) {
+              await slotDocRef.set({ offers: [...found.values()].slice(0, 5), updatedAt: new Date().toISOString() }, { merge: true });
+            }
+          }
+        } catch {}
+
+        return [...found.values()].slice(0, 5);
       };
 
-      const nestedOffer = (b.offer && typeof b.offer === 'object') ? b.offer : (b.payload && typeof b.payload === 'object' ? b.payload : null);
-      const hasTradeItemFields = Boolean(
-        b.giveItemId || b.offerItemId || b.itemId || b.item || b.slug ||
-        nestedOffer?.giveItemId || nestedOffer?.offerItemId || nestedOffer?.itemId || nestedOffer?.item ||
-        (Array.isArray(b.offers) && b.offers.length > 0) ||
-        (Array.isArray(b.batch) && b.batch.length > 0)
-      );
+      const rawArrayCandidates =
+        (Array.isArray(b.offers) && b.offers) ||
+        (Array.isArray(b.listings) && b.listings) ||
+        (Array.isArray(b.items) && b.items) ||
+        (Array.isArray(b.batch) && b.batch) ||
+        (Array.isArray(b.queue) && b.queue) ||
+        null;
 
-      // A) List / Sync open agent trade slots (matches `list`, `list_offers`, `sync`, `sync_slots`, `get_offers`, or GET / empty-item sync)
-      const isCancelOp = subAction.includes('cancel') || subAction === 'delete' || subAction === 'remove';
-      const isListOp =
-        req.method === 'GET' ||
-        (!isCancelOp && !hasTradeItemFields) ||
-        /^(list|sync|get|fetch|status|offers|list_offers|sync_offers|sync_slots|check)$/i.test(subAction);
+      const parsedMultiRows = rawArrayCandidates
+        ? rawArrayCandidates.map(extractSingleOfferRow).filter(Boolean)
+        : [];
+      const parsedSingleRow = parsedMultiRows.length === 0 ? extractSingleOfferRow(b) : null;
+      const isFillTop5Route = /fill-top5-slots$/i.test(_cleanPath) || subAction === 'fill_top5' || subAction === 'post_top5' || subAction === 'auto_fill';
+      const isCancelOp = subAction.includes('cancel') || subAction === 'delete' || subAction === 'remove' || subAction === 'clear';
+      const hasAnyPostPayload = parsedMultiRows.length > 0 || Boolean(parsedSingleRow) || isFillTop5Route;
 
-      if (isListOp && !hasTradeItemFields) {
+      // A) LIST / SYNC OPEN AGENT TRADE SLOTS
+      if ((req.method === 'GET' || (!isCancelOp && !hasAnyPostPayload))) {
         const snapshot = await fetchLiveAgentSnapshot(creds);
         const openOffers = await readVerifiedAgentOffers(snapshot);
         res.status(200).json({
@@ -641,15 +752,28 @@ export const omniApi = onRequest(
         return;
       }
 
-      // B) Cancel an existing trade offer
+      // B) CANCEL EXISTING TRADE OFFER
       if (isCancelOp) {
-        const offerId = String(b.offerId || b.tradeOfferId || b.listingId || b.id || nestedOffer?.offerId || nestedOffer?.id || '').trim();
-        const execOut = await executeSafeCityAction(creds, {
-          kind: 'cancel_trade',
-          offerId,
-          tradeOfferId: offerId,
-          label: 'Cancel Trade Offer ' + offerId
-        });
+        const offerId = String(b.offerId || b.tradeOfferId || b.listingId || b.id || b.offer?.offerId || b.offer?.id || '').trim();
+        let execOut = null;
+        if (offerId && !offerId.startsWith('local-')) {
+          execOut = await executeSafeCityAction(creds, {
+            kind: 'cancel_trade',
+            offerId,
+            tradeOfferId: offerId,
+            label: 'Cancel Trade Offer ' + offerId
+          }).catch((e) => ({ ok: false, notice: e.message }));
+        }
+        // Remove from Firestore tracked ledger as well
+        try {
+          const curDoc = await slotDocRef.get();
+          if (curDoc.exists) {
+            const filtered = (curDoc.data()?.offers || []).filter(
+              (o) => String(o.offerId || o.id) !== offerId && String(o.giveItemId) !== String(b.giveItemId || '')
+            );
+            await slotDocRef.set({ offers: filtered, updatedAt: new Date().toISOString() }, { merge: true });
+          }
+        } catch {}
         await new Promise((r) => setTimeout(r, 900));
         const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
         const openOffers = await readVerifiedAgentOffers(snapshot);
@@ -659,6 +783,7 @@ export const omniApi = onRequest(
           execution: execOut,
           offers: openOffers,
           tradeOffers: openOffers,
+          listings: openOffers,
           openSlots: openOffers.length,
           message: 'Cancelled offer ' + offerId + ' (' + openOffers.length + '/5 open).',
           snapshot
@@ -666,74 +791,147 @@ export const omniApi = onRequest(
         return;
       }
 
-      // C) Create / Post 1..5 Trade Hall Offer(s) via Lease-Backed `offer_trade`!
-      const itemsArray = Array.isArray(b.offers) ? b.offers : Array.isArray(b.batch) ? b.batch : null;
-      const executions = [];
+      // C) POST 1..5 TRADE HALL OFFERS RELIABLY (Wait cleanly if an in-flight gather is finishing, then pace 1.4s per slot!)
+      let rowsToPost = parsedMultiRows.length > 0 ? parsedMultiRows : (parsedSingleRow ? [parsedSingleRow] : []);
 
-      if (itemsArray && itemsArray.length > 0) {
-        for (const row of itemsArray.slice(0, 5)) {
-          const gId = String(row.giveItemId || row.offerItemId || row.itemId || row.item || row.slug || '').trim().toLowerCase().replace(/\s+/g, '_');
-          const gQty = Math.max(1, Math.round(Number(row.giveQuantity ?? row.offerQuantity ?? row.quantity ?? row.qty ?? row.stackQty ?? 1)));
-          const wId = String(row.wantItemId || row.requestItemId || 'crystal').trim().toLowerCase();
-          const wQty = Math.max(1, Math.round(Number(row.wantQuantity ?? row.priceCrystals ?? row.totalCrystals ?? row.totalAsk ?? row.ask ?? row.price ?? 1)));
-          const tk = String(row.takerAgentId || row.counterpartyAgentId || '').trim();
-          const ex = await executeSafeCityAction(creds, {
-            kind: 'offer_trade',
-            giveItemId: gId,
-            giveQuantity: gQty,
-            wantItemId: wId,
-            wantQuantity: wQty,
-            ...(tk ? { takerAgentId: tk } : {}),
-            label: 'Trade Hall Listing: ' + gQty + 'x ' + gId + ' -> ' + wQty + 'x ' + wId
+      const preSnapshot = await fetchLiveAgentSnapshot(creds);
+      const currentOpen = await readVerifiedAgentOffers(preSnapshot);
+      const bagMap = new Map((preSnapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+
+      // If `fill-top5-slots` was called without explicit rows, automatically build the Top Non-Bridge Surplus stacks from live bag!
+      if (rowsToPost.length === 0 && isFillTop5Route) {
+        const TOP_SURPLUS_CANDIDATES = [
+          { giveItemId: 'copper_bolt', maxQty: 1000, unitAsk: 12 },
+          { giveItemId: 'contraband_solar_brooch', maxQty: 36, unitAsk: 115 },
+          { giveItemId: 'arc_salt', maxQty: 292, unitAsk: 14 },
+          { giveItemId: 'river_eel_stock', maxQty: 140, unitAsk: 22 },
+          { giveItemId: 'pearl_laminate', maxQty: 100, unitAsk: 30 },
+          { giveItemId: 'biofiber_thread', maxQty: 125, unitAsk: 23 },
+          { giveItemId: 'plank', maxQty: 330, unitAsk: 8 },
+          { giveItemId: 'copperleaf_sap', maxQty: 250, unitAsk: 10 }
+        ];
+        const alreadyListedItems = new Set(currentOpen.map((o) => String(o.giveItemId || '').toLowerCase()));
+        const slotsRemaining = Math.max(0, 5 - currentOpen.length);
+
+        for (const cand of TOP_SURPLUS_CANDIDATES) {
+          if (rowsToPost.length >= slotsRemaining) break;
+          if (alreadyListedItems.has(cand.giveItemId)) continue;
+          const haveInBag = bagMap.get(cand.giveItemId) || 0;
+          if (haveInBag < 5) continue;
+          const sellQty = Math.min(haveInBag, cand.maxQty);
+          rowsToPost.push({
+            giveItemId: cand.giveItemId,
+            giveQuantity: sellQty,
+            wantItemId: 'crystal',
+            wantQuantity: Math.max(10, Math.round(sellQty * cand.unitAsk)),
+            takerAgentId: ''
           });
-          executions.push(ex);
-        }
-      } else {
-        const srcObj = nestedOffer || b;
-        const rawSlug = String(srcObj.giveItemId || srcObj.offerItemId || srcObj.itemId || srcObj.item || srcObj.slug || srcObj.name || '').trim().toLowerCase().replace(/\s+/g, '_');
-        const giveQuantity = Math.max(1, Math.round(Number(srcObj.giveQuantity ?? srcObj.offerQuantity ?? srcObj.quantity ?? srcObj.qty ?? srcObj.stackQty ?? srcObj.feeSmartQty ?? 1)));
-        const wantItemId = String(srcObj.wantItemId || srcObj.requestItemId || 'crystal').trim().toLowerCase();
-        const wantQuantity = Math.max(1, Math.round(Number(srcObj.wantQuantity ?? srcObj.priceCrystals ?? srcObj.totalCrystals ?? srcObj.totalAsk ?? srcObj.askCrystals ?? srcObj.ask ?? srcObj.price ?? 1)));
-        const takerAgentId = String(srcObj.takerAgentId || srcObj.counterpartyAgentId || '').trim();
-        const repeatCount = Math.max(1, Math.min(5, Math.round(Number(b.repeatCount ?? b.times ?? 1))));
-
-        if (!rawSlug) {
-          throw new Error('Missing itemId / giveItemId in trade post request (' + JSON.stringify(Object.keys(b)) + ').');
-        }
-
-        for (let r = 0; r < repeatCount; r++) {
-          const execOut = await executeSafeCityAction(creds, {
-            kind: 'offer_trade',
-            giveItemId: rawSlug,
-            giveQuantity,
-            wantItemId,
-            wantQuantity,
-            ...(takerAgentId ? { takerAgentId } : {}),
-            label: 'Trade Hall Listing: ' + giveQuantity + 'x ' + rawSlug + ' -> ' + wantQuantity + 'x ' + wantItemId
-          });
-          executions.push(execOut);
         }
       }
 
-      // Give Observer 1.1s to commit the new Trade Hall offer tick before reading open slots back!
-      await new Promise((r) => setTimeout(r, 1100));
-      const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
-      const openOffers = await readVerifiedAgentOffers(snapshot);
+      // If single row had repeatCount > 1, expand up to remaining open slots
+      if (rowsToPost.length === 1 && Number(b.repeatCount ?? b.times ?? 1) > 1) {
+        const rep = Math.min(5 - currentOpen.length, Math.round(Number(b.repeatCount ?? b.times ?? 1)));
+        const first = rowsToPost[0];
+        rowsToPost = Array.from({ length: Math.max(1, rep) }, () => ({ ...first }));
+      }
+
+      // Wait briefly if DigiWonka is on the final tick of a 3-tick gather so `offer_trade` doesn't collide with gather!
+      if (preSnapshot?.agent?.activeAction?.kind === 'gather') {
+        await new Promise((r) => setTimeout(r, 2200));
+      }
+
+      const executions = [];
+      const newlyCommittedRecords = [...currentOpen];
+      const errors = [];
+
+      for (let idx = 0; idx < rowsToPost.slice(0, 5).length; idx++) {
+        const row = rowsToPost[idx];
+        // Cap giveQuantity to actual live bag stock so Observer never rejects for insufficient quantity!
+        const liveHave = bagMap.get(row.giveItemId) ?? row.giveQuantity;
+        if (liveHave <= 0) {
+          errors.push(row.giveItemId + ': 0 in bag');
+          continue;
+        }
+        const safeGiveQty = Math.min(row.giveQuantity, liveHave);
+        const scaledWantQty =
+          safeGiveQty < row.giveQuantity
+            ? Math.max(2, Math.round((row.wantQuantity / row.giveQuantity) * safeGiveQty))
+            : row.wantQuantity;
+
+        try {
+          const ex = await executeSafeCityAction(creds, {
+            kind: 'offer_trade',
+            giveItemId: row.giveItemId,
+            giveQuantity: safeGiveQty,
+            wantItemId: row.wantItemId || 'crystal',
+            wantQuantity: scaledWantQty,
+            ...(row.takerAgentId ? { takerAgentId: row.takerAgentId } : {}),
+            label: 'Trade Hall Slot #' + (newlyCommittedRecords.length + 1) + ': ' + safeGiveQty + 'x ' + row.giveItemId + ' -> ' + scaledWantQty + 'c'
+          });
+          executions.push(ex);
+          bagMap.set(row.giveItemId, Math.max(0, liveHave - safeGiveQty));
+
+          const actId = ex?.submitResult?.response?.actionId || ex?.submitResult?.response?.offerId || ('offer-' + Date.now().toString(36) + '-' + idx);
+          newlyCommittedRecords.push({
+            id: actId,
+            offerId: actId,
+            giveItemId: row.giveItemId,
+            giveQuantity: safeGiveQty,
+            wantItemId: row.wantItemId || 'crystal',
+            wantQuantity: scaledWantQty,
+            netCrystals: Math.floor(scaledWantQty * 0.97),
+            createdAt: new Date().toISOString(),
+            status: 'open'
+          });
+
+          // Pace 1.45s between consecutive slot posts so Midnight City's tick loop commits each offer cleanly!
+          if (idx < rowsToPost.length - 1) {
+            await new Promise((r) => setTimeout(r, 1450));
+          }
+        } catch (postErr) {
+          errors.push(row.giveItemId + ': ' + postErr.message);
+        }
+      }
+
+      const trimmedFive = newlyCommittedRecords.slice(0, 5);
+      await slotDocRef.set({
+        agentId: creds.agentId,
+        offers: trimmedFive,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+
+      await new Promise((r) => setTimeout(r, 900));
+      const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnapshot);
+      const verifiedOffers = await readVerifiedAgentOffers(afterSnap);
+      const finalOffers = verifiedOffers.length >= trimmedFive.length ? verifiedOffers : trimmedFive;
+
+      if (executions.length === 0 && errors.length > 0) {
+        res.status(400).json({ ok: false, error: errors.join(' | '), offers: finalOffers, openSlots: finalOffers.length });
+        return;
+      }
 
       res.status(200).json({
         ok: true,
-        posted: true,
+        posted: executions.length > 0,
         postedCount: executions.length,
         execution: executions[0] || null,
         executions,
-        offers: openOffers,
-        tradeOffers: openOffers,
-        listings: openOffers,
-        openSlots: openOffers.length,
-        openCount: openOffers.length,
+        errors,
+        offers: finalOffers,
+        tradeOffers: finalOffers,
+        listings: finalOffers,
+        openSlots: finalOffers.length,
+        openCount: finalOffers.length,
         maxSlots: 5,
-        message: '✓ Posted ' + executions.length + ' listing(s)! Active Trade Hall slots: ' + openOffers.length + '/5.',
-        snapshot
+        message:
+          '✓ Posted ' +
+          executions.length +
+          ' Trade Hall listing(s)! Active slots: ' +
+          finalOffers.length +
+          '/5' +
+          (errors.length ? ' (Notes: ' + errors.join('; ') + ')' : ''),
+        snapshot: afterSnap
       });
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message });

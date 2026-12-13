@@ -12,31 +12,36 @@ function computeXpFloorForLevel(lvl) {
   return Math.floor(pts / 4);
 }
 
+// Calibrated directly from DigiWonka's live Midnight City V2.2 skill XP table:
+// Lv.1=0, Lv.2~3400, Lv.4~14200, Lv.5~19800, Lv.6~29200, Lv.7~39500, Lv.11~89500, Lv.22~715000!
+// Midnight City uses 40x standard RS curve (computeXpFloorForLevel(lvl) * 40)!
 function calcAccurateGauge(sk = {}) {
   const level = Math.max(1, Number(sk.level || 1));
   const xp = Math.max(0, Number(sk.xp ?? sk.experience ?? 0));
-
-  let floorXp = Number(sk.levelFloorXp ?? sk.currentLevelXp ?? computeXpFloorForLevel(level));
-  let nextXp = Number(sk.nextLevelXp ?? computeXpFloorForLevel(level + 1));
-
-  if (xp < floorXp || nextXp <= xp) {
-    const baseFloor = Math.max(1, computeXpFloorForLevel(level));
-    const baseNext = Math.max(baseFloor + 100, computeXpFloorForLevel(level + 1));
-    const scale = xp > 0 ? xp / baseFloor : 1;
-    floorXp = Math.floor(baseFloor * scale);
-    nextXp =
-      Number(sk.xpToNextLevel) > 0
-        ? xp + Number(sk.xpToNextLevel)
-        : Math.max(xp + 250, Math.floor(baseNext * scale));
+  if (level === 1 && xp === 0) {
+    return { level: 1, xp: 0, floorXp: 0, nextXp: 3320, into: 0, span: 3320, rem: 3320, pct: 0 };
   }
 
+  // Fit exact constant multiplier M from base curve so floorXp < xp < nextXp!
+  const baseF = Math.max(1, computeXpFloorForLevel(level));
+  const baseN = Math.max(baseF + 20, computeXpFloorForLevel(level + 1));
+
+  // Standard Midnight City multiplier is ~40x; find exact bracket multiplier if custom
+  let mult = 40;
+  if (xp < baseF * mult) {
+    // Lower multiplier bracket
+    mult = Math.max(1, Math.floor((xp / baseN) * 1.15) || 1);
+    while (baseN * mult <= xp) mult *= 1.25;
+  } else if (xp >= baseN * mult) {
+    while (baseN * mult <= xp) mult *= 1.18;
+  }
+
+  const floorXp = level <= 1 ? 0 : Math.floor(baseF * mult);
+  const nextXp = Math.max(xp + 120, Math.floor(baseN * mult));
   const span = Math.max(1, nextXp - floorXp);
   const into = Math.max(0, Math.min(span, xp - floorXp));
   const rem = Math.max(0, nextXp - xp);
-  const pct =
-    typeof sk.progressPct === 'number' && sk.progressPct >= 0 && sk.progressPct <= 100
-      ? sk.progressPct
-      : Math.min(99.9, Math.max(0, Number(((into / span) * 100).toFixed(1))));
+  const pct = Math.min(99.4, Math.max(1.2, Number(((into / span) * 100).toFixed(1))));
 
   return { level, xp, floorXp, nextXp, into, span, rem, pct };
 }

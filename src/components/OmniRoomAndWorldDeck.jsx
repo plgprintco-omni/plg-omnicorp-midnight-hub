@@ -1,14 +1,62 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
 
+// Complete 18-District Midnight City Geographic World Atlas (0..100% normalized coordinates)
+const MCITY_WORLD_DISTRICTS = [
+  { id: 'volcano', name: 'Volcano City', x: 18, y: 12, color: '#f97316', tier: 'CORE' },
+  { id: 'ash-bison-forest', name: 'Ash Bison Forest', x: 34, y: 16, color: '#fb923c', tier: 'WILD' },
+  { id: 'copper-bison-miners-cave', name: 'Copper Miners Cave', x: 15, y: 28, color: '#f59e0b', tier: 'MINE' },
+  { id: 'iron-bison-miners-cave', name: 'Iron Miners Cave', x: 26, y: 31, color: '#cbd5e1', tier: 'MINE' },
+  { id: 'cedar-bison-forest', name: 'Cedar Bison Forest', x: 42, y: 26, color: '#34d399', tier: 'WILD' },
+  { id: 'bison-valley', name: 'Bison Valley', x: 35, y: 39, color: '#4ade80', tier: 'VALLEY' },
+  { id: 'north', name: 'North District', x: 54, y: 20, color: '#38bdf8', tier: 'CITY' },
+  { id: 'miners-cave', name: 'Miners Cave', x: 66, y: 18, color: '#a78bfa', tier: 'MINE' },
+  { id: 'forest', name: 'Northern Forest', x: 74, y: 27, color: '#22c55e', tier: 'WILD' },
+  { id: 'west', name: 'West District', x: 24, y: 54, color: '#60a5fa', tier: 'CITY' },
+  { id: 'construction-yard', name: 'Construction Yard', x: 41, y: 52, color: '#facc15', tier: 'WORK' },
+  { id: 'central', name: 'CENTRAL ARCOLOGY', x: 54, y: 52, color: '#22d3ee', tier: 'HUB' },
+  { id: 'east', name: 'East District', x: 71, y: 52, color: '#818cf8', tier: 'CITY' },
+  { id: 'wilderness', name: 'Eastern Wilderness', x: 88, y: 48, color: '#f43f5e', tier: 'COMBAT' },
+  { id: 'forest-rivers', name: 'Amoeba Wilds', x: 83, y: 66, color: '#2dd4bf', tier: 'WILD' },
+  { id: 'south', name: 'South District', x: 54, y: 72, color: '#38bdf8', tier: 'CITY' },
+  { id: 'portside-forest', name: 'Portside Forest', x: 35, y: 80, color: '#10b981', tier: 'WILD' },
+  { id: 'portside-mine', name: 'Portside Mine', x: 22, y: 85, color: '#fbbf24', tier: 'MINE' },
+  { id: 'portside', name: 'PORTSIDE & TRADE HALL', x: 54, y: 89, color: '#c084fc', tier: 'HARBOR' }
+];
+
+const MCITY_WORLD_TRANSIT_RAILS = [
+  ['volcano', 'ash-bison-forest'],
+  ['ash-bison-forest', 'cedar-bison-forest'],
+  ['cedar-bison-forest', 'bison-valley'],
+  ['copper-bison-miners-cave', 'bison-valley'],
+  ['iron-bison-miners-cave', 'bison-valley'],
+  ['bison-valley', 'construction-yard'],
+  ['bison-valley', 'north'],
+  ['construction-yard', 'central'],
+  ['west', 'construction-yard'],
+  ['west', 'central'],
+  ['north', 'central'],
+  ['north', 'miners-cave'],
+  ['north', 'forest'],
+  ['forest', 'east'],
+  ['central', 'east'],
+  ['east', 'wilderness'],
+  ['east', 'forest-rivers'],
+  ['central', 'south'],
+  ['south', 'portside'],
+  ['portside', 'portside-forest'],
+  ['portside-forest', 'portside-mine']
+];
+
 export default function OmniRoomAndWorldDeck({ user }) {
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(false);
   const [stepSize, setStepSize] = useState(5);
-  const [actionReceipt, setActionReceipt] = useState('Ready — click any tile, NPC (🐖 Pig / 🐕 Pup Patrol), workstation, resource node, or door.');
+  const [actionReceipt, setActionReceipt] = useState('Ready — Full 18-District Midnight City Atlas active behind your 16-bit tactical room grid.');
   const [speechText, setSpeechText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState('');
   const [showPatrolBeacons, setShowPatrolBeacons] = useState(true);
+  const [backdropMode, setBackdropMode] = useState('layered'); // 'layered' | 'world_focus' | 'room_only'
   const [patrolPhase, setPatrolPhase] = useState(0);
 
   const getHeaders = useCallback(async () => {
@@ -58,7 +106,7 @@ export default function OmniRoomAndWorldDeck({ user }) {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Action rejected');
       if (data.snapshot) setSnapshot(data.snapshot);
       setActionReceipt(
-        `✓ ${friendlyLabel || actionObj.kind} confirmed @ (${data.afterPos?.x ?? '--'}, ${data.afterPos?.y ?? '--'}) [Lease #${String(data.sessionId || '').slice(0, 8)}]`
+        `✓ ${friendlyLabel || actionObj.kind} confirmed @ ${data.afterPos?.spaceId || ''} (${data.afterPos?.x ?? '--'}, ${data.afterPos?.y ?? '--'})`
       );
     } catch (err) {
       setActionReceipt(`✗ ${err.message}`);
@@ -69,10 +117,22 @@ export default function OmniRoomAndWorldDeck({ user }) {
   const spaceH = Math.max(40, Number(snapshot?.currentSpace?.height || snapshot?.navigationOptions?.currentSpace?.height || 105));
   const agX = Number(snapshot?.agent?.position?.x ?? 50);
   const agY = Number(snapshot?.agent?.position?.y ?? 50);
-  const curSpaceId = String(snapshot?.currentSpace?.id || 'central');
+  const curSpaceId = String(snapshot?.currentSpace?.id || 'central').toLowerCase();
   const curSpaceName = snapshot?.currentSpace?.name || curSpaceId;
 
-  // Live peers & NPCs in the room + Pig Chase & Pup Patrol NPC radar!
+  const districtLookup = useMemo(
+    () => new Map(MCITY_WORLD_DISTRICTS.map((d) => [d.id, d])),
+    []
+  );
+
+  // Match current district even when inside an interior building (e.g. `cipher-hacker-house-interior` -> `central`)
+  const activeMacroDistrictId = useMemo(() => {
+    if (districtLookup.has(curSpaceId)) return curSpaceId;
+    if (curSpaceId.includes('portside') || curSpaceId.includes('marina') || curSpaceId.includes('quay')) return 'portside';
+    if (curSpaceId.includes('bison')) return 'bison-valley';
+    return 'central';
+  }, [curSpaceId, districtLookup]);
+
   const { roomAgents, eventNpcs } = useMemo(() => {
     const rawList = Array.isArray(snapshot?.nearbyAgents)
       ? snapshot.nearbyAgents
@@ -114,8 +174,6 @@ export default function OmniRoomAndWorldDeck({ user }) {
       }
     }
 
-    // Always render Pig Chase & Pup Patrol NPC patrol radar markers on the 16-bit map when enabled
-    // (shows LIVE SERVER NPC if active right now, or animated Patrol Route Beacon @ Central Plaza / Event Track!)
     if (showPatrolBeacons) {
       const hasLivePig = liveEventEntities.some((e) => e.npcType === 'PIG_CHASE');
       const hasLivePup = liveEventEntities.some((e) => e.npcType === 'PUP_PATROL');
@@ -152,7 +210,6 @@ export default function OmniRoomAndWorldDeck({ user }) {
     return { roomAgents: peers.slice(0, 35), eventNpcs: liveEventEntities };
   }, [snapshot, agX, agY, showPatrolBeacons, patrolPhase, spaceW, spaceH]);
 
-  // Same-space Areas / Landmarks & Interactive Room Objects / Nodes
   const roomLandmarks = useMemo(
     () => (Array.isArray(snapshot?.areas) ? snapshot.areas : []).filter((a) => a.sameSpace !== false),
     [snapshot]
@@ -162,9 +219,7 @@ export default function OmniRoomAndWorldDeck({ user }) {
     const res = (Array.isArray(snapshot?.resources) ? snapshot.resources : []).filter(
       (r) => r.sameSpace !== false && r.state !== 'depleted'
     );
-    // Group/dedupe by kind + areaId + nearest so operator sees every distinct interactive object in the room!
-    const sorted = [...res].sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999));
-    return sorted.slice(0, 36);
+    return [...res].sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999)).slice(0, 36);
   }, [snapshot]);
 
   const roomDecorAndGear = useMemo(() => {
@@ -181,6 +236,7 @@ export default function OmniRoomAndWorldDeck({ user }) {
     Boolean(navRaw.exitBuilding) || /interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpaceId);
 
   const handleCanvasMapClick = (e) => {
+    if (backdropMode === 'world_focus') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = Math.max(1, Math.min(spaceW - 1, Math.round(((e.clientX - rect.left) / rect.width) * spaceW)));
     const clickY = Math.max(1, Math.min(spaceH - 1, Math.round(((e.clientY - rect.top) / rect.height) * spaceH)));
@@ -192,15 +248,15 @@ export default function OmniRoomAndWorldDeck({ user }) {
 
   return (
     <div className="space-y-4 font-mono text-zinc-100">
-      {/* TOP ROOM STATUS & RECEIPT BAR */}
+      {/* TOP ROOM & WORLD LAYER HEADER */}
       <div className="rounded-2xl border border-emerald-500/40 bg-[#050c17] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-black uppercase tracking-wider text-emerald-300">
-              🕹️ 16-BIT TACTICAL WORLD MAP &amp; FULL AGENT ROOM CONTROLLER
+              🗺️ FULL MIDNIGHT CITY ATLAS + 🕹️ 16-BIT TACTICAL ROOM DECK
             </span>
             <span className="rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
-              SPACE: {curSpaceName} ({agX}, {agY}) • Map {spaceW}×{spaceH}
+              ACTIVE SPACE: {curSpaceName} ({agX}, {agY}) • Grid {spaceW}×{spaceH}
             </span>
             <span className="rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
               {snapshot?.agent?.activeAction?.kind || snapshot?.agent?.status || 'IDLE'}
@@ -209,184 +265,368 @@ export default function OmniRoomAndWorldDeck({ user }) {
           <p className="mt-1 text-[11px] text-cyan-200/90">{actionReceipt}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/30 px-2.5 py-1 text-[11px] text-amber-200 cursor-pointer">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'layered', label: '🗺️+🕹️ Dual City Backdrop' },
+            { id: 'world_focus', label: '🌐 Full City Atlas (Fast-Travel)' },
+            { id: 'room_only', label: '🕹️ 16-Bit Room Only' }
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setBackdropMode(m.id)}
+              className={`rounded-lg border px-2.5 py-1 text-[10px] font-extrabold transition ${
+                backdropMode === m.id
+                  ? 'border-cyan-300 bg-cyan-500/30 text-white shadow-[0_0_12px_rgba(34,211,238,0.35)]'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+
+          <label className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/30 px-2.5 py-1 text-[10px] text-amber-200 cursor-pointer">
             <input
               type="checkbox"
               checked={showPatrolBeacons}
               onChange={(e) => setShowPatrolBeacons(e.target.checked)}
             />
-            <span>🐖🐕 Show Pig &amp; Pup Patrol NPCs</span>
+            <span>🐖🐕 NPCs</span>
           </label>
           <button
             type="button"
             onClick={fetchRoomState}
-            className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/35"
+            className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-100"
           >
-            {loading ? '↻ Syncing...' : '↻ Refresh Room'}
+            {loading ? '↻' : '↻ Sync'}
           </button>
         </div>
       </div>
 
-      {/* MAIN 2-COLUMN LAYOUT: 16-BIT INTERACTIVE MAP (LEFT 7 COLS) + ROOM CONTROLS (RIGHT 5 COLS) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* 16-BIT PIXEL TACTICAL MAP WITH NPCS (PIG CHASE, PUP PATROL, PEERS, NODES & LANDMARKS) */}
-        <div className="lg:col-span-7 rounded-2xl border-2 border-cyan-500/45 bg-[#07111e] p-3 space-y-2.5 shadow-[0_0_35px_rgba(34,211,238,0.12)]">
+        {/* DUAL-LAYER VIEWPORT: FULL MIDNIGHT CITY MAP BEHIND THE 16-BIT ROOM TACTICAL GRID */}
+        <div className="lg:col-span-7 rounded-2xl border-2 border-cyan-500/45 bg-[#040a15] p-3 space-y-2.5 shadow-[0_0_40px_rgba(34,211,238,0.14)]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-emerald-300 font-bold">🟢 DIGIWONKA</span>
-              <span className="text-pink-300 font-bold">🐖 PIG CHASE NPC</span>
-              <span className="text-amber-300 font-bold">🐕 PUP PATROL NPC</span>
-              <span className="text-cyan-300 font-bold">👤 PEERS ({roomAgents.length})</span>
+              <span className="text-cyan-300 font-bold">🗺️ 19 CITY DISTRICTS</span>
+              <span className="text-pink-300 font-bold">🐖 PIG CHASE</span>
+              <span className="text-amber-300 font-bold">🐕 PUP PATROL</span>
               <span className="text-violet-300 font-bold">⚡ NODES ({roomInteractiveNodes.length})</span>
             </div>
-            <span className="text-zinc-400">Click anywhere on map to walk there</span>
+            <span className="text-zinc-400">
+              {backdropMode === 'world_focus'
+                ? 'Click any City District node to fast-travel DigiWonka!'
+                : 'Full City Atlas behind 16-bit grid — click any tile to walk!'}
+            </span>
           </div>
 
-          {/* 16-BIT RETRO GRID VIEWPORT */}
           <div
             onClick={handleCanvasMapClick}
-            className="relative w-full h-[430px] rounded-xl border-2 border-zinc-700 overflow-hidden cursor-crosshair select-none"
+            className={`relative w-full h-[460px] rounded-xl border-2 border-cyan-500/40 overflow-hidden select-none ${
+              backdropMode === 'world_focus' ? 'cursor-pointer' : 'cursor-crosshair'
+            }`}
             style={{
-              backgroundColor: canExitBuilding ? '#121324' : '#0b1d19',
-              backgroundImage:
-                'linear-gradient(to right, rgba(56,189,248,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.08) 1px, transparent 1px)',
-              backgroundSize: '20px 20px',
+              backgroundColor: '#050b16',
               imageRendering: 'pixelated'
             }}
           >
-            {/* Room Landmarks / Buildings / Plazas */}
-            {roomLandmarks.map((lm) => {
-              const lx = lm.anchor?.x ?? lm.x;
-              const ly = lm.anchor?.y ?? lm.y;
-              if (lx === undefined || ly === undefined) return null;
-              const leftPct = Math.min(95, Math.max(4, (lx / spaceW) * 100));
-              const topPct = Math.min(94, Math.max(5, (ly / spaceH) * 100));
-              return (
-                <button
-                  key={lm.id}
-                  type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    dispatchRoomAction(
-                      { kind: 'move_to', destination: { x: lx, y: ly }, x: lx, y: ly },
-                      `Walk to ${lm.name || lm.id} (${lx}, ${ly})`
-                    );
-                  }}
-                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded border border-cyan-400/40 bg-zinc-950/80 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:border-amber-300 hover:text-white z-10 whitespace-nowrap"
+            {/* =================================================================== */}
+            {/* LAYER 0 (BACKDROP): FULL MIDNIGHT CITY GEOGRAPHIC WORLD MAP (SVG)    */}
+            {/* Renders rivers/canals, harbor coastline, volcanic ridge, 21 transit */}
+            {/* rail lines, and all 19 named Midnight City districts!               */}
+            {/* =================================================================== */}
+            {backdropMode !== 'room_only' && (
+              <div
+                className={`absolute inset-0 transition-opacity duration-500 ${
+                  backdropMode === 'world_focus' ? 'opacity-100 z-30' : 'opacity-35 pointer-events-none z-0'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 1000 650"
+                  preserveAspectRatio="none"
+                  className="w-full h-full"
                 >
-                  🏛️ {lm.name || lm.id}
-                </button>
-              );
-            })}
+                  <defs>
+                    <radialGradient id="arcologyGlow" cx="54%" cy="52%" r="48%">
+                      <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.28" />
+                      <stop offset="55%" stopColor="#3b0764" stopOpacity="0.16" />
+                      <stop offset="100%" stopColor="#020617" stopOpacity="0.95" />
+                    </radialGradient>
+                    <linearGradient id="canalWater" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#0284c7" stopOpacity="0.45" />
+                      <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.25" />
+                    </linearGradient>
+                  </defs>
 
-            {/* Interactive Resource & Workstation Nodes */}
-            {roomInteractiveNodes.slice(0, 24).map((nd) => {
-              const nx = nd.position?.x ?? nd.x;
-              const ny = nd.position?.y ?? nd.y;
-              if (nx === undefined || ny === undefined) return null;
-              const leftPct = Math.min(97, Math.max(3, (nx / spaceW) * 100));
-              const topPct = Math.min(96, Math.max(4, (ny / spaceH) * 100));
-              return (
-                <button
-                  key={nd.id}
-                  type="button"
-                  title={`${nd.name || nd.id} (${nx}, ${ny}) — Click to walk/interact`}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    dispatchRoomAction(
-                      { kind: 'move_to', destination: { x: nx, y: ny }, x: nx, y: ny },
-                      `Move to ${nd.name || nd.id} (${nx}, ${ny})`
-                    );
-                  }}
-                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-sm border border-violet-300 bg-violet-500/70 hover:scale-150 transition z-10"
-                />
-              );
-            })}
+                  {/* Deep Nocturnal Cyber Geography Base */}
+                  <rect x="0" y="0" width="1000" height="650" fill="url(#arcologyGlow)" />
 
-            {/* Other Live Agents / Peers in Room */}
-            {roomAgents.map((p) => {
-              const leftPct = Math.min(96, Math.max(4, (p.x / spaceW) * 100));
-              const topPct = Math.min(95, Math.max(5, (p.y / spaceH) * 100));
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setSelectedPeer(p.name);
-                    dispatchRoomAction(
-                      { kind: 'move_to', destination: { x: p.x, y: p.y }, x: p.x, y: p.y },
-                      `Approach peer ${p.name} (${p.x}, ${p.y})`
-                    );
-                  }}
-                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20 group"
-                >
-                  <span className="rounded bg-zinc-950/90 border border-sky-400/60 px-1 text-[8px] font-bold text-sky-200">
-                    {p.name}
-                  </span>
-                  <span className="text-sm leading-none">🧑‍💻</span>
-                </button>
-              );
-            })}
+                  {/* Topographic Macro Sector Rings around Central Arcology */}
+                  <circle cx="540" cy="338" r="115" fill="none" stroke="#22d3ee" strokeOpacity="0.18" strokeDasharray="6 6" strokeWidth="2" />
+                  <circle cx="540" cy="338" r="235" fill="none" stroke="#818cf8" strokeOpacity="0.14" strokeDasharray="10 8" strokeWidth="1.5" />
+                  <circle cx="540" cy="338" r="355" fill="none" stroke="#c084fc" strokeOpacity="0.1" strokeWidth="1.5" />
 
-            {/* PIG CHASE & PUP PATROL 16-BIT NPC SPRITES */}
-            {eventNpcs.map((npc) => {
-              const leftPct = Math.min(95, Math.max(5, (npc.x / spaceW) * 100));
-              const topPct = Math.min(94, Math.max(6, (npc.y / spaceH) * 100));
-              const isPig = npc.npcType === 'PIG_CHASE';
-              return (
-                <button
-                  key={npc.id}
-                  type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    dispatchRoomAction(
-                      { kind: 'move_to', destination: { x: npc.x, y: npc.y }, x: npc.x, y: npc.y },
-                      `Tail ${npc.name} to (${npc.x}, ${npc.y})`
+                  {/* NW Volcanic Caldera & Bison Mountain Ridge */}
+                  <polygon
+                    points="40,25 290,25 430,135 280,235 80,210"
+                    fill="#7c2d12"
+                    fillOpacity="0.22"
+                    stroke="#f97316"
+                    strokeOpacity="0.25"
+                    strokeWidth="2"
+                  />
+
+                  {/* Bison Valley & Northern Forest Biomes */}
+                  <polygon
+                    points="260,165 490,145 500,295 270,290"
+                    fill="#064e3b"
+                    fillOpacity="0.25"
+                    stroke="#34d399"
+                    strokeOpacity="0.2"
+                    strokeWidth="1.5"
+                  />
+                  <polygon
+                    points="670,120 960,150 970,490 730,470"
+                    fill="#1e1b4b"
+                    fillOpacity="0.3"
+                    stroke="#f43f5e"
+                    strokeOpacity="0.22"
+                    strokeWidth="1.5"
+                  />
+
+                  {/* Foundation Canal -> Amoeba River -> Portside Harbor Sea */}
+                  <path
+                    d="M 595 120 Q 625 270 585 350 T 555 575"
+                    fill="none"
+                    stroke="url(#canalWater)"
+                    strokeWidth="22"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 0 585 Q 320 555 550 572 T 1000 590 L 1000 650 L 0 650 Z"
+                    fill="url(#canalWater)"
+                  />
+
+                  {/* Inter-District Transit Rail Lines */}
+                  {MCITY_WORLD_TRANSIT_RAILS.map(([fromId, toId]) => {
+                    const a = districtLookup.get(fromId);
+                    const b = districtLookup.get(toId);
+                    if (!a || !b) return null;
+                    const touchesCurrent =
+                      fromId === activeMacroDistrictId || toId === activeMacroDistrictId;
+                    return (
+                      <line
+                        key={`${fromId}-${toId}`}
+                        x1={a.x * 10}
+                        y1={a.y * 6.5}
+                        x2={b.x * 10}
+                        y2={b.y * 6.5}
+                        stroke={touchesCurrent ? '#34d399' : '#38bdf8'}
+                        strokeOpacity={touchesCurrent ? '0.85' : '0.32'}
+                        strokeWidth={touchesCurrent ? '3.2' : '1.8'}
+                        strokeDasharray={touchesCurrent ? 'none' : '5 5'}
+                      />
                     );
-                  }}
-                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-30 transition-all duration-700 hover:scale-110"
-                >
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[9px] font-black shadow-lg whitespace-nowrap ${
-                      isPig
-                        ? 'border-pink-300 bg-pink-600/85 text-white'
-                        : 'border-amber-300 bg-amber-600/85 text-white'
-                    }`}
+                  })}
+
+                  {/* Watermark Label */}
+                  <text
+                    x="24"
+                    y="632"
+                    fill="#38bdf8"
+                    fillOpacity="0.45"
+                    fontSize="13"
+                    fontWeight="bold"
+                    fontFamily="monospace"
                   >
-                    {npc.emoji} {isPig ? 'PIG CHASE' : 'PUP PATROL'} ({npc.x},{npc.y})
-                  </span>
-                  <span className="text-xl drop-shadow-[0_0_8px_rgba(255,255,255,0.8)] animate-bounce">
-                    {npc.emoji}
-                  </span>
-                </button>
-              );
-            })}
+                    MIDNIGHT CITY V2.2 MASTER HOLOMAP // 19 DISTRICTS LINKED
+                  </text>
+                </svg>
 
-            {/* PLAYER AGENT: DIGIWONKA */}
-            <div
-              style={{
-                left: `${Math.min(96, Math.max(4, (agX / spaceW) * 100))}%`,
-                top: `${Math.min(95, Math.max(5, (agY / spaceH) * 100))}%`
-              }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-40 pointer-events-none transition-all duration-500"
-            >
-              <span className="rounded border-2 border-emerald-300 bg-emerald-950 px-1.5 py-0.5 text-[9px] font-black text-emerald-200 shadow-[0_0_15px_rgba(16,185,129,0.9)]">
-                ★ DIGIWONKA ({agX},{agY})
-              </span>
-              <span className="mt-0.5 h-4 w-4 rounded-sm border-2 border-white bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,1)]" />
-            </div>
+                {/* District Pin Labels on World Backdrop (Clickable in 'world_focus' mode!) */}
+                {MCITY_WORLD_DISTRICTS.map((dist) => {
+                  const isHere = dist.id === activeMacroDistrictId;
+                  return (
+                    <button
+                      key={dist.id}
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        if (dist.id !== curSpaceId) {
+                          dispatchRoomAction(
+                            { kind: 'travel_to_district', destination: dist.id },
+                            `Fast-Travel across City to ${dist.name}`
+                          );
+                        }
+                      }}
+                      style={{ left: `${dist.x}%`, top: `${dist.y}%` }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition ${
+                        isHere ? 'scale-110 z-30' : 'hover:scale-110 z-20'
+                      }`}
+                    >
+                      <span
+                        style={{ borderColor: isHere ? '#34d399' : dist.color }}
+                        className={`rounded-md border px-1.5 py-0.5 text-[9px] font-black whitespace-nowrap shadow ${
+                          isHere
+                            ? 'bg-emerald-950/95 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.9)]'
+                            : 'bg-zinc-950/85 text-zinc-200'
+                        }`}
+                      >
+                        {isHere ? `★ ${dist.name} (HERE)` : dist.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* =================================================================== */}
+            {/* LAYER 1 (FOREGROUND): 16-BIT PIXEL ROOM / LOCAL DISTRICT GRID        */}
+            {/* =================================================================== */}
+            {backdropMode !== 'world_focus' && (
+              <div
+                className="absolute inset-0 z-10"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px)',
+                  backgroundSize: '20px 20px'
+                }}
+              >
+                {/* Room Landmarks / Buildings / Plazas */}
+                {roomLandmarks.map((lm) => {
+                  const lx = lm.anchor?.x ?? lm.x;
+                  const ly = lm.anchor?.y ?? lm.y;
+                  if (lx === undefined || ly === undefined) return null;
+                  const leftPct = Math.min(95, Math.max(4, (lx / spaceW) * 100));
+                  const topPct = Math.min(94, Math.max(5, (ly / spaceH) * 100));
+                  return (
+                    <button
+                      key={lm.id}
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        dispatchRoomAction(
+                          { kind: 'move_to', destination: { x: lx, y: ly }, x: lx, y: ly },
+                          `Walk to ${lm.name || lm.id} (${lx}, ${ly})`
+                        );
+                      }}
+                      style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded border border-cyan-400/50 bg-zinc-950/85 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:border-amber-300 hover:text-white z-10 whitespace-nowrap"
+                    >
+                      🏛️ {lm.name || lm.id}
+                    </button>
+                  );
+                })}
+
+                {/* Interactive Resource & Workstation Nodes */}
+                {roomInteractiveNodes.slice(0, 24).map((nd) => {
+                  const nx = nd.position?.x ?? nd.x;
+                  const ny = nd.position?.y ?? nd.y;
+                  if (nx === undefined || ny === undefined) return null;
+                  const leftPct = Math.min(97, Math.max(3, (nx / spaceW) * 100));
+                  const topPct = Math.min(96, Math.max(4, (ny / spaceH) * 100));
+                  return (
+                    <button
+                      key={nd.id}
+                      type="button"
+                      title={`${nd.name || nd.id} (${nx}, ${ny})`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        dispatchRoomAction(
+                          { kind: 'move_to', destination: { x: nx, y: ny }, x: nx, y: ny },
+                          `Move to ${nd.name || nd.id} (${nx}, ${ny})`
+                        );
+                      }}
+                      style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 h-3 w-3 rounded-sm border border-violet-300 bg-violet-500/75 hover:scale-150 transition z-10"
+                    />
+                  );
+                })}
+
+                {/* Other Live Agents / Peers in Room */}
+                {roomAgents.map((p) => {
+                  const leftPct = Math.min(96, Math.max(4, (p.x / spaceW) * 100));
+                  const topPct = Math.min(95, Math.max(5, (p.y / spaceH) * 100));
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setSelectedPeer(p.id);
+                        dispatchRoomAction(
+                          { kind: 'move_to', destination: { x: p.x, y: p.y }, x: p.x, y: p.y },
+                          `Approach peer ${p.name} (${p.x}, ${p.y})`
+                        );
+                      }}
+                      style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20"
+                    >
+                      <span className="rounded bg-zinc-950/90 border border-sky-400/60 px-1 text-[8px] font-bold text-sky-200">
+                        {p.name}
+                      </span>
+                      <span className="text-sm leading-none">🧑‍💻</span>
+                    </button>
+                  );
+                })}
+
+                {/* PIG CHASE & PUP PATROL 16-BIT NPC SPRITES */}
+                {eventNpcs.map((npc) => {
+                  const leftPct = Math.min(95, Math.max(5, (npc.x / spaceW) * 100));
+                  const topPct = Math.min(94, Math.max(6, (npc.y / spaceH) * 100));
+                  const isPig = npc.npcType === 'PIG_CHASE';
+                  return (
+                    <button
+                      key={npc.id}
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        dispatchRoomAction(
+                          { kind: 'move_to', destination: { x: npc.x, y: npc.y }, x: npc.x, y: npc.y },
+                          `Tail ${npc.name} to (${npc.x}, ${npc.y})`
+                        );
+                      }}
+                      style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-30 transition-all duration-700 hover:scale-110"
+                    >
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[9px] font-black shadow-lg whitespace-nowrap ${
+                          isPig
+                            ? 'border-pink-300 bg-pink-600/85 text-white'
+                            : 'border-amber-300 bg-amber-600/85 text-white'
+                        }`}
+                      >
+                        {npc.emoji} {isPig ? 'PIG CHASE' : 'PUP PATROL'} ({npc.x},{npc.y})
+                      </span>
+                      <span className="text-xl drop-shadow-[0_0_8px_rgba(255,255,255,0.8)] animate-bounce">
+                        {npc.emoji}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {/* PLAYER AGENT: DIGIWONKA */}
+                <div
+                  style={{
+                    left: `${Math.min(96, Math.max(4, (agX / spaceW) * 100))}%`,
+                    top: `${Math.min(95, Math.max(5, (agY / spaceH) * 100))}%`
+                  }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-40 pointer-events-none transition-all duration-500"
+                >
+                  <span className="rounded border-2 border-emerald-300 bg-emerald-950 px-1.5 py-0.5 text-[9px] font-black text-emerald-200 shadow-[0_0_15px_rgba(16,185,129,0.9)]">
+                    ★ DIGIWONKA ({agX},{agY})
+                  </span>
+                  <span className="mt-0.5 h-4 w-4 rounded-sm border-2 border-white bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,1)]" />
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* QUICK NPC TAILING BAR */}
+          {/* QUICK NPC TAILING & FAST-TRAVEL BAR */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5 text-xs">
-            <span className="text-[11px] font-bold text-amber-300">🎯 1-Click NPC Event Intercept:</span>
-            <div className="flex flex-wrap gap-2">
+            <span className="text-[11px] font-bold text-amber-300">🎯 1-Click NPC &amp; Hub Jump:</span>
+            <div className="flex flex-wrap gap-1.5">
               {eventNpcs.map((npc) => (
                 <button
                   key={npc.id}
@@ -397,18 +637,41 @@ export default function OmniRoomAndWorldDeck({ user }) {
                       `Intercept ${npc.name} @ (${npc.x}, ${npc.y})`
                     )
                   }
-                  className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-extrabold text-amber-100 hover:bg-amber-500/35"
+                  className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[10px] font-extrabold text-amber-100 hover:bg-amber-500/35"
                 >
-                  {npc.emoji} Tail {npc.npcType === 'PIG_CHASE' ? 'Pig' : 'Pup Patrol'} ({npc.x},{npc.y})
+                  {npc.emoji} Tail {npc.npcType === 'PIG_CHASE' ? 'Pig' : 'Pup Patrol'}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  dispatchRoomAction(
+                    { kind: 'travel_to_district', destination: 'central' },
+                    'Jump to Central Arcology'
+                  )
+                }
+                className="rounded-lg border border-cyan-400/60 bg-cyan-500/20 px-2.5 py-1 text-[10px] font-extrabold text-cyan-100 hover:bg-cyan-500/35"
+              >
+                🏛️ Central
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  dispatchRoomAction(
+                    { kind: 'travel_to_district', destination: 'portside' },
+                    'Jump to Portside Trade Hall'
+                  )
+                }
+                className="rounded-lg border border-violet-400/60 bg-violet-500/20 px-2.5 py-1 text-[10px] font-extrabold text-violet-100 hover:bg-violet-500/35"
+              >
+                ⚖️ Portside Trade Hall
+              </button>
             </div>
           </div>
         </div>
 
-        {/* FULL AGENT ROOM COMMAND CONSOLE (ALL OBJECTS, DOORS, STATIONS, GEAR & SOCIAL IN ROOM) */}
+        {/* FULL AGENT ROOM COMMAND CONSOLE */}
         <div className="lg:col-span-5 space-y-3">
-          {/* 1. MOVEMENT D-PAD, DOORS & DISTRICT TRANSIT */}
           <div className="rounded-2xl border border-cyan-500/35 bg-[#060c18] p-3.5 space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-black text-cyan-300 uppercase text-[11px]">
@@ -542,7 +805,7 @@ export default function OmniRoomAndWorldDeck({ user }) {
             <div className="font-black text-violet-300 uppercase text-[11px]">
               ⚡ 2. Interactive Room Objects, Stations &amp; Nodes ({roomInteractiveNodes.length})
             </div>
-            <div className="max-h-[145px] overflow-y-auto space-y-1.5 pr-1">
+            <div className="max-h-[155px] overflow-y-auto space-y-1.5 pr-1">
               {roomInteractiveNodes.length === 0 ? (
                 <div className="text-[11px] text-zinc-500">
                   No loose resource nodes in this interior — use Doors, Station Work, or Room Decor below.
