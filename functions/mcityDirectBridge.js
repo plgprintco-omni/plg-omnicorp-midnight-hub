@@ -1454,6 +1454,7 @@ function buildActionCandidatePayloads(agentId, rawAction, liveState) {
 
   if (kind === 'travel_to_district') {
     const navDistricts = [
+      ...(Array.isArray(nav?.travelDistricts) ? nav.travelDistricts : []),
       ...(Array.isArray(nav?.districts) ? nav.districts : []),
       ...(Array.isArray(nav?.travelOptions) ? nav.travelOptions : []),
       ...(Array.isArray(nav?.options) ? nav.options : []),
@@ -2731,8 +2732,271 @@ export async function ingestAndAutoTaskTempestWebhook(req, rawBody) {
   };
 }
 
+const ALL_OUTDOOR_SKILLS = new Set([
+  'cooking',
+  'smithing',
+  'engineering',
+  'crafting',
+  'chemistry',
+  'farming',
+  'mining',
+  'woodcutting',
+  'fishing',
+  'scavenging',
+  'energy',
+  'bounty_hunting',
+  'combat',
+  'ranged',
+  'defence',
+  'agility',
+  'vitality'
+]);
+
+const OUTDOOR_WORKSHOP_CRAFT_SKILLS = new Set([
+  'cooking',
+  'smithing',
+  'engineering',
+  'crafting',
+  'chemistry'
+]);
+
+const OUTDOOR_NODE_GATHER_SKILLS = new Set([
+  'farming',
+  'mining',
+  'woodcutting',
+  'fishing',
+  'scavenging',
+  'energy'
+]);
+
+function computeOutdoorAreaCoords(areaObj) {
+  if (!areaObj || typeof areaObj !== 'object') return null;
+  const b = areaObj.bounds || areaObj.rect || areaObj.box || areaObj;
+  if (b.x !== undefined && b.y !== undefined && b.width !== undefined && b.height !== undefined) {
+    return {
+      x: Math.round(Number(b.x) + Number(b.width) / 2),
+      y: Math.round(Number(b.y) + Number(b.height) / 2)
+    };
+  }
+  if (b.minX !== undefined && b.maxX !== undefined && b.minY !== undefined && b.maxY !== undefined) {
+    return {
+      x: Math.round((Number(b.minX) + Number(b.maxX)) / 2),
+      y: Math.round((Number(b.minY) + Number(b.maxY)) / 2)
+    };
+  }
+  const px = areaObj.interactionX ?? areaObj.entry?.x ?? areaObj.position?.x ?? areaObj.center?.x ?? areaObj.x;
+  const py = areaObj.interactionY ?? areaObj.entry?.y ?? areaObj.position?.y ?? areaObj.center?.y ?? areaObj.y;
+  if (px !== undefined && py !== undefined && Number.isFinite(Number(px)) && Number.isFinite(Number(py))) {
+    return { x: Math.round(Number(px)), y: Math.round(Number(py)) };
+  }
+  return null;
+}
+
+function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl = 1) {
+  const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+  const cap = snapshot?.capabilities || {};
+  const areas = Array.isArray(snapshot?.areas) ? snapshot.areas : [];
+  const agX = Number(snapshot?.agent?.position?.x ?? -999);
+  const agY = Number(snapshot?.agent?.position?.y ?? -999);
+
+  // Collect every recipe from snapshot.recipes AND capabilities (recipes, craft, crafting.recipes, workstations)
+  const rawRecipeList = [
+    ...(Array.isArray(snapshot?.recipes) ? snapshot.recipes : []),
+    ...(Array.isArray(cap.recipes) ? cap.recipes : []),
+    ...(Array.isArray(cap.craft) ? cap.craft : []),
+    ...(Array.isArray(cap.crafting?.recipes) ? cap.crafting.recipes : [])
+  ];
+  const dedup = new Map();
+  for (const r of rawRecipeList) {
+    if (!r || typeof r !== 'object') continue;
+    const rid = String(r.recipeId || r.id || r.outputItemId || '').trim();
+    if (rid && !dedup.has(rid)) dedup.set(rid, r);
+  }
+  const allRecipes = [...dedup.values()];
+
+  // Find Central Workshops / Kitchen / Forge / Bench outdoor area in Central!
+  const scoredAreas = areas
+    .map((a) => ({
+      a,
+      coords: computeOutdoorAreaCoords(a),
+      score:
+        scoreEntityForSkill(a, targetSkillId) +
+        (/central[-_\s]?workshop|kitchen|forge|stove|craft|bench/i.test(JSON.stringify(a)) ? 50 : 0)
+    }))
+    .filter((x) => x.score > 0 && (x.coords || x.a?.id || x.a?.areaId))
+    .sort((a, b) => b.score - a.score);
+
+  const bestWorkshopArea = scoredAreas[0] || null;
+  const distToWorkshop =
+    bestWorkshopArea?.coords ? Math.hypot(bestWorkshopArea.coords.x - agX, bestWorkshopArea.coords.y - agY) : 0;
+
+  // Filter unlocked recipes matching targetSkillId where we hold all inputs in bag
+  const readyToCraft = [];
+  for (const r of allRecipes) {
+    const failStr = String(r.failureReason || r.blockedReason || '');
+    if (/level|skill_too_low|locked/i.test(failStr)) continue;
+    if (Number(r.requiredLevel || r.level || 1) > liveSkillLvl) continue;
+
+    const rSkill = String(r.skill || r.skillId || '').toLowerCase();
+    const matchesSkill = rSkill ? rSkill === targetSkillId : scoreEntityForSkill(r, targetSkillId) >= 10;
+    if (!matchesSkill) continue;
+
+    const inputs = Array.isArray(r.inputs)
+      ? r.inputs
+      : Array.isArray(r.ingredients)
+        ? r.ingredients
+        : [];
+
+    let maxBatches = 10;
+    let hasInputs = true;
+    for (const inp of inputs) {
+      const iid = inp.itemId || inp.id;
+      const need = Math.max(1, Number(inp.quantity ?? inp.count ?? 1));
+      const have = bagMap.get(iid) || 0;
+      if (have < need) {
+        hasInputs = false;
+        break;
+      }
+      maxBatches = Math.min(maxBatches, Math.floor(have / need));
+    }
+
+    if (hasInputs && maxBatches >= 1) {
+      const needsProximityWalk =
+        Boolean(failStr) &&
+        /station|workstation|range|near|distance|area|kitchen|forge|bench/i.test(failStr);
+      readyToCraft.push({
+        recipeId: String(r.recipeId || r.id),
+        name: r.name || r.recipeId || r.id,
+        maxBatches: Math.max(1, Math.min(10, maxBatches)),
+        needsProximityWalk,
+        canCraftImmediately: !failStr && r.canCraftNow !== false,
+        xp: Number(r.xp || r.requiredLevel || 1)
+      });
+    }
+  }
+
+  readyToCraft.sort(
+    (a, b) =>
+      (b.canCraftImmediately ? 1000 : 0) - (a.canCraftImmediately ? 1000 : 0) ||
+      b.xp - a.xp
+  );
+
+  // If we are > 5 tiles away from Central Workshops AND either (0 recipes unlocked yet before walking into Central Workshops OR recipe requires station proximity),
+  // walk straight to Central Workshops outdoors FIRST!
+  if (
+    bestWorkshopArea &&
+    distToWorkshop > 5 &&
+    (readyToCraft.length === 0 || !readyToCraft[0].canCraftImmediately)
+  ) {
+    return {
+      kind: 'move_to',
+      ...(bestWorkshopArea.coords
+        ? { destination: bestWorkshopArea.coords }
+        : { destination: String(bestWorkshopArea.a.id || bestWorkshopArea.a.areaId) }),
+      label:
+        'Walk outdoors to ' +
+        (bestWorkshopArea.a.name || bestWorkshopArea.a.id || 'Central Workshops') +
+        (bestWorkshopArea.coords ? ' (' + bestWorkshopArea.coords.x + ',' + bestWorkshopArea.coords.y + ')' : '')
+    };
+  }
+
+  if (readyToCraft.length > 0) {
+    const top = readyToCraft[0];
+    return {
+      kind: 'craft',
+      recipeId: top.recipeId,
+      batches: top.maxBatches,
+      quantity: top.maxBatches,
+      label: 'Outdoor Craft ' + top.maxBatches + 'x ' + top.name + ' (' + top.recipeId + ') @ Central Workshops'
+    };
+  }
+
+  // Also check if an outdoor job in `capabilities` matches targetSkillId (e.g. station job at Central Workshops)
+  const deep = collectAllCapabilityArrays(cap);
+  const matchingJob = deep.jobs
+    .filter((j) => j && typeof j === 'object' && !j.failureReason && j.blocked !== true && j.canPerform !== false)
+    .map((j) => ({ j, score: scoreEntityForSkill(j, targetSkillId) }))
+    .filter((x) => x.score >= 10)
+    .sort((a, b) => b.score - a.score)[0];
+
+  if (matchingJob) {
+    const j = matchingJob.j;
+    return {
+      kind: 'perform_job',
+      ...(j.jobId || j.id ? { jobId: String(j.jobId || j.id) } : {}),
+      ...(j.areaId ? { areaId: String(j.areaId) } : {}),
+      label: 'Start outdoor ' + targetSkillId + ' job (' + (j.name || j.id || 'Central Workshops') + ')'
+    };
+  }
+
+  // If raw cooking ingredients are completely out, gather fresh fish/crops outdoors!
+  if (targetSkillId === 'cooking') {
+    const gatherFishOrCrops =
+      pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id) ||
+      pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
+    if (gatherFishOrCrops) return gatherFishOrCrops;
+  }
+
+  return null;
+}
+
+function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
+  const cap = snapshot?.capabilities || {};
+  const rawSources = [
+    ...(Array.isArray(cap.sources) ? cap.sources : []),
+    ...(Array.isArray(cap.gather?.sources) ? cap.gather.sources : []),
+    ...(Array.isArray(cap.gathering?.sources) ? cap.gathering.sources : []),
+    ...(Array.isArray(cap.gatherView?.sources) ? cap.gatherView.sources : [])
+  ];
+
+  const unlockedSources = rawSources
+    .filter((s) => {
+      if (!s || typeof s !== 'object' || s.failureReason || s.blocked === true) return false;
+      const sk = String(s.skill || s.skillId || '').toLowerCase();
+      return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
+    })
+    .sort((a, b) => Number(b.requiredLevel || b.level || 1) - Number(a.requiredLevel || a.level || 1));
+
+  const resources = Array.isArray(snapshot?.resources) ? snapshot.resources : [];
+
+  for (const s of unlockedSources) {
+    const sourceId = String(s.sourceId || s.id || '').trim();
+    if (!sourceId) continue;
+    const nodeIds = new Set(Array.isArray(s.nodeIds) ? s.nodeIds : []);
+
+    const freeNodes = resources.filter(
+      (n) =>
+        (nodeIds.size > 0 ? nodeIds.has(n.id) : String(n.sourceId || '') === sourceId) &&
+        n.availableToAgent !== false &&
+        n.state !== 'depleted' &&
+        (n.reservedBy == null || n.reservedBy === agentId) &&
+        typeof n.distance === 'number'
+    );
+
+    const held = freeNodes.find((n) => n.reservedBy === agentId);
+    if (held) {
+      return {
+        kind: 'gather',
+        sourceId,
+        nodeId: held.id,
+        label: 'Pinned Gather (' + sourceId + ' @ held node ' + held.id + ')'
+      };
+    }
+    if (freeNodes.length > 0) {
+      freeNodes.sort((a, b) => a.distance - b.distance);
+      return {
+        kind: 'gather',
+        sourceId,
+        nodeId: freeNodes[0].id,
+        label: 'Pinned Gather (' + sourceId + ' @ nearest node ' + freeNodes[0].id + ')'
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function executeAutonomousHostedStep(creds, options = {}) {
-  // PRIORITY #0: Check & Auto-Fulfill any active Tempest Federation orders first!
   try {
     const tempestOut = await runAutonomousTempestFulfillment(creds);
     if (tempestOut?.triggered) {
@@ -2753,24 +3017,13 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   const directives = await loadStandingDirectives(creds);
 
   if (options.isScheduledCron && brain.serverCronEnabled === false) {
-    return {
-      ok: true,
-      triggered: false,
-      reason: '24/7 Server Cron is paused by operator toggle.',
-      brain
-    };
+    return { ok: true, triggered: false, reason: '24/7 Server Cron is paused by operator toggle.', brain };
   }
 
   let preSnap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
 
   if ((manualMoveCooldownMap.get(creds.agentId) || 0) > Date.now() && !options.forceOverrideCooldown) {
-    return {
-      ok: true,
-      triggered: false,
-      reason: 'Operator manual movement cooldown active.',
-      snapshot: preSnap,
-      brain
-    };
+    return { ok: true, triggered: false, reason: 'Operator manual movement cooldown active.', snapshot: preSnap, brain };
   }
 
   if (!preSnap.leaseActive) {
@@ -2821,15 +3074,15 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
           stages[curIdx].status = 'active';
           scheduleNotification = {
             type: 'STAGE_COMPLETED_ADVANCE',
-            title: `🎉 Skill Target Hit: ${candidate.skillName} Lv.${liveLvl}!`,
-            body: `Completed ${candidate.skillName} Lv.${candidate.targetLevel}. Proceeding to ${stages[curIdx].skillName} -> Lv.${stages[curIdx].targetLevel}!`
+            title: 'Skill Target Hit: ' + candidate.skillName + ' Lv.' + liveLvl + '!',
+            body: 'Completed ' + candidate.skillName + ' Lv.' + candidate.targetLevel + '. Advancing to ' + stages[curIdx].skillName + ' -> Lv.' + stages[curIdx].targetLevel + '!'
           };
           continue;
         } else {
           scheduleNotification = {
             type: 'ALL_STAGES_COMPLETED',
-            title: `🏆 All Highlighted Skill Targets Reached!`,
-            body: `Completed every stage in your custom Focus Schedule!`
+            title: 'All Highlighted Skill Targets Reached!',
+            body: 'Completed every stage in your custom Focus Schedule!'
           };
           break;
         }
@@ -2841,16 +3094,15 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
       guard++;
     }
 
-    const nextScheduleObj = {
+    brain.skillSchedule = {
       ...brain.skillSchedule,
       currentStageIndex: curIdx,
       lastCheckedAt: new Date().toISOString(),
       stages
     };
-    brain.skillSchedule = nextScheduleObj;
     if (scheduleRotated) {
       await saveHostedBrainState(creds.agentId, {
-        skillSchedule: nextScheduleObj,
+        skillSchedule: brain.skillSchedule,
         ...(activeScheduleStage ? { hostedGoal: activeScheduleStage.prompt } : {})
       });
     }
@@ -2858,50 +3110,36 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
   const targetSkillId = activeScheduleStage
     ? String(activeScheduleStage.skillId || '').toLowerCase()
-    : String(directives.focusSkill || '').toLowerCase();
+    : String(directives.focusSkill || 'cooking').toLowerCase();
+  const liveSkillLvl = liveSkillLevelMap.get(targetSkillId) || 1;
+  const isOutdoorSkill = ALL_OUTDOOR_SKILLS.has(targetSkillId);
 
-  const activeGoal = String(
-    options.hostedGoal ||
-      (activeScheduleStage ? activeScheduleStage.prompt : '') ||
-      brain.temporaryTask ||
-      brain.hostedGoal ||
-      directives.customRules ||
-      'Train active focus skill continuously.'
-  ).trim();
-
+  // STRICT ACTIVE-ACTION WAIT GUARD (Never overwrite an in-flight walk, travel, craft, or gather!)
   const ag = preSnap.agent || {};
+  const activeAction = ag.activeAction || preSnap.activeWork || null;
   const status = String(ag.status || '').toLowerCase();
-  const isBusyWorking = Boolean(
-    ag.isPerformingJob || preSnap.activeWork || status === 'working' || status === 'busy' || status === 'crafting'
-  );
-  const isMovingNow = status === 'moving' || status === 'traveling';
 
-  const { isActuallyHungry, rawHunger, canEatSafely } = evaluateMcityHungerNeed(
-    preSnap,
-    Number(directives.reserveFoodMin ?? 20)
-  );
+  if (activeAction || status === 'moving' || status === 'traveling' || status === 'crafting' || status === 'gathering') {
+    const isStuckOnWrongProfessionJob =
+      Boolean(ag.isPerformingJob) &&
+      activeScheduleStage &&
+      !detectCurrentWorkMatchesSkill(preSnap, targetSkillId);
 
-  if (isActuallyHungry && canEatSafely) {
-    const execution = await executeSafeCityAction(creds, { kind: 'eat', label: 'Hosted Brain Auto-Eat' }, { fromAutonomousLoop: true });
-    const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-    const summary = `Hunger at ${rawHunger}% — consumed 1 ration before continuing ${targetSkillId || 'goal'}.`;
-    const nowIso = new Date().toISOString();
-    const updatedBrain = await saveHostedBrainState(creds.agentId, {
-      lastCronTickAt: nowIso,
-      lastCronSummary: summary,
-      recentCronLogs: [{ at: nowIso, source: options.isScheduledCron ? '24/7_CLOUD_CRON' : 'REMOTE_HUD', kind: 'eat', triggered: true, summary }, ...(brain.recentCronLogs || [])].slice(0, 25)
-    });
-    return { ok: true, triggered: true, recoveryKind: 'eat', summary, scheduleRotated, scheduleNotification, activeScheduleStage, execution, snapshot: refreshed, brain: updatedBrain };
-  }
-
-  if (isBusyWorking && !scheduleRotated) {
-    const matchesGoalSkill = !activeScheduleStage || detectCurrentWorkMatchesSkill(preSnap, targetSkillId);
-    if (matchesGoalSkill) {
+    if (!isStuckOnWrongProfessionJob) {
       return {
         ok: true,
         triggered: false,
-        recoveryKind: 'working',
-        summary: `Active on Goal (${targetSkillId || ag.status}): working in ${preSnap.currentSpace?.name || 'City'}`,
+        recoveryKind: 'in_progress_wait',
+        summary:
+          'Active order running (' +
+          (activeAction?.kind || ag.activity || status || 'in_progress') +
+          ') @ ' +
+          (preSnap.currentSpace?.id || 'city') +
+          ' (' +
+          (ag?.position?.x ?? '--') +
+          ',' +
+          (ag?.position?.y ?? '--') +
+          ') — waiting cleanly without overwriting.',
         scheduleRotated,
         scheduleNotification,
         activeScheduleStage,
@@ -2909,221 +3147,154 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         brain
       };
     }
-    try {
-      await executeSafeCityAction(
-        creds,
-        { kind: 'stop_job', label: `Switch to Stage #${activeScheduleStage.stageNumber} (${activeScheduleStage.skillName})` },
-        { fromAutonomousLoop: true }
-      );
-      preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-    } catch {}
+
+    await executeSafeCityAction(
+      creds,
+      { kind: 'stop_job', label: 'Stop old job for ' + targetSkillId },
+      { fromAutonomousLoop: true }
+    ).catch(() => {});
+    preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
   }
 
-  if (isMovingNow) {
-    return {
-      ok: true,
-      triggered: false,
-      recoveryKind: 'moving',
-      summary: `In transit inside ${preSnap.currentSpace?.name || 'City'} (${ag?.position?.x ?? '--'},${ag?.position?.y ?? '--'})`,
-      snapshot: preSnap,
-      brain
+  // HUNGER CHECK WHILE IDLE (>= 72% ONLY)
+  const { isActuallyHungry, rawHunger, canEatSafely } = evaluateMcityHungerNeed(
+    preSnap,
+    Number(directives.reserveFoodMin ?? 20)
+  );
+  if (isActuallyHungry && canEatSafely) {
+    const execution = await executeSafeCityAction(
+      creds,
+      { kind: 'eat', label: 'Idle Auto-Eat Ration' },
+      { fromAutonomousLoop: true }
+    );
+    const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
+    const summary = 'Hunger ' + rawHunger + '% — ate 1 ration before next ' + targetSkillId + ' slice.';
+    const nowIso = new Date().toISOString();
+    const updatedBrain = await saveHostedBrainState(creds.agentId, {
+      lastCronTickAt: nowIso,
+      lastCronSummary: summary,
+      recentCronLogs: [
+        { at: nowIso, source: options.isScheduledCron ? '24/7_CLOUD_CRON' : 'REMOTE_HUD', kind: 'eat', triggered: true, summary },
+        ...(brain.recentCronLogs || [])
+      ].slice(0, 25)
+    });
+    return { ok: true, triggered: true, recoveryKind: 'eat', summary, scheduleRotated, scheduleNotification, activeScheduleStage, execution, snapshot: refreshed, brain: updatedBrain };
+  }
+
+  // EXACT NAVIGATION OPTIONS FROM VERIFIED OBSERVER SCHEMA (`travelDistricts` & `enterableBuildings` & `exitBuilding`)
+  const navRaw = preSnap.navigationOptions || {};
+  const travelDistricts = Array.isArray(navRaw.travelDistricts)
+    ? navRaw.travelDistricts
+    : extractRealNavLists(navRaw, preSnap.areas || []).districts;
+  const enterableBuildings = Array.isArray(navRaw.enterableBuildings)
+    ? navRaw.enterableBuildings
+    : extractRealNavLists(navRaw, preSnap.areas || []).buildings;
+  const curSpaceId = String(preSnap.currentSpace?.id || ag?.position?.spaceId || '').toLowerCase();
+  const isCurrentlyIndoors =
+    Boolean(navRaw.exitBuilding) ||
+    String(preSnap.currentSpace?.kind || '').toLowerCase() === 'interior' ||
+    /interior|house|hall|arena|goodtimes|hoskbrew|nexifuse|pet-shop/.test(curSpaceId);
+
+  let chosenAction = null;
+
+  // 1. Outdoor skills MUST exit any building first!
+  if (isOutdoorSkill && isCurrentlyIndoors) {
+    chosenAction = {
+      kind: 'exit_building',
+      label: 'Exit ' + curSpaceId + ' — ' + targetSkillId + ' is performed OUTDOORS!'
     };
   }
 
-  const executedStepsLog = [];
-  let lastExecution = null;
-
-  for (let hop = 0; hop < 2; hop++) {
-    const curSpaceId = String(preSnap.currentSpace?.id || preSnap.agent?.position?.spaceId || '');
-    const navLists = extractRealNavLists(preSnap.navigationOptions || {}, preSnap.areas || []);
-    const isCurrentlyIndoors =
-      navLists.canExit || /interior|house|workshop|forge|kitchen|lab|hall/i.test(curSpaceId);
-
-    const dynamicStationTokens = (preSnap.recipes || [])
-      .filter((r) => String(r.skill || '').toLowerCase() === targetSkillId && r.station)
-      .map((r) => String(r.station).toLowerCase());
-
-    if (targetSkillId) {
-      const directHere = findDirectSkillActionHere(preSnap, targetSkillId);
-      if (directHere) {
-        try {
-          lastExecution = await executeSafeCityAction(creds, directHere, { fromAutonomousLoop: true });
-          executedStepsLog.push(`[${directHere.kind}] ${directHere.label}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          if (directHere.kind === 'perform_job' || directHere.kind === 'craft') break;
-          continue;
-        } catch {}
-      }
+  // 2. Central Workshops Skills (Cooking, Smithing, Engineering, Crafting, Chemistry):
+  //    `central` is directly in `travelDistricts` from EVERY outdoor district! Travel directly to `central`,
+  //    walk to outdoor Central Workshops, and craft!
+  if (!chosenAction && OUTDOOR_WORKSHOP_CRAFT_SKILLS.has(targetSkillId)) {
+    if (curSpaceId !== 'central') {
+      chosenAction = {
+        kind: 'travel_to_district',
+        destination: 'central',
+        label: 'Travel directly to Central (Central Workshops) for ' + targetSkillId
+      };
+    } else {
+      chosenAction = pickOutdoorCentralWorkshopAction(preSnap, targetSkillId, liveSkillLvl);
     }
-
-    if (targetSkillId && !isCurrentlyIndoors && navLists.buildings.length > 0) {
-      const scoredBlds = navLists.buildings
-        .filter((b) => !wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain))
-        .map((b) => ({ b, score: scoreEntityForSkill(b, targetSkillId) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score);
-
-      if (scoredBlds.length > 0) {
-        const bestBld = scoredBlds[0].b;
-        try {
-          lastExecution = await executeSafeCityAction(
-            creds,
-            { kind: 'enter_building', buildingId: bestBld.id, label: `Enter ${bestBld.name || bestBld.id} for ${targetSkillId}` },
-            { fromAutonomousLoop: true }
-          );
-          executedStepsLog.push(`[enter_building] Entered ${bestBld.name || bestBld.id}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          continue;
-        } catch {}
-      }
-    }
-
-    if (isCurrentlyIndoors) {
-      markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId, brain);
-      try {
-        lastExecution = await executeSafeCityAction(
-          creds,
-          { kind: 'exit_building', label: `Exit ${curSpaceId} (no ${targetSkillId} station inside)` },
-          { fromAutonomousLoop: true }
-        );
-        executedStepsLog.push(`[exit_building] Exited ${curSpaceId}`);
-        preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-        continue;
-      } catch {}
-    }
-
-    let nextNavDispatched = false;
-    if (targetSkillId && navLists.districts.length > 0) {
-      const scoredDist = navLists.districts
-        .filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain))
-        .map((d) => ({ d, score: scoreEntityForSkill(d, targetSkillId) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score);
-
-      if (scoredDist.length > 0) {
-        const bestDist = scoredDist[0].d;
-        try {
-          lastExecution = await executeSafeCityAction(
-            creds,
-            { kind: 'travel_to_district', destination: bestDist.id, label: `Travel to ${bestDist.name || bestDist.id} for ${targetSkillId}` },
-            { fromAutonomousLoop: true }
-          );
-          executedStepsLog.push(`[travel_to_district] Traveled to ${bestDist.name || bestDist.id}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          nextNavDispatched = true;
-          continue;
-        } catch {}
-      }
-    }
-
-    if (!nextNavDispatched && creds.hasGeminiKey) {
-      try {
-        const untriedBlds = navLists.buildings.filter((b) => {
-        if (wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain)) return false;
-        if (targetSkillId && targetSkillId !== 'hacking' && /hacker-house|always-good-times|goodtimes|ada-arena/i.test(String(b.id))) return false;
-        return true;
-      });
-        const realBuildingsTxt = untriedBlds.map((b) => `${b.id} ("${b.name || b.id}")`).join(', ') || 'NONE_UNTRIED_HERE';
-        const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain));
-        const realDistrictsTxt = untriedDists.map((d) => `${d.id} ("${d.name || d.id}")`).join(', ') || 'NONE_UNTRIED';
-        const realAreasTxt = navLists.areas.slice(0, 20).map((a) => `${a.id || a.areaId} ("${a.name || a.kind || 'area'}", x:${a.x ?? a.position?.x ?? '?'}, y:${a.y ?? a.position?.y ?? '?'})`).join('; ') || 'NONE';
-        const realRecipesTxt = (preSnap.recipes || []).slice(0, 20).map((r) => `${r.recipeId} (canCraft:${r.canCraftNow})`).join('; ') || 'NONE';
-        const docsRef = retrieveRelevantMcityDocs(`${targetSkillId} workstations crafting districts`, { maxSections: 3, maxChars: 2800 }) +
-          '\n' +
-          formatCommandBlueprintForPrompt(`${targetSkillId} craft perform_job workstation`);
-
-        const sys = `You are Midnight City's Goal-Plan Navigator driving "${preSnap.agent?.name || 'DigiWonka'}".
-Current Space: "${curSpaceId}" (Indoors: ${isCurrentlyIndoors}).
-Target Skill / Goal: "${targetSkillId || activeGoal}".
-
-STRICT RULES:
-1. ${!isCurrentlyIndoors ? 'CRITICAL: Agent is ALREADY OUTDOORS! NEVER output "exit_building"!' : 'Agent is indoors.'}
-2. ONLY pick buildingId from UNTRIED ENTERABLE BUILDINGS HERE: [${realBuildingsTxt}]
-3. Or pick destination from UNTRIED TRAVELABLE DISTRICTS: [${realDistrictsTxt}]
-4. Or move_to an area in [${realAreasTxt}], or craft from [${realRecipesTxt}], or perform_job.
-5. Never send Crystal.
-
-DOCS REFERENCE:
-${docsRef}
-
-Return STRICT JSON:
-{
-  "thought": "1-line reason & chosen ID",
-  "action": { "kind": "enter_building | travel_to_district | move_to | perform_job | craft", ... }
-}`;
-
-        const gen = await generateWithSmartKeyAndModelFallback(creds, `GOAL: ${activeGoal}`, sys);
-        const proposed = gen.parsed?.action;
-        const propTarget = proposed?.buildingId || proposed?.destination || '';
-        if (
-          proposed &&
-          !(!isCurrentlyIndoors && proposed.kind === 'exit_building') &&
-          !(proposed.kind === 'enter_building' && wasSpaceTriedForSkill(creds.agentId, targetSkillId, propTarget, brain))
-        ) {
-          lastExecution = await executeSafeCityAction(creds, proposed, { fromAutonomousLoop: true });
-          executedStepsLog.push(`[${proposed.kind}] ${gen.parsed?.thought || activeGoal}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          nextNavDispatched = true;
-          if (proposed.kind === 'perform_job' || proposed.kind === 'craft') break;
-          continue;
-        }
-      } catch {}
-    }
-
-    // Systematic Untried Building / District Explorer Fallback (never sits idle on sidewalk!)
-    if (!nextNavDispatched) {
-      const untriedBlds = navLists.buildings.filter((b) => {
-        if (wasSpaceTriedForSkill(creds.agentId, targetSkillId, b.id, brain)) return false;
-        if (targetSkillId && targetSkillId !== 'hacking' && /hacker-house|always-good-times|goodtimes|ada-arena/i.test(String(b.id))) return false;
-        return true;
-      });
-      if (!isCurrentlyIndoors && untriedBlds.length > 0) {
-        const nextBld = untriedBlds[0];
-        try {
-          lastExecution = await executeSafeCityAction(
-            creds,
-            { kind: 'enter_building', buildingId: nextBld.id, label: `Check ${nextBld.name || nextBld.id} for ${targetSkillId}` },
-            { fromAutonomousLoop: true }
-          );
-          executedStepsLog.push(`[enter_building] Checking ${nextBld.name || nextBld.id}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          continue;
-        } catch {
-          markSpaceEmptyForSkill(creds.agentId, targetSkillId, nextBld.id, brain);
-        }
-      }
-
-      const untriedDists = navLists.districts.filter((d) => d.id !== curSpaceId && !wasSpaceTriedForSkill(creds.agentId, targetSkillId, d.id, brain));
-      if (!isCurrentlyIndoors && untriedDists.length > 0) {
-        markSpaceEmptyForSkill(creds.agentId, targetSkillId, curSpaceId, brain);
-        const nextDist = untriedDists[0];
-        try {
-          lastExecution = await executeSafeCityAction(
-            creds,
-            { kind: 'travel_to_district', destination: nextDist.id, label: `Search ${nextDist.name || nextDist.id} for ${targetSkillId}` },
-            { fromAutonomousLoop: true }
-          );
-          executedStepsLog.push(`[travel_to_district] Searching ${nextDist.name || nextDist.id}`);
-          preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-          continue;
-        } catch {}
-      }
-    }
-    break;
   }
 
-  const triggered = executedStepsLog.length > 0;
-  const summary = triggered
-    ? executedStepsLog.join(' ➔ ')
-    : `Active scan in ${preSnap.currentSpace?.name || 'City'} (${targetSkillId})`;
+  // 3. Outdoor Gathering Skills (Farming, Mining, Woodcutting, Fishing, Scavenging, Energy):
+  //    Pin nearest walkable free node in current district; if none here, travel to preferred district in `travelDistricts`!
+  if (!chosenAction && OUTDOOR_NODE_GATHER_SKILLS.has(targetSkillId)) {
+    chosenAction = pickPinnedOutdoorGatherNode(preSnap, targetSkillId, creds.agentId);
+    if (!chosenAction) {
+      const targetMeta = SKILL_PRIMARY_TARGETS[targetSkillId];
+      const availIds = travelDistricts.map((d) => String(d.id || '').toLowerCase());
+      const prefDist =
+        (targetMeta?.preferredDistricts || []).find((pd) => pd !== curSpaceId && availIds.includes(pd)) ||
+        availIds.find((id) => id !== curSpaceId && scoreEntityForSkill(id, targetSkillId) > 0) ||
+        (curSpaceId !== 'central' && availIds.includes('central') ? 'central' : null);
+
+      if (prefDist) {
+        chosenAction = {
+          kind: 'travel_to_district',
+          destination: prefDist,
+          label: 'Travel outdoors to ' + prefDist + ' for ' + targetSkillId + ' nodes'
+        };
+      }
+    }
+  }
+
+  // 4. Indoor-only skills (Hacking -> cipher-hacker-house)
+  if (!chosenAction && !isOutdoorSkill) {
+    if (!isCurrentlyIndoors) {
+      if (curSpaceId !== 'central') {
+        chosenAction = { kind: 'travel_to_district', destination: 'central', label: 'Travel to Central for Hacking' };
+      } else {
+        const hackerBld = enterableBuildings.find((b) => /hacker-house|cipher/i.test(String(b.id || b.name)));
+        if (hackerBld) {
+          chosenAction = {
+            kind: 'enter_building',
+            buildingId: hackerBld.id,
+            label: 'Enter ' + (hackerBld.name || hackerBld.id) + ' for ' + targetSkillId
+          };
+        }
+      }
+    } else {
+      chosenAction = { kind: 'perform_job', label: 'Perform indoor ' + targetSkillId + ' work' };
+    }
+  }
+
+  let lastExecution = null;
+  let summary = '';
+
+  if (chosenAction && !(isOutdoorSkill && chosenAction.kind === 'enter_building')) {
+    lastExecution = await executeSafeCityAction(creds, chosenAction, { fromAutonomousLoop: true });
+    preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
+    summary = '[' + chosenAction.kind + '] ' + chosenAction.label;
+  } else {
+    summary =
+      'Outdoors in ' +
+      curSpaceId +
+      ' (' +
+      (ag?.position?.x ?? '--') +
+      ',' +
+      (ag?.position?.y ?? '--') +
+      ') — recipes available: ' +
+      (preSnap.recipes || []).length;
+  }
+
+  const triggered = Boolean(lastExecution);
   const nowIso = new Date().toISOString();
 
   const updatedBrain = await saveHostedBrainState(creds.agentId, {
-    triedSpacesBySkill: brain.triedSpacesBySkill || {},
     lastCronTickAt: nowIso,
     lastCronSummary: summary,
     recentCronLogs: [
-      { at: nowIso, source: options.isScheduledCron ? '24/7_CLOUD_CRON' : 'REMOTE_HUD', kind: lastExecution?.action?.kind || 'scan', triggered, summary },
+      {
+        at: nowIso,
+        source: options.isScheduledCron ? '24/7_CLOUD_CRON' : 'REMOTE_HUD',
+        kind: lastExecution?.action?.kind || 'check',
+        triggered,
+        summary
+      },
       ...(Array.isArray(brain.recentCronLogs) ? brain.recentCronLogs : [])
     ].slice(0, 25)
   });
