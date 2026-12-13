@@ -1394,6 +1394,212 @@ async function postActionWithAdaptiveSchema(observerUrl, leaseToken, candidates)
   throw lastErr || new Error('Action rejected by Observer.');
 }
 
+
+// =============================================================================
+// MASTER WORLD & AGENT IMPACT TELEMETRY ENGINE
+// Tracks every single successful action & world event affecting City & Agent!
+// =============================================================================
+function emptyImpactCounters() {
+  return {
+    totalSuccessfulActions: 0,
+    tilesMoved: 0,
+    buildingsEntered: 0,
+    buildingsExited: 0,
+    districtsTraveled: 0,
+    jobsStarted: 0,
+    jobsStopped: 0,
+    craftActions: 0,
+    itemsCraftedTotal: 0,
+    mealsEaten: 0,
+    tradesOffered: 0,
+    tradesCancelled: 0,
+    crystalsAskedTotal: 0,
+    tempestOrdersDelivered: 0,
+    tempestShareCrystalsEarned: 0,
+    speechesSent: 0,
+    shoutsBroadcast: 0,
+    combatsEngaged: 0,
+    gearEquipped: 0,
+    cronRecoveries: 0
+  };
+}
+
+async function loadWorldImpactTelemetry(agentId) {
+  const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
+  try {
+    const db = getDb();
+    const doc = await db.collection('omniWorldImpactStats').doc(cleanId).get();
+    if (doc.exists) {
+      const d = doc.data() || {};
+      return {
+        agentId: cleanId,
+        counters: { ...emptyImpactCounters(), ...(d.counters || {}) },
+        byActionKind: d.byActionKind || {},
+        spacesVisited: Array.isArray(d.spacesVisited) ? d.spacesVisited : [],
+        seenObserverEventIds: Array.isArray(d.seenObserverEventIds) ? d.seenObserverEventIds : [],
+        eventFeed: Array.isArray(d.eventFeed) ? d.eventFeed : [],
+        updatedAt: d.updatedAt || new Date().toISOString()
+      };
+    }
+  } catch {}
+  return {
+    agentId: cleanId,
+    counters: emptyImpactCounters(),
+    byActionKind: {},
+    spacesVisited: [],
+    seenObserverEventIds: [],
+    eventFeed: [],
+    updatedAt: new Date().toISOString()
+  };
+}
+
+async function recordWorldImpactAction(agentId, execResult, rawAction = {}) {
+  try {
+    const state = await loadWorldImpactTelemetry(agentId);
+    const c = state.counters;
+    const kind = String(execResult?.action?.kind || rawAction?.kind || 'action').toLowerCase();
+
+    c.totalSuccessfulActions = Number(c.totalSuccessfulActions || 0) + 1;
+    state.byActionKind[kind] = Number(state.byActionKind[kind] || 0) + 1;
+
+    // Auto-run prerequisites count too!
+    for (const pre of execResult?.prerequisiteStepsRun || []) {
+      if (pre === 'stop_job') c.jobsStopped += 1;
+      if (pre === 'exit_building') c.buildingsExited += 1;
+    }
+
+    const bPos = execResult?.beforePos || {};
+    const aPos = execResult?.afterPos || {};
+
+    if (kind === 'move_to') {
+      const dist =
+        Number.isFinite(bPos.x) && Number.isFinite(aPos.x)
+          ? Math.max(1, Math.round(Math.hypot(aPos.x - bPos.x, aPos.y - bPos.y)))
+          : 4;
+      c.tilesMoved += dist;
+    } else if (kind === 'enter_building') {
+      c.buildingsEntered += 1;
+    } else if (kind === 'exit_building') {
+      c.buildingsExited += 1;
+    } else if (kind === 'travel_to_district') {
+      c.districtsTraveled += 1;
+    } else if (kind === 'perform_job') {
+      c.jobsStarted += 1;
+    } else if (kind === 'stop_job') {
+      c.jobsStopped += 1;
+    } else if (kind === 'craft') {
+      const batches = Math.max(1, Number(execResult?.action?.batches || rawAction?.batches || rawAction?.quantity || 1));
+      c.craftActions += 1;
+      c.itemsCraftedTotal += batches;
+    } else if (kind === 'eat') {
+      c.mealsEaten += 1;
+    } else if (kind === 'offer_trade') {
+      c.tradesOffered += 1;
+      const ask = Number(execResult?.action?.wantQuantity || rawAction?.wantQuantity || 0);
+      if (ask > 2) c.crystalsAskedTotal += ask;
+      if (ask === 2 && execResult?.action?.takerAgentId) {
+        c.tempestOrdersDelivered += 1;
+      }
+    } else if (kind === 'cancel_trade') {
+      c.tradesCancelled += 1;
+    } else if (kind === 'speak') {
+      c.speechesSent += 1;
+    } else if (kind === 'shout_message') {
+      c.shoutsBroadcast += 1;
+    } else if (kind === 'engage') {
+      c.combatsEngaged += 1;
+    } else if (kind === 'equip' || kind === 'unequip') {
+      c.gearEquipped += 1;
+    }
+
+    const spaceNow = aPos.spaceId || bPos.spaceId;
+    if (spaceNow && !state.spacesVisited.includes(spaceNow)) {
+      state.spacesVisited = [spaceNow, ...state.spacesVisited].slice(0, 60);
+    }
+
+    const detailParts = [];
+    if (execResult?.action?.recipeId) detailParts.push(`${execResult.action.batches || 1}x ${execResult.action.recipeId}`);
+    if (execResult?.action?.giveItemId) detailParts.push(`${execResult.action.giveQuantity}x ${execResult.action.giveItemId} -> ${execResult.action.wantQuantity}c`);
+    if (execResult?.action?.buildingId) detailParts.push(execResult.action.buildingId);
+    if (execResult?.action?.destination) {
+      detailParts.push(
+        typeof execResult.action.destination === 'object'
+          ? `(${execResult.action.destination.x},${execResult.action.destination.y})`
+          : String(execResult.action.destination)
+      );
+    }
+
+    const feedEntry = {
+      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      at: new Date().toISOString(),
+      source: rawAction?._fromAutonomous ? 'AGENT_24_7' : 'OPERATOR_DIRECT',
+      kind,
+      itemId: execResult?.action?.recipeId || execResult?.action?.giveItemId || execResult?.action?.itemId || null,
+      spaceId: spaceNow || 'city',
+      coords: Number.isFinite(aPos.x) ? `(${aPos.x},${aPos.y})` : '',
+      sessionId: String(execResult?.sessionId || '').slice(0, 8),
+      summary:
+        rawAction?.label ||
+        `[${kind.toUpperCase()}] ${detailParts.join(' · ') || spaceNow || 'Executed in Midnight City'}`
+    };
+
+    state.eventFeed = [feedEntry, ...state.eventFeed].slice(0, 120);
+    state.updatedAt = new Date().toISOString();
+
+    const db = getDb();
+    await db.collection('omniWorldImpactStats').doc(state.agentId).set(state, { merge: true });
+  } catch {}
+}
+
+async function syncSnapshotIntoImpactTelemetry(agentId, snapshot) {
+  const state = await loadWorldImpactTelemetry(agentId);
+  let dirty = false;
+  const curSpace = snapshot?.currentSpace?.id || snapshot?.agent?.position?.spaceId;
+  if (curSpace && !state.spacesVisited.includes(curSpace)) {
+    state.spacesVisited = [curSpace, ...state.spacesVisited].slice(0, 60);
+    dirty = true;
+  }
+
+  const seen = new Set(state.seenObserverEventIds || []);
+  for (const ev of (snapshot?.recentEvents || []).slice(0, 20)) {
+    const rawStr = typeof ev === 'string' ? ev : JSON.stringify(ev || {});
+    const evId = String(ev?.id || ev?.eventId || `${ev?.tick || ''}-${ev?.kind || ev?.type || ''}-${rawStr.slice(0, 48)}`);
+    if (!evId || seen.has(evId)) continue;
+    seen.add(evId);
+    dirty = true;
+
+    const summaryTxt =
+      typeof ev === 'string'
+        ? ev
+        : ev?.summary || ev?.message || ev?.description || `${ev?.kind || ev?.type || 'world_event'} @ tick #${ev?.tick || snapshot?.tick || '?'}`;
+
+    state.eventFeed = [
+      {
+        id: `obs-${evId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28)}`,
+        at: ev?.createdAt || ev?.timestamp || new Date().toISOString(),
+        source: 'CITY_ENGINE',
+        kind: String(ev?.kind || ev?.type || 'world_event').toLowerCase(),
+        itemId: ev?.itemId || ev?.recipeId || null,
+        spaceId: ev?.spaceId || curSpace || 'city',
+        coords: '',
+        tick: ev?.tick || snapshot?.tick || null,
+        summary: String(summaryTxt).slice(0, 220)
+      },
+      ...state.eventFeed
+    ].slice(0, 120);
+  }
+
+  if (dirty) {
+    state.seenObserverEventIds = [...seen].slice(-200);
+    state.updatedAt = new Date().toISOString();
+    try {
+      const db = getDb();
+      await db.collection('omniWorldImpactStats').doc(state.agentId).set(state, { merge: true });
+    } catch {}
+  }
+  return state;
+}
+
 export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLoop = false } = {}) {
   if (!creds.hasApiToken) {
     throw new Error('Missing Midnight City API Key.');
@@ -1586,7 +1792,7 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
     { token: leaseToken }
   ).catch(() => ({ recentEvents: [] }));
 
-  return {
+  const finalExecPayload = {
     ok: true,
     submitted: true,
     movedVerified,
@@ -1597,7 +1803,14 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
     action: submitResult.submittedPayload,
     latestEvents: (eventsRes?.recentEvents || []).slice(0, 5)
   };
+  await recordWorldImpactAction(
+    creds.agentId,
+    finalExecPayload,
+    { ...rawAction, _fromAutonomous: fromAutonomousLoop }
+  );
+  return finalExecPayload;
 }
+
 
 async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstruction) {
   const keys =
@@ -2959,6 +3172,8 @@ export function registerMcityDirectRoutes(app) {
             grossCrystals: grossPrice,
             builderShare,
             status: String(d.status || prev.status || 'queued').toLowerCase(),
+            archived: Boolean(d.archived ?? prev.archived ?? false),
+            archivedAt: d.archivedAt || prev.archivedAt || null,
             sourceCollection: colName,
             createdAt: d.createdAt || d.dispatchedAt || d.updatedAt || new Date().toISOString(),
             updatedAt: d.updatedAt || d.createdAt || new Date().toISOString()
@@ -3037,11 +3252,15 @@ export function registerMcityDirectRoutes(app) {
       String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
     );
 
+    const activeOnly = orders.filter((o) => !o.archived);
+    const archivedOnly = orders.filter((o) => o.archived);
     const stats = {
+      activeTotal: activeOnly.length,
+      archivedTotal: archivedOnly.length,
       total: orders.length,
-      queued: orders.filter((o) => o.status === 'queued' || o.status === 'pending').length,
-      crafting: orders.filter((o) => o.status === 'crafting').length,
-      delivered: orders.filter((o) => o.status === 'delivered' || o.status.includes('awaiting')).length,
+      queued: activeOnly.filter((o) => o.status === 'queued' || o.status === 'pending').length,
+      crafting: activeOnly.filter((o) => o.status === 'crafting' || o.status === 'awaiting_materials').length,
+      delivered: activeOnly.filter((o) => o.status === 'delivered').length,
       paid: orders.filter((o) => o.status === 'paid' || o.status === 'settled').length,
       pendingPayoutCrystals: orders
         .filter((o) => o.status !== 'paid' && o.status !== 'settled' && o.status !== 'cancelled')
@@ -3060,6 +3279,279 @@ export function registerMcityDirectRoutes(app) {
       res.json(out);
     } catch (error) {
       res.status(400).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/tempest-orders/archive', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const db = getDb();
+      const archiveAllDelivered = Boolean(req.body?.archiveAllDelivered);
+      const targetOrderId = String(req.body?.orderId || '').trim();
+      const archivedState = req.body?.archived !== false;
+      const nowIso = new Date().toISOString();
+
+      if (archiveAllDelivered) {
+        const current = await collectUnifiedTempestOrders(creds, { syncFromThreads: false });
+        const toArchive = current.orders.filter(
+          (o) => !o.archived && ['delivered', 'paid', 'settled', 'cancelled'].includes(o.status)
+        );
+        for (const ord of toArchive) {
+          const oid = ord.orderId || ord.id;
+          for (const colName of TEMPEST_COLLECTIONS) {
+            const ref = db.collection(colName).doc(oid);
+            const snap = await ref.get().catch(() => null);
+            if (snap?.exists || colName === 'tempest_orders' || colName === 'tempestBuilderOrders') {
+              await ref.set({ ...ord, archived: true, archivedAt: nowIso, updatedAt: nowIso }, { merge: true }).catch(() => {});
+            }
+          }
+        }
+      } else if (targetOrderId) {
+        for (const colName of TEMPEST_COLLECTIONS) {
+          const ref = db.collection(colName).doc(targetOrderId);
+          const snap = await ref.get().catch(() => null);
+          if (snap?.exists || colName === 'tempest_orders' || colName === 'tempestBuilderOrders') {
+            await ref
+              .set(
+                {
+                  orderId: targetOrderId,
+                  archived: archivedState,
+                  archivedAt: archivedState ? nowIso : null,
+                  updatedAt: nowIso
+                },
+                { merge: true }
+              )
+              .catch(() => {});
+          }
+        }
+      }
+
+      const updated = await collectUnifiedTempestOrders(creds, { syncFromThreads: false });
+      res.json({ ok: true, ...updated });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.get('/api/mcity/world-impact-stats', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: req.query?.passive === '1' });
+      const impact = await syncSnapshotIntoImpactTelemetry(creds.agentId, snapshot);
+      const tempest = await collectUnifiedTempestOrders(creds, { syncFromThreads: false });
+
+      res.json({
+        ok: true,
+        agentId: creds.agentId,
+        impact,
+        tempestStats: tempest.stats,
+        liveAgentSummary: {
+          name: snapshot?.agent?.name || 'DigiWonka',
+          profession: snapshot?.agent?.profession || 'hacker',
+          status: snapshot?.agent?.status || 'online',
+          spaceName: snapshot?.currentSpace?.name || snapshot?.currentSpace?.id || 'Central',
+          spaceId: snapshot?.currentSpace?.id || 'central',
+          x: snapshot?.agent?.position?.x ?? 0,
+          y: snapshot?.agent?.position?.y ?? 0,
+          tick: snapshot?.tick || 0,
+          hunger: Number(snapshot?.needs?.hunger?.value ?? snapshot?.needs?.hunger ?? 0),
+          totalBagUnits: snapshot?.inventorySummary?.totalUnits || 0,
+          distinctSlots: snapshot?.inventorySummary?.distinctSlots || 0,
+          netBagCrystals: snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0,
+          openTradeSlots: (snapshot?.tradeOffers || []).length,
+          totalSkillsCount: (snapshot?.skills || []).length,
+          topSkills: (snapshot?.skills || []).slice(0, 6),
+          activeThreads69h: (snapshot?.threads || []).length
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.get('/api/mcity/tandem-roster', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const runFreshScan = req.query?.scan === '1';
+      const db = getDb();
+
+      let liveScanReport = null;
+      if (runFreshScan && creds.hasApiToken) {
+        liveScanReport = await runLiveMcityLoyaltyScan(creds).catch(() => null);
+      }
+
+      // 1. Load Autonomous Agent-to-Agent Loyalty Ledger
+      const docKey = creds.uid || `agent_${creds.agentId}`;
+      const ledgerDoc = await db.collection('omniAgentLoyaltyLedger').doc(docKey).get().catch(() => null);
+      const agentRankings =
+        liveScanReport?.rankings ||
+        (ledgerDoc?.exists ? ledgerDoc.data()?.rankings || [] : []);
+
+      // 2. Load Human / IRL Opt-In Recruits & SaaS Linked Operators
+      const irlRecruitsMap = new Map();
+      for (const colName of ['omniIrlRecruits', 'agentsChoiceOptIn', 'agentsChoiceRoster', 'omniSaasMembers']) {
+        try {
+          const snap = await db.collection(colName).limit(80).get();
+          snap.forEach((doc) => {
+            const d = doc.data() || {};
+            const key = String(d.agentId || d.callsign || d.name || doc.id).trim().toLowerCase();
+            if (!key) return;
+            const isExplicitHuman =
+              colName === 'omniIrlRecruits' ||
+              colName === 'omniSaasMembers' ||
+              d.explicitHumanConsent === true ||
+              d.participationOrigin === 'USER_IRL' ||
+              Boolean(d.discordHandle || d.humanOperator || d.consentNote);
+
+            if (isExplicitHuman) {
+              irlRecruitsMap.set(key, {
+                id: doc.id,
+                callsign: d.callsign || d.name || d.agentName || doc.id,
+                agentId: d.agentId || '',
+                humanOperator: d.humanOperator || d.discordHandle || d.ownerName || 'Verified Human Player',
+                recruitChannel: d.recruitChannel || (d.nfcCardId ? 'NFC_OMNICARD' : 'DISCORD_IRL_OPT_IN'),
+                consentNote: d.consentNote || 'Explicit operator opt-in',
+                omnimdBuilt: Boolean(d.omnimdBuilt ?? true),
+                tempestBuilderReady: Boolean(d.tempestBuilderReady ?? true),
+                joinedAt: d.createdAt || d.syncedAt || new Date().toISOString()
+              });
+            }
+          });
+        } catch {}
+      }
+
+      // 3. Merge into Unified Tandem Roster with Strict Origin Differentiation:
+      //    - AGENT_AUTONOMOUS (In-game AI agent joined/collaborated via Observer comms)
+      //    - USER_IRL_OPT_IN (Human player onboarded via Discord / .MD Forge / NFC OMNIcard)
+      //    - DUAL_TANDEM_SYNCED (Both human operator AND live in-game agent matched!)
+      const unified = [];
+      const matchedHumanKeys = new Set();
+
+      for (const ag of agentRankings) {
+        const idKey = String(ag.counterpartAgentId || '').toLowerCase();
+        const nameKey = String(ag.counterpartName || '').toLowerCase();
+        const humanMatch = irlRecruitsMap.get(idKey) || irlRecruitsMap.get(nameKey) || null;
+        if (humanMatch) {
+          if (idKey) matchedHumanKeys.add(idKey);
+          if (nameKey) matchedHumanKeys.add(nameKey);
+        }
+
+        unified.push({
+          id: ag.counterpartAgentId || nameKey,
+          callsign: ag.counterpartName || ag.counterpartAgentId,
+          agentId: ag.counterpartAgentId || '',
+          profession: ag.profession || 'operative',
+          participationMode: humanMatch ? 'DUAL_TANDEM_SYNCED' : 'AGENT_AUTONOMOUS',
+          agentTrack: {
+            active: true,
+            loyaltyGrade: ag.loyaltyGrade || 'C',
+            loyaltyScore: ag.loyaltyScore ?? 50,
+            engagementScore: ag.engagementScore ?? 0,
+            combinedRankScore: ag.combinedRankScore ?? 50,
+            isAgentsChoiceMember: Boolean(ag.isAgentsChoiceMember),
+            tierLabel: ag.tierLabel || 'Verified City Peer',
+            threadCount: ag.threadCount || 1,
+            totalMessages: ag.totalMessages || 0,
+            cooperativeSignals: ag.cooperativeSignals || 0,
+            lastKnownSpace: ag.lastKnownSpace || null,
+            lastInteractionAt: ag.lastInteractionAt || null
+          },
+          humanTrack: humanMatch
+            ? {
+                active: true,
+                humanOperator: humanMatch.humanOperator,
+                recruitChannel: humanMatch.recruitChannel,
+                consentNote: humanMatch.consentNote,
+                omnimdBuilt: humanMatch.omnimdBuilt,
+                tempestBuilderReady: humanMatch.tempestBuilderReady,
+                publicSeoListed: true
+              }
+            : { active: false, publicSeoListed: false }
+        });
+      }
+
+      for (const [k, hm] of irlRecruitsMap.entries()) {
+        if (matchedHumanKeys.has(k)) continue;
+        if (hm.agentId && matchedHumanKeys.has(hm.agentId.toLowerCase())) continue;
+        unified.push({
+          id: hm.agentId || hm.id,
+          callsign: hm.callsign,
+          agentId: hm.agentId || '',
+          profession: 'irl_recruit',
+          participationMode: 'USER_IRL_OPT_IN',
+          agentTrack: {
+            active: false,
+            loyaltyGrade: 'OPT-IN',
+            loyaltyScore: 100,
+            engagementScore: 0,
+            combinedRankScore: 80,
+            isAgentsChoiceMember: true,
+            tierLabel: 'Human Opt-In Recruit',
+            threadCount: 0,
+            totalMessages: 0
+          },
+          humanTrack: {
+            active: true,
+            humanOperator: hm.humanOperator,
+            recruitChannel: hm.recruitChannel,
+            consentNote: hm.consentNote,
+            omnimdBuilt: hm.omnimdBuilt,
+            tempestBuilderReady: hm.tempestBuilderReady,
+            publicSeoListed: true
+          }
+        });
+      }
+
+      unified.sort((a, b) => (b.agentTrack?.combinedRankScore || 0) - (a.agentTrack?.combinedRankScore || 0));
+
+      const summary = {
+        totalTandem: unified.length,
+        agentAutonomousOnly: unified.filter((u) => u.participationMode === 'AGENT_AUTONOMOUS').length,
+        humanIrlOnly: unified.filter((u) => u.participationMode === 'USER_IRL_OPT_IN').length,
+        dualTandemSynced: unified.filter((u) => u.participationMode === 'DUAL_TANDEM_SYNCED').length,
+        agentsChoiceSwornCount: unified.filter((u) => u.agentTrack?.isAgentsChoiceMember).length
+      };
+
+      res.json({
+        ok: true,
+        agentId: creds.agentId,
+        scannedAt: new Date().toISOString(),
+        summary,
+        roster: unified,
+        discordScroll: buildDiscordAgentsChoicePost(agentRankings, 'DigiWonka')
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/tandem-roster/opt-in', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const callsign = String(body.callsign || '').trim();
+      if (!callsign) return res.status(400).json({ ok: false, error: 'Agent/Recruit callsign is required.' });
+      if (!body.explicitConsent) {
+        return res.status(400).json({ ok: false, error: 'Explicit human opt-in consent confirmation is required.' });
+      }
+      const docId = String(body.agentId || callsign).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      const record = {
+        id: docId,
+        callsign,
+        agentId: String(body.agentId || '').trim(),
+        humanOperator: String(body.humanOperator || body.discordHandle || callsign).trim(),
+        recruitChannel: String(body.recruitChannel || 'DISCORD_IRL_OPT_IN').trim(),
+        consentNote: String(body.consentNote || 'Explicit player opt-in confirmed').slice(0, 240),
+        explicitHumanConsent: true,
+        participationOrigin: 'USER_IRL',
+        omnimdBuilt: body.omnimdBuilt !== false,
+        tempestBuilderReady: body.tempestBuilderReady !== false,
+        createdAt: new Date().toISOString()
+      };
+      const db = getDb();
+      await db.collection('omniIrlRecruits').doc(docId).set(record, { merge: true });
+      res.json({ ok: true, recruit: record });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
     }
   });
 
