@@ -67,7 +67,7 @@ export async function sendOmniPushNotification({
   title,
   body,
   tag = `omni-${Date.now()}`,
-  icon = '/assets/mcity/icon.png',
+  icon = '/favicon.ico',
   silent = false
 }) {
   // Always broadcast an in-app toast event too so user sees a sleek banner even if OS DND is on
