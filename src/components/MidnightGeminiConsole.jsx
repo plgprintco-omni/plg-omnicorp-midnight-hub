@@ -1,3 +1,4 @@
+import MidnightCitySandboxScreen from './MidnightCitySandboxScreen';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { generateRecruitMarkdownBundle } from '../utils/markdownBuilder';
 import {
@@ -2553,14 +2554,29 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               {downloadingRoster ? 'EXPORTING...' : '⬇ LOYAL AGENTS'}
             </button>
 
-            <a
-              href="https://www.midnight.city"
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300"
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('omni:open-city-monitor', { detail: { mode: 'popup', forceOpen: true } })
+                )
+              }
+              className="rounded-lg border border-emerald-400/75 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-500/35 transition"
             >
-              CITY ↗
-            </a>
+              🖥️ CITY SCREEN
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('omni:open-city-monitor', { detail: { mode: 'fullscreen', forceOpen: true } })
+                )
+              }
+              title="Open Midnight City Sandbox Screen in Fullscreen without leaving OMNIhub"
+              className="rounded-lg border border-cyan-400/65 bg-cyan-500/15 px-2 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30 transition"
+            >
+              ⛶
+            </button>
           </div>
         </div>
 
@@ -3311,6 +3327,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           )}
         </div>
       )}
+          <MidnightCitySandboxScreen
+        snapshot={snapshot}
+        onExecuteAction={handleExecuteCityAction}
+      />
     </>
   );
 }
