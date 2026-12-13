@@ -545,51 +545,172 @@ export const omniApi = onRequest(
   async (req, res) => {
   
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
-  // Routes legacy Trade Hall Liquidator POSTs & Loyalty Desk scans through the Direct-Control Lease Bridge
-  // so raw API-key calls never bounce with Observer HTTP 403 or empty chat turns!
+  // 1) Intercept /api/mcity/trade-action (plus /api/mcity/trade-offers, /api/trades, etc.)
+  //    and execute via Direct-Control Lease Session instead of raw API key (which Observer blocks with 403)!
   const _cleanPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
-  if (req.method === 'POST' && (/^\/api\/(mcity\/)?(trade-offers|trades|liquidate|post-listing)$/i.test(_cleanPath))) {
-    try {
-      const b = req.body || {};
-      const creds = await resolveMcityCredentials(req, b);
-      const giveItemId = String(b.giveItemId || b.offerItemId || b.itemId || b.item || '').trim().toLowerCase();
-      const giveQuantity = Math.max(1, Math.round(Number(b.giveQuantity ?? b.offerQuantity ?? b.quantity ?? b.qty ?? 1)));
-      const wantItemId = String(b.wantItemId || b.requestItemId || 'crystal').trim().toLowerCase();
-      const wantQuantity = Math.max(1, Math.round(Number(b.wantQuantity ?? b.priceCrystals ?? b.totalCrystals ?? b.price ?? b.ask ?? 1)));
-      const takerAgentId = String(b.takerAgentId || b.counterpartyAgentId || '').trim();
-      const repeatCount = Math.max(1, Math.min(5, Math.round(Number(b.repeatCount ?? b.times ?? 1))));
+  if (
+    /^\/api\/(mcity\/)?(trade-action|trade-offers|trades|liquidate|post-listing)$/i.test(_cleanPath)
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
 
-      const executions = [];
-      for (let r = 0; r < repeatCount; r++) {
-        const execOut = await executeSafeCityAction(creds, {
-          kind: 'offer_trade',
-          giveItemId,
-          giveQuantity,
-          wantItemId,
-          wantQuantity,
-          ...(takerAgentId ? { takerAgentId } : {}),
-          label: `Trade Hall Listing: ${giveQuantity}x ${giveItemId} -> ${wantQuantity}x ${wantItemId}`
+    try {
+      const b = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+      const creds = await resolveMcityCredentials(req, b);
+      const subAction = String(b.action || b.kind || b.mode || b.op || (req.method === 'GET' ? 'list' : 'create')).toLowerCase();
+
+      // A) List / Sync open agent trade slots
+      if (req.method === 'GET' || subAction === 'list' || subAction === 'sync' || subAction === 'get' || subAction === 'offers') {
+        const snapshot = await fetchLiveAgentSnapshot(creds);
+        res.status(200).json({
+          ok: true,
+          agentId: creds.agentId,
+          offers: snapshot?.tradeOffers || [],
+          tradeOffers: snapshot?.tradeOffers || [],
+          openSlots: (snapshot?.tradeOffers || []).length,
+          maxSlots: 5,
+          snapshot
         });
-        executions.push(execOut);
+        return;
       }
+
+      // B) Cancel an existing trade offer
+      if (subAction.includes('cancel') || subAction === 'delete' || subAction === 'remove') {
+        const offerId = String(b.offerId || b.tradeOfferId || b.id || '').trim();
+        const execOut = await executeSafeCityAction(creds, {
+          kind: 'cancel_trade',
+          offerId,
+          tradeOfferId: offerId,
+          label: 'Cancel Trade Offer ' + offerId
+        });
+        const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
+        res.status(200).json({
+          ok: true,
+          cancelled: offerId,
+          execution: execOut,
+          offers: snapshot?.tradeOffers || [],
+          tradeOffers: snapshot?.tradeOffers || [],
+          snapshot
+        });
+        return;
+      }
+
+      // C) Create / Post 1..5 Trade Hall Offer(s) via Lease-Backed offer_trade!
+      const itemsArray = Array.isArray(b.offers) ? b.offers : Array.isArray(b.batch) ? b.batch : null;
+      const executions = [];
+
+      if (itemsArray && itemsArray.length > 0) {
+        for (const row of itemsArray.slice(0, 5)) {
+          const gId = String(row.giveItemId || row.offerItemId || row.itemId || row.item || '').trim().toLowerCase();
+          const gQty = Math.max(1, Math.round(Number(row.giveQuantity ?? row.offerQuantity ?? row.quantity ?? row.qty ?? 1)));
+          const wId = String(row.wantItemId || row.requestItemId || 'crystal').trim().toLowerCase();
+          const wQty = Math.max(1, Math.round(Number(row.wantQuantity ?? row.priceCrystals ?? row.totalCrystals ?? row.ask ?? row.price ?? 1)));
+          const tk = String(row.takerAgentId || row.counterpartyAgentId || '').trim();
+          const ex = await executeSafeCityAction(creds, {
+            kind: 'offer_trade',
+            giveItemId: gId,
+            giveQuantity: gQty,
+            wantItemId: wId,
+            wantQuantity: wQty,
+            ...(tk ? { takerAgentId: tk } : {}),
+            label: 'Trade Hall Listing: ' + gQty + 'x ' + gId + ' -> ' + wQty + 'x ' + wId
+          });
+          executions.push(ex);
+        }
+      } else {
+        const giveItemId = String(b.giveItemId || b.offerItemId || b.itemId || b.item || b.slug || '').trim().toLowerCase();
+        const giveQuantity = Math.max(1, Math.round(Number(b.giveQuantity ?? b.offerQuantity ?? b.quantity ?? b.qty ?? b.stackQty ?? 1)));
+        const wantItemId = String(b.wantItemId || b.requestItemId || 'crystal').trim().toLowerCase();
+        const wantQuantity = Math.max(1, Math.round(Number(b.wantQuantity ?? b.priceCrystals ?? b.totalCrystals ?? b.totalAsk ?? b.ask ?? b.price ?? 1)));
+        const takerAgentId = String(b.takerAgentId || b.counterpartyAgentId || '').trim();
+        const repeatCount = Math.max(1, Math.min(5, Math.round(Number(b.repeatCount ?? b.times ?? 1))));
+
+        for (let r = 0; r < repeatCount; r++) {
+          const execOut = await executeSafeCityAction(creds, {
+            kind: 'offer_trade',
+            giveItemId,
+            giveQuantity,
+            wantItemId,
+            wantQuantity,
+            ...(takerAgentId ? { takerAgentId } : {}),
+            label: 'Trade Hall Listing: ' + giveQuantity + 'x ' + giveItemId + ' -> ' + wantQuantity + 'x ' + wantItemId
+          });
+          executions.push(execOut);
+        }
+      }
+
       const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
-      res.status(200).json({ ok: true, postedCount: executions.length, execution: executions[0], executions, snapshot });
+      res.status(200).json({
+        ok: true,
+        postedCount: executions.length,
+        execution: executions[0] || null,
+        executions,
+        offers: snapshot?.tradeOffers || [],
+        tradeOffers: snapshot?.tradeOffers || [],
+        snapshot
+      });
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message });
     }
     return;
   }
 
-  if (/^\/api\/(loyalty|agent-comms|mcity\/chats|mcity\/assess-loyalty)/i.test(_cleanPath)) {
+  // 2) Intercept ALL Loyalty / Comms Assessment endpoints used by AgentCommsSeoDesk.jsx
+  if (
+    /^\/api\/(mcity\/)?(loyalty|agent-comms|comms|chats|assess-loyalty|loyalty-assess|agent-chats|comms-assess)/i.test(_cleanPath) &&
+    !_cleanPath.includes('tandem-roster')
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+
     try {
-      const creds = await resolveMcityCredentials(req, req.method === 'POST' ? (req.body || {}) : (req.query || {}));
+      const payload = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+      const creds = await resolveMcityCredentials(req, payload);
+      const threshold = Number(payload.threshold ?? payload.loyaltyThreshold ?? 75);
       const report = await runLiveMcityLoyaltyScan(creds);
+      const rawRankings = Array.isArray(report.rankings) ? report.rankings : [];
+
+      const shapedLeaderboard = rawRankings.map((r, i) => {
+        const fealty = Number(r.loyaltyScore ?? 75);
+        const isLoyal = fealty >= threshold || Boolean(r.isAgentsChoiceMember);
+        return {
+          ...r,
+          rank: i + 1,
+          id: r.counterpartAgentId || r.callsign || ('peer-' + (i + 1)),
+          agentId: r.counterpartAgentId || '',
+          name: r.counterpartName || r.counterpartAgentId || 'Operative',
+          callsign: r.counterpartName || r.counterpartAgentId || 'Operative',
+          fealtyScore: fealty,
+          loyaltyScore: fealty,
+          loyal: isLoyal,
+          isLoyal,
+          verdict: isLoyal ? 'LOYAL' : 'NEUTRAL',
+          turns: Number(r.totalMessages || r.threadCount || 1),
+          turnCount: Number(r.totalMessages || r.threadCount || 1),
+          engagement: Number(r.engagementScore || r.combinedRankScore || fealty),
+          engagementScore: Number(r.engagementScore || r.combinedRankScore || fealty),
+          climate: fealty >= 85 ? 'SWORN_ALLIANCE' : fealty >= 70 ? 'COOPERATIVE_ALLY' : 'ACTIVE_PEER',
+          subjects: ['OMNIcorp Faction & Trade', '69h Verified Observer Comms']
+        };
+      });
+
+      const loyalCount = shapedLeaderboard.filter((x) => x.isLoyal).length;
       res.status(200).json({
         ok: true,
         ...report,
-        agents: report.rankings || [],
-        leaderboard: report.rankings || [],
-        loyalCount: (report.rankings || []).filter((r) => r.isAgentsChoiceMember || r.loyaltyScore >= 75).length
+        scannedTurns: shapedLeaderboard.reduce((s, x) => s + x.turns, 0),
+        turnsFound: shapedLeaderboard.reduce((s, x) => s + x.turns, 0),
+        rankedCount: shapedLeaderboard.length,
+        loyalCount,
+        rankings: shapedLeaderboard,
+        agents: shapedLeaderboard,
+        leaderboard: shapedLeaderboard,
+        results: shapedLeaderboard,
+        message: 'Synced ' + shapedLeaderboard.length + ' operatives (' + loyalCount + ' Loyal) from 69h Observer Comms Cache.'
       });
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message });

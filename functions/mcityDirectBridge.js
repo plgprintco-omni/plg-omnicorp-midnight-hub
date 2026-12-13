@@ -1347,6 +1347,39 @@ export async function runLiveMcityLoyaltyScan(creds) {
   };
 }
 
+
+export function normalizeIncomingCityAction(input) {
+  if (!input || typeof input !== 'object') return { kind: '' };
+  const raw = input.action && typeof input.action === 'object' && !input.kind ? { ...input.action } : { ...input };
+  let kind = String(raw.kind || raw.type || raw.actionKind || '').trim().toLowerCase().replace(/-/g, '_');
+  const ALIASES = {
+    move: 'move_to',
+    walk: 'move_to',
+    travel: 'travel_to_district',
+    enter: 'enter_building',
+    exit: 'exit_building',
+    work: 'perform_job',
+    stop: 'stop_job',
+    cook: 'craft',
+    smelt: 'craft',
+    forge: 'craft',
+    craft_recipe: 'craft',
+    craft_item: 'craft',
+    post_trade: 'offer_trade',
+    create_trade: 'offer_trade',
+    create_offer: 'offer_trade',
+    list_trade: 'offer_trade'
+  };
+  if (ALIASES[kind]) kind = ALIASES[kind];
+  raw.kind = kind;
+  for (const numKey of ['x', 'y', 'quantity', 'batches', 'giveQuantity', 'wantQuantity']) {
+    if (raw[numKey] !== undefined && raw[numKey] !== null && raw[numKey] !== '') {
+      const n = Math.round(Number(raw[numKey]));
+      if (Number.isFinite(n)) raw[numKey] = n;
+    }
+  }
+  return raw;
+}
 export function validateSafeActionObject(rawAction) {
   if (!rawAction || typeof rawAction !== 'object') {
     throw new Error('Invalid action payload.');
