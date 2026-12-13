@@ -1,3 +1,4 @@
+import { MCITY_COMMAND_BIBLE, lookupCommandAndRecipeBlueprint, formatCommandBlueprintForPrompt } from './mcityCommandAndRecipeBible.js';
 import { GoogleGenAI } from '@google/genai';
 import admin from 'firebase-admin';
 import {
@@ -1727,6 +1728,19 @@ const SKILL_WORLD_KEYWORDS = {
   infiltration: ['infiltrat', 'stealth', 'shadow', 'vault', 'ledger', 'recon', 'syndicate', 'cartel']
 };
 
+const SKILL_TO_PROFESSION_HINT = {
+  cooking: ['cook', 'chef', 'culinary', 'bartender', 'baker'],
+  engineering: ['engineer', 'mechanic', 'technician'],
+  hacking: ['hacker', 'netrunner', 'cipher'],
+  smithing: ['smith', 'blacksmith', 'forger'],
+  mining: ['miner'],
+  scavenging: ['scavenger', 'salvager'],
+  farming: ['farmer', 'botanist'],
+  fishing: ['fisher', 'angler'],
+  chemistry: ['chemist', 'medic', 'alchemist'],
+  bounty_hunting: ['bounty', 'hunter', 'mercenary']
+};
+
 function scoreEntityForSkill(entityObjOrStr, targetSkillId) {
   const kws = SKILL_WORLD_KEYWORDS[targetSkillId] || [targetSkillId];
   const hay = (typeof entityObjOrStr === 'string' ? entityObjOrStr : JSON.stringify(entityObjOrStr || '')).toLowerCase();
@@ -1734,6 +1748,14 @@ function scoreEntityForSkill(entityObjOrStr, targetSkillId) {
   if (hay.includes(targetSkillId.replace(/_/g, ' ')) || hay.includes(targetSkillId)) score += 20;
   for (const kw of kws) {
     if (hay.includes(kw)) score += 7;
+  }
+  const profHints = SKILL_TO_PROFESSION_HINT[targetSkillId] || [];
+  for (const sp of MCITY_COMMAND_BIBLE.liveCitySpacesAtlas || []) {
+    const spBase = String(sp.spaceId || '').toLowerCase().replace(/-interior$/, '');
+    if (spBase && hay.includes(spBase)) {
+      const profStr = (sp.professionsPresent || []).join(' ').toLowerCase();
+      if (profHints.some((ph) => profStr.includes(ph))) score += 25;
+    }
   }
   return score;
 }
@@ -2154,7 +2176,9 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         const realDistrictsTxt = untriedDists.map((d) => `${d.id} ("${d.name || d.id}")`).join(', ') || 'NONE_UNTRIED';
         const realAreasTxt = navLists.areas.slice(0, 20).map((a) => `${a.id || a.areaId} ("${a.name || a.kind || 'area'}", x:${a.x ?? a.position?.x ?? '?'}, y:${a.y ?? a.position?.y ?? '?'})`).join('; ') || 'NONE';
         const realRecipesTxt = (preSnap.recipes || []).slice(0, 20).map((r) => `${r.recipeId} (canCraft:${r.canCraftNow})`).join('; ') || 'NONE';
-        const docsRef = retrieveRelevantMcityDocs(`${targetSkillId} workstations crafting districts`, { maxSections: 4, maxChars: 3800 });
+        const docsRef = retrieveRelevantMcityDocs(`${targetSkillId} workstations crafting districts`, { maxSections: 3, maxChars: 2800 }) +
+          '\n' +
+          formatCommandBlueprintForPrompt(`${targetSkillId} craft perform_job workstation`);
 
         const sys = `You are Midnight City's Goal-Plan Navigator driving "${preSnap.agent?.name || 'DigiWonka'}".
 Current Space: "${curSpaceId}" (Indoors: ${isCurrentlyIndoors}).
@@ -2317,6 +2341,33 @@ function sanitizeMissionPlan(rawSteps) {
 }
 
 export function registerMcityDirectRoutes(app) {
+  app.get('/api/mcity/command-bible', async (req, res) => {
+    try {
+      const q = String(req.query?.q || req.query?.skill || '').trim();
+      if (q) {
+        return res.json({
+          ok: true,
+          query: q,
+          blueprint: lookupCommandAndRecipeBlueprint(q)
+        });
+      }
+      res.json({
+        ok: true,
+        generatedAt: MCITY_COMMAND_BIBLE.generatedAt,
+        actionTemplates: MCITY_COMMAND_BIBLE.canonicalActionTemplates,
+        liveCitySpacesAtlas: MCITY_COMMAND_BIBLE.liveCitySpacesAtlas,
+        minedCounts: {
+          actionKinds: MCITY_COMMAND_BIBLE.minedClientIdentifiers.actionKinds.length,
+          spaces: MCITY_COMMAND_BIBLE.minedClientIdentifiers.spaceAndBuildingIds.length,
+          recipesAndItems: MCITY_COMMAND_BIBLE.minedClientIdentifiers.recipeAndItemIds.length,
+          docTables: MCITY_COMMAND_BIBLE.docTables.length
+        }
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
   app.get('/api/mcity/docs-kb', async (req, res) => {
     try {
       const q = String(req.query?.q || '').trim();
@@ -2960,7 +3011,7 @@ Current Space: ${JSON.stringify(snapshot.currentSpace || {})}
 Valid Buildings Here: ${JSON.stringify(navLists.buildings)}
 Valid Districts Here: ${JSON.stringify(navLists.districts)}
 Areas Here: ${JSON.stringify(navLists.areas.slice(0, 15))}
-Docs: ${retrieveRelevantMcityDocs(`${overallGoal} ${errorMessage}`, { maxSections: 3, maxChars: 3500 })}
+Docs & Exact Action Schemas: ${retrieveRelevantMcityDocs(`${overallGoal} ${errorMessage}`, { maxSections: 2, maxChars: 2400 })}\n${formatCommandBlueprintForPrompt(`${overallGoal} ${errorMessage}`)}
 Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [{ "stepType": "city_action", "label": "...", "action": { "kind": "..." } }] }`;
 
       const gen = await generateWithSmartKeyAndModelFallback(creds, `GOAL: ${overallGoal}\nFAILED: ${JSON.stringify(failedStep)}\nERROR: ${errorMessage}`, sys);
@@ -3105,7 +3156,10 @@ Return STRICT JSON:
         loadStandingDirectives(creds)
       ]);
       const navLists = extractRealNavLists(snapshot.navigationOptions || {}, snapshot.areas || []);
-      const docsContext = retrieveRelevantMcityDocs(`${userPrompt} ${snapshot?.currentSpace?.id || ''}`, { maxSections: 5, maxChars: 6000 });
+      const docsContext =
+        retrieveRelevantMcityDocs(`${userPrompt} ${snapshot?.currentSpace?.id || ''}`, { maxSections: 4, maxChars: 4200 }) +
+        '\n\n' +
+        formatCommandBlueprintForPrompt(userPrompt);
 
       const systemPrompt = `You are the PLG OMNIcorp Autonomous Mission Orchestrator commanding "${snapshot?.agent?.name || 'DigiWonka'}" (${creds.agentId}).
 HARD INVARIANT: Never send Crystal.
