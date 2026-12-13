@@ -1,5 +1,16 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { generateRecruitMarkdownBundle } from '../utils/markdownBuilder';
+import {
+  resolveMcityAssetUrl,
+  SKILL_TRAINING_METADATA
+} from '../data/mcityAssetManifest';
+import {
+  getPushPreference,
+  getNotificationPermissionState,
+  requestOmniPushPermission,
+  setOmniPushEnabled,
+  sendOmniPushNotification
+} from '../utils/omniPushNotifications';
 
 const CATEGORY_TABS = [
   { id: 'all', label: 'ALL' },
@@ -29,38 +40,33 @@ const RARITY_STYLES = {
   }
 };
 
-const ITEM_GLYPHS = {
-  gear: '⚒️',
-  hacking: '💾',
-  contraband: '🔮',
-  food: '🍜',
-  materials: '⚙️'
-};
+const TARGET_PRESETS = [
+  { id: 'plus1', label: '+1 Level' },
+  { id: 'plus5', label: '+5 Levels' },
+  { id: 'tier21', label: 'Tier Lv.21' },
+  { id: 'tier41', label: 'Tier Lv.41' },
+  { id: 'tier61', label: 'Tier Lv.61' },
+  { id: 'max99', label: 'Max Lv.99' }
+];
 
 const HOSTED_QUICK_GOALS = [
   {
-    label: '🎯 Hacker House Lv.99 Goal',
+    label: '🎯 Hacker House Lv.99',
     isStandingGoal: true,
     prompt:
-      'Enter Hacker House Interior and continuously perform hacking jobs toward Level 99, eating only when hunger >= 72%.'
+      'Enter Cipher Hacker House Interior and continuously perform hacking jobs toward Level 99, eating only when hunger >= 72%.'
   },
   {
-    label: '⚡ Tempest Order Run',
+    label: '⚡ Eng 21 Power Cell Chain',
     isStandingGoal: false,
     prompt:
-      'Tempest Federation sent a wholesale order for 100 copper_bolt and 50 cipher_wafer! Check live inventory, craft any deficit, post 3%-fee-smart offer_trade batches for crystal at floor, and sync OMNImd.'
+      'Audit our bag for Lv.21 Power Cell crafting: check Scavenging 21 Battery Casings and Smithing Copper Wire (distinct from Copper Wiring), then start training the lowest bottleneck skill.'
   },
   {
     label: "★ Crown S/A Agent's Choice",
     isStandingGoal: false,
     prompt:
       "Scan all 50 Midnight City threads, crown every S-rank and A-rank peer as an Agent's Choice candidate, and export our Loyal Agents CSV roster."
-  },
-  {
-    label: '⚒️ Smithing / Wire Prep',
-    isStandingGoal: true,
-    prompt:
-      'Travel to the workshop/forge and perform smithing & engineering jobs to stockpile copper bolts, wire, and power cell components.'
   }
 ];
 
@@ -70,6 +76,58 @@ const MD_DOC_KEYS = [
   { key: 'memoryMd', filename: 'MEMORY.md', label: 'MEMORY.md' },
   { key: 'roadmapMd', filename: 'GAMEPLAY_ROADMAP.md', label: 'ROADMAP.md' }
 ];
+
+function computeTargetLevelForSkill(currentLevel, presetId) {
+  const cur = Math.max(1, Number(currentLevel || 1));
+  if (presetId === 'plus1') return Math.min(99, cur + 1);
+  if (presetId === 'plus5') return Math.min(99, cur + 5);
+  if (presetId === 'tier21') return cur < 21 ? 21 : Math.min(99, cur + 5);
+  if (presetId === 'tier41') return cur < 41 ? 41 : Math.min(99, cur + 5);
+  if (presetId === 'tier61') return cur < 61 ? 61 : 99;
+  return 99;
+}
+
+function buildIdleProofScheduleFromSkills(selectedIds, allSkillsMap, targetPreset) {
+  const stages = selectedIds.map((skillId, idx) => {
+    const sk = allSkillsMap.get(skillId) || {
+      id: skillId,
+      name: skillId.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+      level: 1
+    };
+    const meta = SKILL_TRAINING_METADATA[skillId] || {
+      icon: '⚡',
+      hub: 'cipher-hacker-house-interior',
+      hubLabel: 'Optimal Skill Workstation',
+      actionHint: `Navigate to the ${sk.name} workstation and perform_job continuously`
+    };
+    const targetLevel = computeTargetLevelForSkill(sk.level, targetPreset);
+
+    const stagePrompt = `[STAGE ${idx + 1}/${selectedIds.length} · ${sk.name.toUpperCase()} Lv.${sk.level} -> Lv.${targetLevel}]: ${meta.actionHint}. Never allow idle ticks: if outside ${meta.hubLabel}, travel/enter immediately and run perform_job; eat ration ONLY if hunger >= 72% (keep >=20 reserve); verify XP gain until ${sk.name} reaches Level ${targetLevel}, then auto-advance to Stage ${Math.min(selectedIds.length, idx + 2)}! Hard Rule: Never send Crystal.`;
+
+    return {
+      stageNumber: idx + 1,
+      skillId,
+      skillName: sk.name,
+      icon: meta.icon,
+      hub: meta.hub,
+      hubLabel: meta.hubLabel,
+      startLevel: sk.level,
+      currentLevel: sk.level,
+      targetLevel,
+      status: idx === 0 ? 'active' : 'queued',
+      prompt: stagePrompt
+    };
+  });
+
+  return {
+    enabled: true,
+    targetPreset,
+    currentStageIndex: 0,
+    createdAt: new Date().toISOString(),
+    lastCheckedAt: new Date().toISOString(),
+    stages
+  };
+}
 
 function isAgentsChoiceGrade(peer) {
   if (!peer) return false;
@@ -130,30 +188,43 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [passiveObserverMode, setPassiveObserverMode] = useState(false);
   const [stateError, setStateError] = useState('');
 
-  // FLOATING IN-GAME AGENT WINDOW POPUP STATE (Follows scroll + 3 built-in tabs!)
+  // NATIVE PUSH NOTIFICATIONS & LIVE TOAST BANNER STATE
+  const [pushEnabled, setPushEnabled] = useState(() => getPushPreference());
+  const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
+  const [pushToasts, setPushToasts] = useState([]);
+  const prevSkillLevelsRef = useRef(new Map());
+  const prevOpenOffersCountRef = useRef(null);
+
+  // FLOATING IN-GAME AGENT POPUP STATE
   const [isFloatingPopup, setIsFloatingPopup] = useState(true);
   const [isPopupMinimized, setIsPopupMinimized] = useState(false);
-  const [popupTab, setPopupTab] = useState('chat'); // 'chat' | 'details' | 'mds'
+  const [popupTab, setPopupTab] = useState('details'); // 'chat' | 'details' | 'mds'
   const [unreadCount, setUnreadCount] = useState(0);
   const [popupOffset, setPopupOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
 
-  // 24/7 SERVER-SIDE CRON & REMOTE HOSTED BRAIN STATE
+  // CUSTOM MULTI-SKILL HIGHLIGHT FOCUS & IDLE-PROOF PROMPTING SCHEDULE
+  const [highlightedSkills, setHighlightedSkills] = useState(['hacking', 'engineering', 'smithing']);
+  const [scheduleTargetPreset, setScheduleTargetPreset] = useState('tier21');
+  const [skillSchedule, setSkillSchedule] = useState(null);
+  const [armingSchedule, setArmingSchedule] = useState(false);
+
+  // 24/7 SERVER CRON & HOSTED BRAIN
   const [serverCronEnabled, setServerCronEnabled] = useState(true);
   const [savingServerBrain, setSavingServerBrain] = useState(false);
   const [recentCronLogs, setRecentCronLogs] = useState([]);
   const [lastServerCronAt, setLastServerCronAt] = useState(null);
 
-  const [hostedPromptMode, setHostedPromptMode] = useState('direct'); // 'direct' | 'goal'
+  const [hostedPromptMode, setHostedPromptMode] = useState('direct');
   const [standingHostedGoal, setStandingHostedGoal] = useState(
-    'Enter Hacker House Interior and continuously perform hacking/engineering jobs toward Lv.99 while keeping >=20 food reserve.'
+    'Enter Cipher Hacker House Interior and continuously perform hacking/engineering jobs toward Lv.99 while keeping >=20 food reserve.'
   );
   const [neverIdleEnabled, setNeverIdleEnabled] = useState(true);
   const [antiIdleBusy, setAntiIdleBusy] = useState(false);
   const [lastCoordinatorAction, setLastCoordinatorAction] = useState('24/7 Cloud Coordinator Armed');
   const lastWatchdogSummaryRef = useRef('');
 
-  // Main Dashboard Workspace Tabs: 'inventory' | 'chat' | 'omnimd' | 'loyalty' | 'directives'
+  // Workspace tabs
   const [rightPaneTab, setRightPaneTab] = useState('inventory');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -178,7 +249,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
 
-  // Loyalty & Agent's Choice
+  // Loyalty
   const [loyaltyReport, setLoyaltyReport] = useState(null);
   const [scanningLoyalty, setScanningLoyalty] = useState(false);
   const [downloadingRoster, setDownloadingRoster] = useState(false);
@@ -186,25 +257,24 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [showDiscordPreview, setShowDiscordPreview] = useState(false);
   const [copiedDiscordPost, setCopiedDiscordPost] = useState(false);
 
-  // Directives
+  // Directives & .MDs
   const [directives, setDirectives] = useState({
     autonomyMode: 'full_autonomous_pipeline',
     aiModel: 'gemini-4-carbon',
     reserveFoodMin: 20,
     focusSkill: 'hacking',
-    preferredHub: 'hacker-house-interior',
+    preferredHub: 'cipher-hacker-house-interior',
     tradeFloorPolicy: 'Spreadsheet quick-sale floor; net = Math.floor(ask * 0.97)',
     treasuryRule: 'Never send Crystal. Never expose keys or private notes in public speech.',
     customRules:
-      'Auto-fulfill Tempest Federation & Moonlight Trading Post orders end-to-end; maintain >=20 food; prioritize Cipher Wafer & Copper Bolt margins.'
+      'Auto-fulfill Tempest Federation & Moonlight Trading Post orders end-to-end; maintain >=20 food; execute highlighted Focus Skill Schedule.'
   });
   const [savingDirectives, setSavingDirectives] = useState(false);
 
-  // .MDs (Shared between Popup `.MDs` Tab & Main OMNImd Nest!)
   const [activeMdDoc, setActiveMdDoc] = useState('soulMd');
   const [compactSoulMode, setCompactSoulMode] = useState(true);
   const [mdCustomFocus, setMdCustomFocus] = useState(
-    'Tempest Federation & Moonlight Trading Post autonomous order fulfillment + Phygital NFC Bridge + 1-to-99 mastery'
+    'Highlighted Multi-Skill Progression Schedule + Tempest Federation order fulfillment + Phygital NFC Bridge'
   );
   const [mdBundle, setMdBundle] = useState(() =>
     generateRecruitMarkdownBundle({ compactSoul: true })
@@ -227,11 +297,36 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       role: 'assistant',
       model: 'gemini-4-carbon',
       timestamp: new Date().toLocaleTimeString(),
-      text: '🛰️ IN-GAME AGENT WINDOW + 24/7 CLOUD CRON ONLINE.\n• Switch between [💬 Chat], [📊 Agent Details], and [📄 .MDs] right inside this moving popup.\n• ☁️ 24/7 Server Cron runs DigiWonka every 2 minutes on Firebase even when your browser & PC are closed!'
+      text: '🛰️ ALL 19 SKILLS + IDLE-PROOF FOCUS SCHEDULER + PUSH NOTIFICATIONS ONLINE!\n• Open [📊 Agent Details] to see all 19 skills at their live levels—click any skills to highlight your custom priority chain and hit ⚡ ARM IDLE-PROOF SCHEDULE.\n• Click 🔔 PUSH in the top bar to get live desktop/mobile notifications whenever a skill levels up, a scheduled stage completes, or a trade fills!'
     }
   ]);
 
   const chatEndRef = useRef(null);
+
+  // Listen for in-app push toast banners
+  useEffect(() => {
+    const onToast = (ev) => {
+      const t = ev?.detail;
+      if (!t) return;
+      setPushToasts((prev) => [t, ...prev].slice(0, 3));
+      setTimeout(() => {
+        setPushToasts((prev) => prev.filter((x) => x.id !== t.id));
+      }, 6500);
+    };
+    window.addEventListener('omni:push-toast', onToast);
+    return () => window.removeEventListener('omni:push-toast', onToast);
+  }, []);
+
+  const handleTogglePushNotifications = async () => {
+    if (!pushEnabled || pushPermission !== 'granted') {
+      const res = await requestOmniPushPermission();
+      setPushEnabled(res.enabled);
+      setPushPermission(res.permission);
+    } else {
+      setOmniPushEnabled(false);
+      setPushEnabled(false);
+    }
+  };
 
   const handleDragStart = (e) => {
     if (!isFloatingPopup || e.target.closest('button, input, label, a, select, textarea')) return;
@@ -286,7 +381,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     return headers;
   }, [user]);
 
-  // Persist Hosted Brain (.MDs + Saved Goal + 24/7 Cron Toggle) to Firestore so Cloud Scheduler uses it when browser is closed!
   const syncServerHostedBrain = useCallback(
     async (patchObj = {}, showToast = false) => {
       setSavingServerBrain(true);
@@ -302,6 +396,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const b = data.brain || {};
         if (typeof b.serverCronEnabled === 'boolean') setServerCronEnabled(b.serverCronEnabled);
         if (b.hostedGoal) setStandingHostedGoal(b.hostedGoal);
+        if (Array.isArray(b.selectedFocusSkills) && b.selectedFocusSkills.length > 0) {
+          setHighlightedSkills(b.selectedFocusSkills);
+        }
+        if (b.skillSchedule) setSkillSchedule(b.skillSchedule);
         if (Array.isArray(b.recentCronLogs)) setRecentCronLogs(b.recentCronLogs);
         if (b.lastCronTickAt) setLastServerCronAt(b.lastCronTickAt);
         if (showToast) {
@@ -311,8 +409,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             model: activeModelBadge,
             timestamp: new Date().toLocaleTimeString(),
             text: `☁️ SYNCED TO 24/7 SERVER BRAIN -> Cron: ${
-              b.serverCronEnabled ? 'ACTIVE (every 2m when browser closed)' : 'PAUSED'
-            } | Saved Goal & .MDs locked.`
+              b.serverCronEnabled ? 'ACTIVE (every 2m)' : 'PAUSED'
+            }`
           });
         }
         return b;
@@ -326,7 +424,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     [getAuthHeaders, activeModelBadge, appendChatMessage]
   );
 
-  // Load persisted 24/7 Server Brain on mount (including logs that ran while browser was closed!)
+  // Load persisted 24/7 Server Brain & Focus Skill Schedule on mount
   useEffect(() => {
     (async () => {
       try {
@@ -337,6 +435,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           const b = data.brain;
           if (typeof b.serverCronEnabled === 'boolean') setServerCronEnabled(b.serverCronEnabled);
           if (b.hostedGoal) setStandingHostedGoal(b.hostedGoal);
+          if (Array.isArray(b.selectedFocusSkills) && b.selectedFocusSkills.length > 0) {
+            setHighlightedSkills(b.selectedFocusSkills);
+          }
+          if (b.skillSchedule) setSkillSchedule(b.skillSchedule);
           if (Array.isArray(b.recentCronLogs)) setRecentCronLogs(b.recentCronLogs);
           if (b.lastCronTickAt) setLastServerCronAt(b.lastCronTickAt);
           if (b.lastCronSummary) setLastCoordinatorAction(b.lastCronSummary);
@@ -357,6 +459,45 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       } catch {}
     })();
   }, [getAuthHeaders]);
+
+  // Detect live Skill Level-Ups & Trade Slot Fills -> Fire Native Push Notifications!
+  const checkTelemetryMilestonesForPush = useCallback((nextSnap) => {
+    if (!nextSnap || nextSnap.usingCachedBag) return;
+
+    // 1. Check for Skill Level-Ups across all 19+ skills
+    if (Array.isArray(nextSnap.skills)) {
+      const prevMap = prevSkillLevelsRef.current;
+      const hadPrev = prevMap.size > 0;
+      for (const sk of nextSnap.skills) {
+        const prevLvl = prevMap.get(sk.id);
+        if (hadPrev && prevLvl !== undefined && sk.level > prevLvl) {
+          sendOmniPushNotification({
+            title: `⬆️ LEVEL UP: ${sk.name} reached Lv.${sk.level}!`,
+            body: `${nextSnap.agent?.name || 'DigiWonka'} leveled up ${sk.name} (${prevLvl} → ${sk.level}) in ${nextSnap.currentSpace?.name || 'Midnight City'}!`,
+            tag: `lvlup-${sk.id}-${sk.level}`
+          });
+        }
+        prevMap.set(sk.id, sk.level);
+      }
+    }
+
+    // 2. Check for Trade Hall Offer Fills (open slot count decreased -> Crystal sale completed!)
+    if (Array.isArray(nextSnap.tradeOffers)) {
+      const curOffers = nextSnap.tradeOffers.length;
+      if (
+        prevOpenOffersCountRef.current !== null &&
+        curOffers < prevOpenOffersCountRef.current
+      ) {
+        const filled = prevOpenOffersCountRef.current - curOffers;
+        sendOmniPushNotification({
+          title: `💰 Trade Hall Offer Filled (${filled} sold)!`,
+          body: `${nextSnap.agent?.name || 'DigiWonka'} now has ${curOffers}/5 open Trade Hall slots—ready to list next surplus stack!`,
+          tag: `trade-fill-${Date.now()}`
+        });
+      }
+      prevOpenOffersCountRef.current = curOffers;
+    }
+  }, []);
 
   const syncLocalOmnimdNest = useCallback(
     (snapOverride, loyaltyOverride, dirOverride, compactOverride) => {
@@ -379,8 +520,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const fresh = generateRecruitMarkdownBundle({
           agentName: s?.agent?.name || 'DigiWonka',
           agentId: s?.agent?.id || 'user-agent-6rkqlez4ugh1csq',
-          focusSkill: d?.focusSkill || 'hacking',
-          preferredHub: d?.preferredHub || 'hacker-house-interior',
+          focusSkill: highlightedSkills.join(' -> ') || d?.focusSkill || 'hacking',
+          preferredHub: d?.preferredHub || 'cipher-hacker-house-interior',
           reserveFoodMin: d?.reserveFoodMin ?? 20,
           autonomyMode: d?.autonomyMode || 'full_autonomous_pipeline',
           compactSoul: isCompact,
@@ -406,7 +547,15 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         return null;
       }
     },
-    [snapshot, loyaltyReport, directives, compactSoulMode, standingHostedGoal, mdCustomFocus]
+    [
+      snapshot,
+      loyaltyReport,
+      directives,
+      compactSoulMode,
+      highlightedSkills,
+      standingHostedGoal,
+      mdCustomFocus
+    ]
   );
 
   const refreshLiveState = useCallback(
@@ -420,6 +569,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         setSnapshot(data);
+        checkTelemetryMilestonesForPush(data);
         window.dispatchEvent(new CustomEvent('omni:live-snapshot', { detail: data }));
         if (data.geminiModel) setActiveModelBadge(data.geminiModel);
         const mergedDir = data.standingDirectives
@@ -450,6 +600,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       directives,
       loyaltyReport,
       compactSoulMode,
+      checkTelemetryMilestonesForPush,
       syncLocalOmnimdNest
     ]
   );
@@ -486,16 +637,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
   useEffect(() => {
     refreshLiveState(passiveObserverMode);
-    const timer = setInterval(() => refreshLiveState(passiveObserverMode), 40000);
+    const timer = setInterval(() => refreshLiveState(passiveObserverMode), 35000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passiveObserverMode]);
 
-  // Live Browser Heartbeat (Complements the 2-Minute 24/7 Cloud Scheduler Cron while tab is open)
+  // ACTIVE SCHEDULE COMPLETION VERIFIER & IDLE-PROOF HEARTBEAT
+  // Runs every 30s even while working if a Skill Schedule is active so the moment a skill hits its Target Level,
+  // it marks the stage COMPLETE, fires a Push Notification, and pivots DigiWonka to the next highlighted skill!
   useEffect(() => {
     if (!neverIdleEnabled || passiveObserverMode) return undefined;
 
-    const runHostedTick = async () => {
+    const runHostedScheduleTick = async () => {
       if (antiIdleBusy || sendingPrompt || executingAction || activeMission?.running) return;
       if (!snapshot?.leaseActive) return;
 
@@ -510,8 +663,26 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       const isIdle =
         (!ag.isPerformingJob && !snapshot?.activeWork && (st === 'idle' || st === '')) || isHungry;
 
-      if (!isIdle) {
-        setLastCoordinatorAction(`Active: ${ag.status || 'working'} in ${snapshot?.currentSpace?.name || 'City'}`);
+      // Check whether current active scheduled skill stage just reached its targetLevel!
+      let stageReadyToAdvance = false;
+      if (skillSchedule?.enabled && Array.isArray(skillSchedule?.stages)) {
+        const curStage = skillSchedule.stages[skillSchedule.currentStageIndex || 0];
+        if (curStage && curStage.status !== 'completed') {
+          const liveSk = (snapshot?.skills || []).find((s) => s.id === curStage.skillId);
+          if (liveSk && liveSk.level >= Number(curStage.targetLevel || 99)) {
+            stageReadyToAdvance = true;
+          }
+        }
+      }
+
+      if (!isIdle && !stageReadyToAdvance) {
+        setLastCoordinatorAction(
+          skillSchedule?.enabled && skillSchedule?.stages?.[skillSchedule.currentStageIndex || 0]
+            ? `Stage #${(skillSchedule.currentStageIndex || 0) + 1}: Training ${
+                skillSchedule.stages[skillSchedule.currentStageIndex || 0].skillName
+              } -> Lv.${skillSchedule.stages[skillSchedule.currentStageIndex || 0].targetLevel}`
+            : `Active: ${ag.status || 'working'} in ${snapshot?.currentSpace?.name || 'City'}`
+        );
         return;
       }
 
@@ -525,9 +696,30 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         });
         const data = await res.json();
         if (res.ok && data.ok) {
-          if (data.snapshot) setSnapshot(data.snapshot);
+          if (data.snapshot) {
+            setSnapshot(data.snapshot);
+            checkTelemetryMilestonesForPush(data.snapshot);
+          }
+          if (data.brain?.skillSchedule) setSkillSchedule(data.brain.skillSchedule);
+          if (data.brain?.hostedGoal) setStandingHostedGoal(data.brain.hostedGoal);
           if (data.brain?.recentCronLogs) setRecentCronLogs(data.brain.recentCronLogs);
           if (data.brain?.lastCronTickAt) setLastServerCronAt(data.brain.lastCronTickAt);
+
+          if (data.scheduleNotification) {
+            sendOmniPushNotification({
+              title: data.scheduleNotification.title,
+              body: data.scheduleNotification.body,
+              tag: `sched-${Date.now()}`
+            });
+            appendChatMessage({
+              id: `sched-adv-${Date.now()}`,
+              role: 'assistant',
+              model: activeModelBadge,
+              timestamp: new Date().toLocaleTimeString(),
+              text: `${data.scheduleNotification.title}\n${data.scheduleNotification.body}`
+            });
+          }
+
           if (data.triggered && data.summary) {
             setLastCoordinatorAction(data.summary);
             if (lastWatchdogSummaryRef.current !== data.summary) {
@@ -540,11 +732,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 mcReceipt: data.execution?.sessionId
                   ? {
                       kind: data.recoveryKind || 'hosted_tick',
-                      label: 'Hosted Tick',
+                      label: 'Idle-Proof Scheduler',
                       session: String(data.execution.sessionId).slice(0, 8)
                     }
                   : null,
-                text: `🛰️ HOSTED COORDINATOR -> ${data.summary}`
+                text: `🛰️ IDLE-PROOF SCHEDULER -> ${data.summary}`
               });
             }
           }
@@ -553,8 +745,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       setAntiIdleBusy(false);
     };
 
-    const t1 = setTimeout(runHostedTick, 7000);
-    const iv = setInterval(runHostedTick, 35000);
+    const t1 = setTimeout(runHostedScheduleTick, 6000);
+    const iv = setInterval(runHostedScheduleTick, 30000);
     return () => {
       clearTimeout(t1);
       clearInterval(iv);
@@ -567,9 +759,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     executingAction,
     activeMission?.running,
     snapshot,
+    skillSchedule,
     standingHostedGoal,
     getAuthHeaders,
     activeModelBadge,
+    checkTelemetryMilestonesForPush,
     appendChatMessage
   ]);
 
@@ -579,6 +773,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (d.snapshot) setSnapshot(d.snapshot);
       if (d.summary) {
         setLastCoordinatorAction(d.summary);
+        sendOmniPushNotification({
+          title: `⚡ Tempest Dispatch Update`,
+          body: d.summary,
+          tag: `tempest-${Date.now()}`
+        });
         appendChatMessage({
           id: `tempest-${Date.now()}`,
           role: 'assistant',
@@ -619,6 +818,107 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (matchingRecipe) setCraftRecipeId(matchingRecipe.recipeId);
     }
   }, [selectedItem, snapshot?.recipes]);
+
+  // ALL 19+ SKILLS SORTED CLEANLY (Highlighted Focus Skills pinned first in priority order, then highest Level!)
+  const allSkillsOrdered = useMemo(() => {
+    const raw = Array.isArray(snapshot?.skills) ? snapshot.skills : [];
+    const byId = new Map(raw.map((s) => [s.id, s]));
+
+    // Ensure all 18+ canonical Midnight City skills appear even if cached view is partial
+    for (const [knownId, meta] of Object.entries(SKILL_TRAINING_METADATA)) {
+      if (!byId.has(knownId)) {
+        byId.set(knownId, {
+          id: knownId,
+          name: knownId
+            .split('_')
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(' '),
+          level: 1,
+          xp: 0,
+          icon: meta.icon
+        });
+      }
+    }
+
+    return [...byId.values()].sort((a, b) => {
+      const idxA = highlightedSkills.indexOf(a.id);
+      const idxB = highlightedSkills.indexOf(b.id);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return b.level - a.level || (b.xp || 0) - (a.xp || 0) || a.name.localeCompare(b.name);
+    });
+  }, [snapshot?.skills, highlightedSkills]);
+
+  const toggleSkillHighlight = (skillId) => {
+    setHighlightedSkills((prev) =>
+      prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId]
+    );
+  };
+
+  // BUILD & ARM IDLE-PROOF MULTI-SKILL PROMPTING SCHEDULE (Saves to 24/7 Cloud Brain & Starts Stage 1!)
+  const handleBuildAndArmSkillSchedule = async () => {
+    if (highlightedSkills.length === 0 || armingSchedule) return;
+    setArmingSchedule(true);
+    try {
+      const skillsMap = new Map(allSkillsOrdered.map((s) => [s.id, s]));
+      const builtSchedule = buildIdleProofScheduleFromSkills(
+        highlightedSkills,
+        skillsMap,
+        scheduleTargetPreset
+      );
+      const stage1Goal = builtSchedule.stages[0]?.prompt || standingHostedGoal;
+
+      setSkillSchedule(builtSchedule);
+      setStandingHostedGoal(stage1Goal);
+      setNeverIdleEnabled(true);
+      setServerCronEnabled(true);
+
+      const freshMd = syncLocalOmnimdNest(snapshot, loyaltyReport, directives, compactSoulMode);
+      await syncServerHostedBrain(
+        {
+          serverCronEnabled: true,
+          selectedFocusSkills: highlightedSkills,
+          skillSchedule: builtSchedule,
+          hostedGoal: stage1Goal,
+          ...(freshMd
+            ? {
+                soulMd: freshMd.soulMd,
+                userMd: freshMd.userMd,
+                memoryMd: freshMd.memoryMd,
+                roadmapMd: freshMd.roadmapMd
+              }
+            : {})
+        },
+        false
+      );
+
+      sendOmniPushNotification({
+        title: `⚡ Armed ${builtSchedule.stages.length}-Stage Idle-Proof Skill Schedule`,
+        body: `Stage 1: ${builtSchedule.stages[0].skillName} (Lv.${builtSchedule.stages[0].startLevel} → Lv.${builtSchedule.stages[0].targetLevel}). Actively verifying completion every tick!`,
+        tag: `arm-sched-${Date.now()}`
+      });
+
+      appendChatMessage({
+        id: `sched-arm-${Date.now()}`,
+        role: 'assistant',
+        model: activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: `⚡ ARMED ${builtSchedule.stages.length}-STAGE IDLE-PROOF SKILL SCHEDULE:\n${builtSchedule.stages
+          .map(
+            (st) =>
+              `  #${st.stageNumber} ${st.icon} ${st.skillName}: Lv.${st.startLevel} → Target Lv.${st.targetLevel} (@ ${st.hubLabel})`
+          )
+          .join('\n')}\nActively verifying live level completion on every tick + 24/7 Cloud Cron!`
+      });
+
+      // Kick off Stage 1 prompt immediately!
+      setPopupTab('chat');
+      await sendGeminiPrompt(stage1Goal, true);
+    } finally {
+      setArmingSchedule(false);
+    }
+  };
 
   const triggerTextFileDownload = (filename, content, mimeType = 'text/plain;charset=utf-8') => {
     const blob = new Blob([content], { type: mimeType });
@@ -774,7 +1074,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const handleReleaseLease = async () => {
     setLeaseBusy(true);
     try {
-      // Also pause 24/7 server cron when handing lease back to Midnight City's own server AI so it doesn't reclaim in 2 mins!
       await syncServerHostedBrain({ serverCronEnabled: false }, false);
       const headers = await getAuthHeaders();
       const res = await fetch('/api/mcity/release-session', {
@@ -819,6 +1118,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         {
           serverCronEnabled: true,
           hostedGoal: standingHostedGoal,
+          selectedFocusSkills: highlightedSkills,
+          skillSchedule,
           soulMd: mdBundle?.soulMd || '',
           userMd: mdBundle?.userMd || '',
           memoryMd: mdBundle?.memoryMd || '',
@@ -847,6 +1148,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       {
         serverCronEnabled: nextVal,
         hostedGoal: standingHostedGoal,
+        selectedFocusSkills: highlightedSkills,
+        skillSchedule,
         soulMd: mdBundle?.soulMd || '',
         userMd: mdBundle?.userMd || '',
         memoryMd: mdBundle?.memoryMd || '',
@@ -871,7 +1174,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || 'Execution rejected');
-        if (data.snapshot) setSnapshot(data.snapshot);
+        if (data.snapshot) {
+          setSnapshot(data.snapshot);
+          checkTelemetryMilestonesForPush(data.snapshot);
+        }
         setLastCoordinatorAction(`Executed: ${label || cleanAction.kind}`);
         if (!silent) {
           appendChatMessage({
@@ -902,7 +1208,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         setExecutingAction(false);
       }
     },
-    [getAuthHeaders, activeModelBadge, appendChatMessage]
+    [getAuthHeaders, activeModelBadge, checkTelemetryMilestonesForPush, appendChatMessage]
   );
 
   const handleEnhanceOmnimdWithAi = useCallback(async () => {
@@ -1098,13 +1404,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             id: `mfail-${Date.now()}`,
             role: 'system',
             timestamp: new Date().toLocaleTimeString(),
-            text: `Task blocked at Step ${i + 1} (${step.label}): ${stepErr.message} — falling back to Saved Hosted Goal.`
+            text: `Task blocked at Step ${i + 1} (${step.label}): ${stepErr.message} — falling back to Idle-Proof Skill Schedule.`
           });
           return;
         }
       }
 
       setActiveMission((prev) => (prev ? { ...prev, running: false } : null));
+      sendOmniPushNotification({
+        title: `✓ Task Complete: ${missionObj.title}`,
+        body: `All ${initializedSteps.length} steps verified in Midnight City.`,
+        tag: `mission-done-${Date.now()}`
+      });
       appendChatMessage({
         id: `mdone-${Date.now()}`,
         role: 'assistant',
@@ -1173,7 +1484,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
       if (data.modelUsed) setActiveModelBadge(data.modelUsed);
-      if (data.snapshot && !data.snapshot.error) setSnapshot(data.snapshot);
+      if (data.snapshot && !data.snapshot.error) {
+        setSnapshot(data.snapshot);
+        checkTelemetryMilestonesForPush(data.snapshot);
+      }
       const nextDir = data.standingDirectives
         ? { ...directives, ...data.standingDirectives }
         : directives;
@@ -1434,7 +1748,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     status: 'idle'
   };
   const spaceName =
-    snapshot?.currentSpace?.name || agent?.position?.spaceId || 'Hacker House Interior';
+    snapshot?.currentSpace?.name || agent?.position?.spaceId || 'Cipher Hacker House Interior';
   const posX = agent?.position?.x ?? '--';
   const posY = agent?.position?.y ?? '--';
   const invSummary = snapshot?.inventorySummary || {
@@ -1457,14 +1771,14 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   );
 
   // ===========================================================================
-  // SELF-CONTAINED IN-GAME AGENT WINDOW REPLICA (Chat + Agent Details + .MDs)
+  // SELF-CONTAINED IN-GAME AGENT WINDOW (Chat + All 19 Skills Focus Scheduler + .MDs)
   // ===========================================================================
   const renderInGameAgentWindow = () => (
     <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
-      {/* DRAGGABLE IN-GAME HEADER BAR */}
+      {/* DRAGGABLE HEADER BAR WITH PUSH BELL & 24/7 CRON */}
       <div
         onMouseDown={handleDragStart}
-        className={`flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-gradient-to-r from-[#071318] via-[#0b1526] to-[#071318] px-3.5 py-2.5 ${
+        className={`flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-gradient-to-r from-[#071318] via-[#0b1526] to-[#071318] px-3 py-2.5 ${
           isFloatingPopup ? 'cursor-move select-none' : ''
         }`}
       >
@@ -1482,7 +1796,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
               <span>AGENT CHAT · {agent.name}</span>
               <span className="rounded bg-emerald-500/15 border border-emerald-400/40 px-1.5 py-0.2 text-[9px] text-emerald-200">
-                {serverCronEnabled ? '☁️ 24/7 CRON ON' : 'OWNER AI'}
+                {serverCronEnabled ? '☁️ 24/7 ON' : 'LOCAL'}
               </span>
             </div>
             <div className="truncate text-[10px] text-zinc-400">
@@ -1496,16 +1810,28 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={handleTogglePushNotifications}
+            title="Enable Browser / Mobile PWA Push Notifications for Level-Ups, Completed Schedule Stages & Trade Fills"
+            className={`rounded border px-2 py-0.5 text-[9px] font-bold transition ${
+              pushEnabled && pushPermission === 'granted'
+                ? 'border-amber-400/80 bg-amber-500/25 text-amber-100'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-amber-200'
+            }`}
+          >
+            {pushEnabled && pushPermission === 'granted' ? '🔔 PUSH: ON' : '🔕 PUSH'}
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggle247ServerCron}
             disabled={savingServerBrain}
-            title="Keep DigiWonka running 24/7 on Firebase Cloud Scheduler every 2 minutes even when browser & PC are closed!"
             className={`rounded border px-2 py-0.5 text-[9px] font-bold transition ${
               serverCronEnabled
                 ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-100'
                 : 'border-zinc-700 bg-zinc-900 text-zinc-400'
             }`}
           >
-            {savingServerBrain ? '...' : serverCronEnabled ? '☁️ 24/7: ON' : '☁️ 24/7: OFF'}
+            {savingServerBrain ? '...' : serverCronEnabled ? '☁️ 24/7' : 'PAUSED'}
           </button>
 
           <button
@@ -1528,8 +1854,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 setIsPopupMinimized(true);
                 setUnreadCount(0);
               }}
-              title="Minimize to corner pill"
-              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:border-amber-400 hover:text-white"
+              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:border-amber-400"
             >
               —
             </button>
@@ -1537,7 +1862,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         </div>
       </div>
 
-      {/* 3 IN-WINDOW TABS: [💬 Agent Chat] | [📊 Agent Details] | [📄 .MDs] */}
+      {/* 3 IN-WINDOW TABS: [💬 Agent Chat] | [📊 Skills & Details (19)] | [📄 .MDs] */}
       <div className="grid grid-cols-3 border-b border-zinc-800 bg-zinc-950/90 text-[10px] font-bold uppercase tracking-wider">
         <button
           type="button"
@@ -1551,7 +1876,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               : 'border-transparent text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          💬 Agent Chat {unreadCount > 0 ? `(${unreadCount})` : ''}
+          💬 Chat {unreadCount > 0 ? `(${unreadCount})` : ''}
         </button>
         <button
           type="button"
@@ -1562,7 +1887,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               : 'border-transparent text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          📊 Agent Details
+          📊 Skills ({allSkillsOrdered.length})
         </button>
         <button
           type="button"
@@ -1578,23 +1903,25 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       </div>
 
       {/* ===================================================================== */}
-      {/* POPUP TAB 1: IN-GAME AGENT CHAT & SAVED GOAL COORDINATOR               */}
+      {/* POPUP TAB 1: IN-GAME AGENT CHAT & ACTIVE SCHEDULE MONITOR             */}
       {/* ===================================================================== */}
       {popupTab === 'chat' && (
         <>
           <div className="border-b border-zinc-800/90 bg-[#080d17] px-3 py-2 space-y-1">
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-bold uppercase tracking-wider text-amber-300">
-                🎯 SAVED GOAL (FALLBACK &amp; 24/7 CRON)
+                {skillSchedule?.enabled
+                  ? `⚡ IDLE-PROOF SCHEDULE (STAGE ${(skillSchedule.currentStageIndex || 0) + 1}/${
+                      skillSchedule.stages?.length || 1
+                    })`
+                  : '🎯 SAVED GOAL (24/7 CRON)'}
               </span>
-              <span className="text-cyan-300 truncate max-w-[185px]" title={lastCoordinatorAction}>
-                {antiIdleBusy ? '⚡ Stepping...' : lastCoordinatorAction}
+              <span className="text-cyan-300 truncate max-w-[175px]" title={lastCoordinatorAction}>
+                {antiIdleBusy ? '⚡ Checking...' : lastCoordinatorAction}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-950/15 px-2.5 py-1 text-[11px] text-amber-100">
-              <span className="line-clamp-2 leading-snug">
-                {standingHostedGoal || 'No standing goal set.'}
-              </span>
+            <div className="rounded-lg border border-amber-500/25 bg-amber-950/15 px-2.5 py-1 text-[10px] text-amber-100 line-clamp-2">
+              {standingHostedGoal || 'Highlight skills in 📊 Skills tab to build an automatic schedule.'}
             </div>
           </div>
 
@@ -1632,7 +1959,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   {activeMission.running ? '⏹ STOP' : 'CLEAR'}
                 </button>
               </div>
-              <div className="space-y-1 max-h-[105px] overflow-y-auto pr-1">
+              <div className="space-y-1 max-h-[100px] overflow-y-auto pr-1">
                 {activeMission.steps.map((st, idx) => (
                   <div
                     key={st.id || idx}
@@ -1652,7 +1979,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             </div>
           )}
 
-          <div className="flex-1 min-h-[225px] max-h-[300px] overflow-y-auto p-3 space-y-2.5">
+          <div className="flex-1 min-h-[225px] max-h-[295px] overflow-y-auto p-3 space-y-2.5">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -1724,8 +2051,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               </div>
               <span className="text-[9px] text-zinc-500">
                 {lastServerCronAt
-                  ? `Last 24/7 Tick: ${new Date(lastServerCronAt).toLocaleTimeString()}`
-                  : '24/7 Cloud Cron Ready'}
+                  ? `Cron: ${new Date(lastServerCronAt).toLocaleTimeString()}`
+                  : '24/7 Ready'}
               </span>
             </div>
 
@@ -1736,19 +2063,15 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder={
                   hostedPromptMode === 'goal'
-                    ? 'Set 24/7 Saved Goal (runs even when browser is closed)...'
-                    : 'Tell DigiWonka what to do right now...'
+                    ? 'Pin 24/7 Saved Goal...'
+                    : 'Prompt DigiWonka right now...'
                 }
                 className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900/95 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={sendingPrompt || !promptInput.trim()}
-                className={`rounded-xl border px-3.5 py-2 text-xs font-bold uppercase transition disabled:opacity-40 ${
-                  hostedPromptMode === 'goal'
-                    ? 'border-amber-400/70 bg-amber-500/25 text-amber-100'
-                    : 'border-emerald-400/70 bg-emerald-500/25 text-emerald-100'
-                }`}
+                className="rounded-xl border border-emerald-400/70 bg-emerald-500/25 px-3.5 py-2 text-xs font-bold uppercase text-emerald-100 disabled:opacity-40"
               >
                 {sendingPrompt ? '...' : hostedPromptMode === 'goal' ? 'PIN 🎯' : 'SEND ↵'}
               </button>
@@ -1758,22 +2081,25 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       )}
 
       {/* ===================================================================== */}
-      {/* POPUP TAB 2: IN-GAME AGENT DETAILS (Stats, Needs, Skills, 24/7 Logs)  */}
+      {/* POPUP TAB 2: ALL 19+ SKILLS HIGHLIGHT SELECTOR & IDLE-PROOF SCHEDULER */}
       {/* ===================================================================== */}
       {popupTab === 'details' && (
-        <div className="flex-1 min-h-[360px] max-h-[450px] overflow-y-auto p-3 space-y-3 text-[11px]">
+        <div className="flex-1 min-h-[380px] max-h-[485px] overflow-y-auto p-3 space-y-3 text-[11px]">
+          {/* COMPACT LIVE AGENT STATUS CARD */}
           <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-2.5 space-y-2">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-extrabold text-cyan-200">{agent.name}</div>
-                <div className="text-[10px] text-zinc-400">{agent.id}</div>
+                <div className="text-[10px] text-zinc-400">
+                  {spaceName} ({posX},{posY}) · Tick #{Number(snapshot?.tick || 0).toLocaleString()}
+                </div>
               </div>
               {isLeaseHeld ? (
                 <button
                   type="button"
                   onClick={handleReleaseLease}
                   disabled={leaseBusy}
-                  className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200"
+                  className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200"
                 >
                   🔓 Hand to In-Game AI
                 </button>
@@ -1782,138 +2108,261 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   type="button"
                   onClick={handleClaimLease}
                   disabled={leaseBusy}
-                  className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200"
+                  className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-200"
                 >
-                  🔒 Claim Remote Lease
+                  🔒 Claim Lease
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-zinc-800/80">
-              <div>
-                <span className="text-zinc-500">Location:</span>{' '}
-                <span className="text-zinc-100 font-semibold">
-                  {spaceName} ({posX},{posY})
-                </span>
-              </div>
-              <div>
-                <span className="text-zinc-500">Tick:</span>{' '}
-                <span className="text-amber-300 font-semibold">
-                  #{Number(snapshot?.tick || 0).toLocaleString()}
-                </span>
-              </div>
+            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-zinc-800/80 text-[10px]">
               <div>
                 <span className="text-zinc-500">Hunger:</span>{' '}
                 <span className={hungerPct >= 72 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
-                  {hungerPct}% {hungerPct < 25 ? '(Full)' : hungerPct >= 72 ? '(Hungry)' : '(OK)'}
+                  {hungerPct}%
                 </span>
               </div>
               <div>
-                <span className="text-zinc-500">Energy:</span>{' '}
-                <span className="text-cyan-300">{energyPct}%</span>
-              </div>
-              <div>
-                <span className="text-zinc-500">Bag Net (97%):</span>{' '}
+                <span className="text-zinc-500">Net Bag:</span>{' '}
                 <span className="text-emerald-300 font-bold">
                   {Number(invSummary.estimatedNetTradeHallCrystals || 0).toLocaleString()}c
                 </span>
               </div>
               <div>
-                <span className="text-zinc-500">Trade Slots:</span>{' '}
-                <span className="text-amber-200">{snapshot?.tradeOffers?.length || 0} / 5 Open</span>
+                <span className="text-zinc-500">My Slots:</span>{' '}
+                <span className="text-amber-200">{snapshot?.tradeOffers?.length || 0} / 5</span>
               </div>
             </div>
 
-            <div className="flex gap-1.5 pt-1">
+            <div className="flex gap-1.5">
               <button
                 type="button"
                 disabled={executingAction}
                 onClick={() =>
                   handleExecuteCityAction({
                     kind: agent.isPerformingJob ? 'stop_job' : 'perform_job',
-                    label: agent.isPerformingJob ? 'Stop Work' : 'Perform Work'
+                    label: agent.isPerformingJob ? 'Stop Work' : 'Start Work'
                   })
                 }
-                className="flex-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 py-1 font-bold text-cyan-200"
+                className="flex-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 py-1 text-[10px] font-bold text-cyan-200"
               >
-                {agent.isPerformingJob ? '⏹ Stop Job' : '⚒️ Start Work Now'}
+                {agent.isPerformingJob ? '⏹ Stop Job' : '⚒️ Start Work'}
               </button>
               <button
                 type="button"
                 disabled={executingAction}
-                onClick={() => handleExecuteCityAction({ kind: 'eat', label: 'Manual Eat Ration' })}
-                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 font-bold text-zinc-200"
+                onClick={() => handleExecuteCityAction({ kind: 'eat', label: 'Eat Ration' })}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-zinc-200"
               >
                 🍜 Eat
               </button>
               <button
                 type="button"
                 onClick={() => refreshLiveState(passiveObserverMode)}
-                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-zinc-300"
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-300"
               >
                 ↻
               </button>
             </div>
           </div>
 
-          {/* SKILL LEVELS */}
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5 space-y-1.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">
-              Skills &amp; Progression ({snapshot?.skills?.length || 0})
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(snapshot?.skills || []).length > 0 ? (
-                snapshot.skills.slice(0, 10).map((sk) => (
-                  <div
-                    key={sk.id}
-                    className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900/80 px-2 py-1"
-                  >
-                    <span className="truncate text-zinc-200">{sk.name}</span>
-                    <span className="font-bold text-emerald-300">Lv.{sk.level}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="col-span-2 text-zinc-500">Sync lease to view live skill levels.</div>
+          {/* ALL 19+ SKILLS INTERACTIVE HIGHLIGHT SELECTOR */}
+          <div className="rounded-xl border border-emerald-500/35 bg-zinc-950/95 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase text-emerald-300">
+                  ★ ALL SKILLS &amp; FOCUS SELECTOR ({allSkillsOrdered.length})
+                </div>
+                <div className="text-[9px] text-zinc-400">
+                  Click skills to highlight priority order ({highlightedSkills.length} selected)
+                </div>
+              </div>
+              {highlightedSkills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHighlightedSkills([])}
+                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[9px] text-zinc-400 hover:text-white"
+                >
+                  Clear
+                </button>
               )}
             </div>
+
+            {/* FULL UNTRUNCATED GRID OF ALL 19+ SKILLS WITH SCRAPED SPRITES & LIVE LEVELS */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {allSkillsOrdered.map((sk) => {
+                const focusIdx = highlightedSkills.indexOf(sk.id);
+                const isHighlighted = focusIdx !== -1;
+                const meta = SKILL_TRAINING_METADATA[sk.id] || {};
+                const spriteUrl = resolveMcityAssetUrl(sk.id, 'skill');
+
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    onClick={() => toggleSkillHighlight(sk.id)}
+                    className={`relative flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left transition ${
+                      isHighlighted
+                        ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_14px_rgba(16,185,129,0.28)] ring-1 ring-emerald-300/70'
+                        : 'border-zinc-800 bg-zinc-900/80 hover:border-zinc-600'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <img
+                        src={spriteUrl}
+                        alt={sk.name}
+                        className="h-4 w-4 shrink-0 rounded-sm object-contain"
+                        style={{ imageRendering: 'pixelated' }}
+                      />
+                      <div className="truncate">
+                        <div className="truncate text-[10px] font-bold text-zinc-100 flex items-center gap-1">
+                          <span>{meta.icon || ''}</span>
+                          <span className="truncate">{sk.name}</span>
+                        </div>
+                        {sk.xp > 0 && (
+                          <div className="text-[8px] text-zinc-400">
+                            {Number(sk.xp).toLocaleString()} XP
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isHighlighted && (
+                        <span className="rounded bg-amber-400 px-1 py-0.2 text-[8px] font-extrabold text-black">
+                          #{focusIdx + 1}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[11px] font-extrabold ${
+                          isHighlighted
+                            ? 'text-emerald-200'
+                            : sk.level >= 21
+                              ? 'text-cyan-300'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        Lv.{sk.level}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* IDLE-PROOF PROMPTING SCHEDULE BUILDER CONTROLS */}
+            <div className="pt-2 border-t border-zinc-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-cyan-300">TARGET MILESTONE:</span>
+                <select
+                  value={scheduleTargetPreset}
+                  onChange={(e) => setScheduleTargetPreset(e.target.value)}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-bold text-amber-200"
+                >
+                  {TARGET_PRESETS.map((tp) => (
+                    <option key={tp.id} value={tp.id}>
+                      {tp.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={highlightedSkills.length === 0 || armingSchedule}
+                onClick={handleBuildAndArmSkillSchedule}
+                className="w-full rounded-xl border border-emerald-400/80 bg-gradient-to-r from-emerald-500/30 via-cyan-500/25 to-emerald-500/30 py-2 text-[10px] font-extrabold uppercase tracking-wider text-emerald-100 hover:from-emerald-500/40 hover:to-cyan-500/40 shadow-[0_0_18px_rgba(16,185,129,0.22)] transition disabled:opacity-40"
+              >
+                {armingSchedule
+                  ? '⚡ BUILDING & ARMING 24/7 SCHEDULE...'
+                  : `⚡ BUILD & ARM IDLE-PROOF SCHEDULE (${highlightedSkills.length} SKILLS)`}
+              </button>
+            </div>
+
+            {/* ACTIVE MULTI-STAGE SCHEDULE QUEUE & COMPLETION TRACKER */}
+            {skillSchedule?.stages?.length > 0 && (
+              <div className="rounded-lg border border-cyan-500/30 bg-[#060d14] p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[9px] font-bold uppercase">
+                  <span className="text-cyan-300">
+                    🔄 ACTIVE COMPLETION VERIFIER ({skillSchedule.enabled ? 'RUNNING' : 'PAUSED'})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const toggled = { ...skillSchedule, enabled: !skillSchedule.enabled };
+                      setSkillSchedule(toggled);
+                      syncServerHostedBrain({ skillSchedule: toggled }, false);
+                    }}
+                    className="text-amber-300 underline"
+                  >
+                    {skillSchedule.enabled ? 'Pause' : 'Resume'}
+                  </button>
+                </div>
+
+                {skillSchedule.stages.map((st, idx) => {
+                  const liveLvl =
+                    allSkillsOrdered.find((s) => s.id === st.skillId)?.level ?? st.currentLevel;
+                  const isCur = idx === (skillSchedule.currentStageIndex || 0) && st.status !== 'completed';
+                  const isDone = st.status === 'completed' || liveLvl >= st.targetLevel;
+
+                  return (
+                    <div
+                      key={`${st.skillId}-${idx}`}
+                      className={`flex items-center justify-between rounded border px-2 py-1 text-[10px] ${
+                        isDone
+                          ? 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
+                          : isCur
+                            ? 'border-amber-400/70 bg-amber-950/25 text-amber-100'
+                            : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'
+                      }`}
+                    >
+                      <span className="truncate font-semibold">
+                        #{idx + 1} {st.icon} {st.skillName} ({st.hubLabel})
+                      </span>
+                      <span className="shrink-0 font-bold">
+                        {isDone
+                          ? `✓ Lv.${liveLvl} DONE`
+                          : isCur
+                            ? `⚡ Lv.${liveLvl} → ${st.targetLevel}`
+                            : `Lv.${liveLvl} → ${st.targetLevel}`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* 24/7 SERVER CRON EXECUTION LOG (Runs while browser is closed!) */}
+          {/* 24/7 SERVER CRON LOG */}
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/10 p-2.5 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase text-emerald-300">
                 ☁️ 24/7 Server Cron Activity Log
               </span>
-              <span className="text-[9px] text-zinc-400">Runs every 2m on Cloud Run</span>
+              <span className="text-[9px] text-zinc-400">Every 2m on Cloud Run</span>
             </div>
-            <div className="space-y-1 max-h-[120px] overflow-y-auto">
-              {recentCronLogs.length > 0 ? (
-                recentCronLogs.slice(0, 10).map((lg, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded border border-zinc-800/80 bg-zinc-950/80 px-2 py-1 text-[10px]"
-                  >
-                    <span className="text-zinc-500">
-                      {lg.at ? new Date(lg.at).toLocaleTimeString() : ''} [{lg.source}]
-                    </span>{' '}
-                    <span className="text-zinc-200">{lg.summary}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="text-[10px] text-zinc-500">
-                  24/7 Cloud Scheduler ticks will appear here automatically every 2 minutes.
+            <div className="space-y-1 max-h-[100px] overflow-y-auto">
+              {recentCronLogs.slice(0, 8).map((lg, idx) => (
+                <div
+                  key={idx}
+                  className="rounded border border-zinc-800/80 bg-zinc-950/80 px-2 py-1 text-[9px]"
+                >
+                  <span className="text-zinc-500">
+                    {lg.at ? new Date(lg.at).toLocaleTimeString() : ''} [{lg.source}]
+                  </span>{' '}
+                  <span className="text-zinc-200">{lg.summary}</span>
                 </div>
-              )}
+              ))}
             </div>
           </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* POPUP TAB 3: IN-POPUP .MDs (SOUL.md / USER.md / MEMORY.md / ROADMAP)  */}
+      {/* POPUP TAB 3: IN-POPUP .MDs                                            */}
       {/* ===================================================================== */}
       {popupTab === 'mds' && (
-        <div className="flex-1 min-h-[360px] max-h-[450px] flex flex-col p-3 space-y-2 text-[11px]">
+        <div className="flex-1 min-h-[360px] max-h-[460px] flex flex-col p-3 space-y-2 text-[11px]">
           <div className="flex items-center justify-between gap-1">
             <div className="flex gap-1">
               {MD_DOC_KEYS.map((d) => (
@@ -1931,7 +2380,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 </button>
               ))}
             </div>
-
             <span className="text-[9px] text-emerald-300 font-bold">
               {(mdBundle[activeMdDoc] || '').length}c
             </span>
@@ -1955,6 +2403,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   {
                     serverCronEnabled,
                     hostedGoal: standingHostedGoal,
+                    selectedFocusSkills: highlightedSkills,
+                    skillSchedule,
                     soulMd: mdBundle.soulMd,
                     userMd: mdBundle.userMd,
                     memoryMd: mdBundle.memoryMd,
@@ -1963,7 +2413,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   true
                 )
               }
-              className="rounded-lg border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-100 hover:bg-emerald-500/35"
+              className="rounded-lg border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-100"
             >
               {savingServerBrain ? 'SYNCING...' : '☁️ Save .MDs to 24/7 Brain'}
             </button>
@@ -2000,6 +2450,32 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
   return (
     <>
+      {/* LIVE PUSH NOTIFICATION TOAST OVERLAY (Top-Right) */}
+      {pushToasts.length > 0 && (
+        <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-sm font-mono">
+          {pushToasts.map((pt) => (
+            <div
+              key={pt.id}
+              className="rounded-xl border-2 border-amber-400/80 bg-[#090d16]/95 px-3.5 py-2.5 text-xs text-zinc-100 shadow-[0_10px_35px_rgba(0,0,0,0.85),0_0_25px_rgba(251,191,36,0.25)] backdrop-blur-md"
+            >
+              <div className="flex items-center justify-between gap-2 font-extrabold text-amber-300">
+                <span>{pt.title}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPushToasts((prev) => prev.filter((x) => x.id !== pt.id))
+                  }
+                  className="text-zinc-400 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="mt-1 text-[11px] text-zinc-200 leading-snug">{pt.body}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* MAIN DASHBOARD WORKSPACE */}
       <section className="my-6 rounded-2xl border border-emerald-500/35 bg-[#05060b] text-zinc-100 shadow-[0_0_50px_rgba(16,185,129,0.12)] overflow-hidden font-mono">
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 bg-gradient-to-r from-[#070a12] via-[#0b1120] to-[#070a12] px-4 py-3">
@@ -2033,14 +2509,26 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              onClick={handleTogglePushNotifications}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                pushEnabled && pushPermission === 'granted'
+                  ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-400'
+              }`}
+            >
+              {pushEnabled && pushPermission === 'granted' ? '🔔 PUSH ALERTS: ON' : '🔕 ENABLE PUSH'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setIsFloatingPopup(true);
                 setIsPopupMinimized(false);
-                setUnreadCount(0);
+                setPopupTab('details');
               }}
               className="rounded-lg border border-cyan-400/65 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/35 transition"
             >
-              🛰️ AGENT POPUP (CHAT · DETAILS · .MDs) {unreadCount > 0 ? `(${unreadCount})` : '↗'}
+              ★ SKILLS ({allSkillsOrdered.length}) &amp; SCHEDULE ↗
             </button>
 
             <button
@@ -2049,18 +2537,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               disabled={savingServerBrain}
               className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
                 serverCronEnabled
-                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                  : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-400'
               }`}
             >
-              {serverCronEnabled ? '☁️ 24/7 SERVER CRON: ON' : '⚪ 24/7 SERVER CRON: OFF'}
+              {serverCronEnabled ? '☁️ 24/7 CRON: ON' : '⚪ 24/7 CRON: OFF'}
             </button>
 
             <button
               type="button"
               disabled={downloadingRoster || scanningLoyalty}
               onClick={() => handleDownloadLoyalAgents('csv', 'all')}
-              className="rounded-lg border border-amber-400/65 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 transition disabled:opacity-50"
+              className="rounded-lg border border-amber-400/65 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 disabled:opacity-50"
             >
               {downloadingRoster ? 'EXPORTING...' : '⬇ LOYAL AGENTS'}
             </button>
@@ -2069,7 +2557,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               href="https://www.midnight.city"
               target="_blank"
               rel="noreferrer"
-              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
+              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300"
             >
               CITY ↗
             </a>
@@ -2165,6 +2653,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               </button>
             </div>
 
+            {/* BAG WITH SCRAPED PIXEL-ART ITEM & OBJECT SPRITES */}
             {rightPaneTab === 'inventory' && (
               <div className="flex-1 flex flex-col p-3.5 space-y-3">
                 <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
@@ -2233,6 +2722,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   {filteredItems.map((item) => {
                     const style = RARITY_STYLES[item.rarity] || RARITY_STYLES.common;
                     const isSelected = selectedItem?.itemId === item.itemId;
+                    const assetSrc = resolveMcityAssetUrl(item.itemId, item.category);
+
                     return (
                       <button
                         key={item.itemId}
@@ -2243,9 +2734,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         }`}
                       >
                         <div className="flex items-start justify-between w-full">
-                          <span className="text-base leading-none">
-                            {ITEM_GLYPHS[item.category] || '📦'}
-                          </span>
+                          <img
+                            src={assetSrc}
+                            alt={item.name}
+                            className="h-6 w-6 rounded object-contain bg-zinc-900/90 p-0.5 border border-zinc-800"
+                            style={{ imageRendering: 'pixelated' }}
+                          />
                           <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 border border-zinc-800">
                             ×{item.quantity.toLocaleString()}
                           </span>
@@ -2267,22 +2761,31 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 {selectedItem && (
                   <div className="rounded-xl border border-zinc-800 bg-zinc-950/95 p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                          <span>{ITEM_GLYPHS[selectedItem.category] || '📦'}</span>
-                          <span>{selectedItem.name}</span>
-                          <span className="text-[10px] text-zinc-500">({selectedItem.itemId})</span>
-                        </div>
-                        <div className="text-[11px] text-zinc-400">
-                          Qty:{' '}
-                          <span className="text-zinc-200 font-semibold">
-                            {selectedItem.quantity.toLocaleString()}
-                          </span>{' '}
-                          · Unit: <span className="text-amber-300">{selectedItem.unitValue}c</span>{' '}
-                          · Net 97%:{' '}
-                          <span className="text-emerald-300 font-semibold">
-                            {selectedItem.netAfterFee.toLocaleString()}c
-                          </span>
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={resolveMcityAssetUrl(selectedItem.itemId, selectedItem.category)}
+                          alt={selectedItem.name}
+                          className="h-9 w-9 rounded-lg border border-emerald-500/40 bg-zinc-900 p-1 object-contain"
+                          style={{ imageRendering: 'pixelated' }}
+                        />
+                        <div>
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <span>{selectedItem.name}</span>
+                            <span className="text-[10px] text-zinc-500">
+                              ({selectedItem.itemId})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            Qty:{' '}
+                            <span className="text-zinc-200 font-semibold">
+                              {selectedItem.quantity.toLocaleString()}
+                            </span>{' '}
+                            · Unit: <span className="text-amber-300">{selectedItem.unitValue}c</span>{' '}
+                            · Net 97%:{' '}
+                            <span className="text-emerald-300 font-semibold">
+                              {selectedItem.netAfterFee.toLocaleString()}c
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -2541,7 +3044,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-3 py-2">
                   <div>
                     <div className="font-bold text-cyan-300 uppercase">
-                      APEX OMNImd BUILDER NEST (SYNCED WITH POPUP .MDs &amp; 24/7 BRAIN)
+                      APEX OMNImd BUILDER NEST (SYNCED WITH 24/7 BRAIN)
                     </div>
                     <div className="text-[10px] text-zinc-400">
                       SOUL.md: <span className="text-emerald-300 font-bold">{soulCharLen} chars</span>{' '}
@@ -2557,6 +3060,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                           {
                             serverCronEnabled,
                             hostedGoal: standingHostedGoal,
+                            selectedFocusSkills: highlightedSkills,
+                            skillSchedule,
                             soulMd: mdBundle.soulMd,
                             userMd: mdBundle.userMd,
                             memoryMd: mdBundle.memoryMd,
@@ -2766,7 +3271,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         </div>
       </section>
 
-      {/* FLOATING FOLLOW-ME IN-GAME AGENT WINDOW (Chat + Agent Details + .MDs) */}
+      {/* FLOATING FOLLOW-ME IN-GAME AGENT WINDOW */}
       {isFloatingPopup && (
         <div
           style={{
@@ -2786,7 +3291,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
               <span>🛰️ {agent.name}</span>
               <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] text-emerald-200 border border-emerald-400/40">
-                {serverCronEnabled ? '☁️ 24/7 ON' : 'LOCAL'}
+                {skillSchedule?.enabled
+                  ? `STAGE ${(skillSchedule.currentStageIndex || 0) + 1}/${skillSchedule.stages?.length || 1}`
+                  : '☁️ 24/7'}
               </span>
               <span className="rounded bg-zinc-900 px-2 py-0.5 text-[10px] text-cyan-300 border border-zinc-700">
                 {spaceName}
@@ -2798,7 +3305,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               )}
             </button>
           ) : (
-            <div className="w-[94vw] sm:w-[445px] rounded-2xl border-2 border-emerald-500/55 bg-[#06080f]/95 shadow-[0_12px_55px_rgba(0,0,0,0.88),0_0_35px_rgba(16,185,129,0.22)] backdrop-blur-xl overflow-hidden">
+            <div className="w-[94vw] sm:w-[460px] rounded-2xl border-2 border-emerald-500/55 bg-[#06080f]/95 shadow-[0_12px_55px_rgba(0,0,0,0.88),0_0_35px_rgba(16,185,129,0.22)] backdrop-blur-xl overflow-hidden">
               {renderInGameAgentWindow()}
             </div>
           )}

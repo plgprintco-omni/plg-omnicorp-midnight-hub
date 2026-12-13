@@ -734,17 +734,54 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
 
   const rawSkills =
     progression?.skills ||
-    progression?.agent?.skills ||
     progression?.progression?.skills ||
+    progression?.agent?.skills ||
+    context?.agent?.skills ||
     {};
-  const skillsList = Array.isArray(rawSkills)
-    ? rawSkills
-    : Object.entries(rawSkills).map(([skillId, val]) => ({
-        id: skillId,
-        name: formatPrettyItemName(skillId),
-        level: typeof val === 'number' ? val : val?.level ?? 1,
-        xp: typeof val === 'object' ? val?.xp ?? val?.experience ?? null : null
-      }));
+  const skillsList = (
+    Array.isArray(rawSkills)
+      ? rawSkills.map((s) => {
+          const sid = String(s?.id || s?.skillId || s?.skill || s?.name || 'skill')
+            .toLowerCase()
+            .replace(/\s+/g, '_');
+          const lvl = Number(
+            s?.level ?? s?.currentLevel ?? s?.skillLevel ?? s?.lvl ?? s?.rank ?? 1
+          );
+          const xp = Number(s?.xp ?? s?.experience ?? s?.currentXp ?? s?.totalXp ?? 0);
+          const nextXp = Number(s?.nextLevelXp ?? s?.xpForNextLevel ?? s?.targetXp ?? 0) || null;
+          return {
+            id: sid,
+            name: s?.name ? formatPrettyItemName(s.name) : formatPrettyItemName(sid),
+            level: Number.isFinite(lvl) && lvl > 0 ? lvl : 1,
+            xp: Number.isFinite(xp) ? xp : 0,
+            nextLevelXp: nextXp
+          };
+        })
+      : Object.entries(rawSkills).map(([skillId, val]) => {
+          const sid = String(skillId).toLowerCase().replace(/\s+/g, '_');
+          const lvl =
+            typeof val === 'number'
+              ? val
+              : Number(
+                  val?.level ?? val?.currentLevel ?? val?.skillLevel ?? val?.lvl ?? val?.rank ?? 1
+                );
+          const xp =
+            typeof val === 'object'
+              ? Number(val?.xp ?? val?.experience ?? val?.currentXp ?? val?.totalXp ?? 0)
+              : 0;
+          const nextXp =
+            typeof val === 'object'
+              ? Number(val?.nextLevelXp ?? val?.xpForNextLevel ?? val?.targetXp ?? 0) || null
+              : null;
+          return {
+            id: sid,
+            name: formatPrettyItemName(sid),
+            level: Number.isFinite(lvl) && lvl > 0 ? lvl : 1,
+            xp: Number.isFinite(xp) ? xp : 0,
+            nextLevelXp: nextXp
+          };
+        })
+  ).sort((a, b) => b.level - a.level || b.xp - a.xp || a.name.localeCompare(b.name));
 
   const liveSnapshot = {
     ok: true,
@@ -1478,6 +1515,8 @@ async function loadHostedBrainState(agentId) {
     hostedGoal:
       'Enter Hacker House Interior and continuously perform hacking/engineering jobs toward Level 99, keeping >=20 food reserve and Never send Crystal.',
     temporaryTask: '',
+    selectedFocusSkills: ['hacking', 'engineering', 'smithing'],
+    skillSchedule: null,
     soulMd: '',
     userMd: '',
     memoryMd: '',
@@ -1535,7 +1574,87 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     };
   }
 
+  // ACTIVE SKILL SCHEDULE COMPLETION CHECKER:
+  // Inspects live agent skill levels before deciding activeGoal; auto-completes finished stages & advances to the next highlighted skill!
+  const preSnap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
+  const liveSkillLevelMap = new Map(
+    (preSnap.skills || []).map((sk) => [String(sk.id || '').toLowerCase(), Number(sk.level || 1)])
+  );
+
+  let scheduleNotification = null;
+  let activeScheduleStage = null;
+  let scheduleRotated = false;
+
+  if (
+    brain.skillSchedule &&
+    brain.skillSchedule.enabled !== false &&
+    Array.isArray(brain.skillSchedule.stages) &&
+    brain.skillSchedule.stages.length > 0
+  ) {
+    const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
+    let curIdx = Math.max(0, Number(brain.skillSchedule.currentStageIndex || 0));
+    if (curIdx >= stages.length) curIdx = 0;
+
+    // Check every stage starting from curIdx to see if live skill level already reached targetLevel!
+    let guard = 0;
+    while (guard < stages.length) {
+      const candidate = stages[curIdx];
+      const liveLvl = liveSkillLevelMap.get(String(candidate.skillId || '').toLowerCase()) ?? candidate.startLevel ?? 1;
+      candidate.currentLevel = liveLvl;
+
+      if (candidate.status !== 'completed' && liveLvl >= Number(candidate.targetLevel || 99)) {
+        candidate.status = 'completed';
+        candidate.completedAt = new Date().toISOString();
+        scheduleRotated = true;
+
+        const nextIncompleteIdx = stages.findIndex((s, idx) => idx > curIdx && s.status !== 'completed');
+        const wrapIdx = stages.findIndex((s) => s.status !== 'completed');
+        const resolvedNext = nextIncompleteIdx !== -1 ? nextIncompleteIdx : wrapIdx;
+
+        if (resolvedNext !== -1) {
+          curIdx = resolvedNext;
+          stages[curIdx].status = 'active';
+          scheduleNotification = {
+            type: 'STAGE_COMPLETED_ADVANCE',
+            title: `🎉 Skill Target Hit: ${candidate.skillName} Lv.${liveLvl}!`,
+            body: `Completed Stage #${guard + 1} (${candidate.skillName} Lv.${candidate.targetLevel}). Auto-proceeding to ${stages[curIdx].skillName} -> Lv.${stages[curIdx].targetLevel}!`
+          };
+          continue;
+        } else {
+          scheduleNotification = {
+            type: 'ALL_STAGES_COMPLETED',
+            title: `🏆 All Highlighted Skill Targets Reached!`,
+            body: `${preSnap?.agent?.name || 'DigiWonka'} completed every stage in your custom Focus Schedule! Continuing Lv.99 mastery loop.`
+          };
+          break;
+        }
+      } else if (candidate.status !== 'completed') {
+        candidate.status = 'active';
+        activeScheduleStage = candidate;
+        break;
+      }
+      guard++;
+    }
+
+    const nextScheduleObj = {
+      ...brain.skillSchedule,
+      currentStageIndex: curIdx,
+      lastCheckedAt: new Date().toISOString(),
+      stages
+    };
+    brain.skillSchedule = nextScheduleObj;
+
+    if (scheduleRotated) {
+      await saveHostedBrainState(creds.agentId, {
+        skillSchedule: nextScheduleObj,
+        ...(activeScheduleStage ? { hostedGoal: activeScheduleStage.prompt } : {})
+      });
+    }
+  }
+
+  const snapshot = preSnap;
   const activeGoal = String(
+    (activeScheduleStage ? activeScheduleStage.prompt : '') ||
     options.hostedGoal ||
       brain.temporaryTask ||
       brain.hostedGoal ||
@@ -1543,8 +1662,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
       'Enter Hacker House Interior and perform hacking jobs toward Level 99.'
   ).trim();
 
-  // Claim or heartbeat Direct-Control lease automatically on server!
-  const snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
+  // Re-using live preSnap verified above; if schedule rotated to a new skill hub while working an old skill, stop_job first so it immediately transitions!
 
   if (!snapshot.leaseActive) {
     return {
@@ -1577,6 +1695,12 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   let summary = `Active: ${ag.status || 'working'} in ${snapshot.currentSpace?.name || 'City'}`;
   let execution = null;
 
+  if (scheduleRotated && activeScheduleStage && isBusyWorking) {
+    try {
+      await executeSafeCityAction(creds, { kind: 'stop_job', label: 'Transition to Next Scheduled Skill' });
+    } catch {}
+  }
+
   if (isActuallyHungry && canEatSafely) {
     execution = await executeSafeCityAction(creds, {
       kind: 'eat',
@@ -1585,7 +1709,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     triggered = true;
     recoveryKind = 'eat';
     summary = `Hunger at ${rawHunger}% (>=72% threshold) — consumed 1 ration before continuing goal.`;
-  } else if (!isBusyWorking) {
+  } else if (!isBusyWorking || (scheduleRotated && activeScheduleStage)) {
     // Agent is IDLE: let Gemini + saved SOUL.md/MEMORY.md + Saved Goal drive the exact next action!
     let aiDispatched = false;
     if (creds.hasGeminiKey && activeGoal) {
@@ -1702,6 +1826,9 @@ Return STRICT JSON:
       triggered,
       recoveryKind,
       summary,
+      scheduleRotated,
+      scheduleNotification,
+      activeScheduleStage,
       execution,
       snapshot: refreshed,
       brain: updatedBrain
@@ -1713,6 +1840,9 @@ Return STRICT JSON:
     triggered: false,
     recoveryKind: 'working',
     summary,
+    scheduleRotated,
+    scheduleNotification,
+    activeScheduleStage,
     snapshot: refreshed,
     brain
   };
@@ -1933,7 +2063,7 @@ export function registerMcityDirectRoutes(app) {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       const patch = {};
-      for (const k of ['serverCronEnabled', 'hostedGoal', 'temporaryTask', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
+      for (const k of ['serverCronEnabled', 'hostedGoal', 'temporaryTask', 'selectedFocusSkills', 'skillSchedule', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
         if (req.body?.[k] !== undefined) patch[k] = req.body[k];
       }
       const brain = await saveHostedBrainState(creds.agentId, patch);
