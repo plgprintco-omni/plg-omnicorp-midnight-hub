@@ -1,5 +1,6 @@
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { verifyStrictAdmin, readEncryptedTenantVault, verifySignedTempestWebhook, assertStrictTradeBounds, assertSafeGeneratedMarkdownText } from './omniSecurityCore.js';
-import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan } from './mcityDirectBridge.js';
+import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -943,6 +944,26 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
     } catch (err) {
       console.error('[OMNI Cloud Function Error]', err);
       return res.status(err.status || 500).json({ ok: false, error: err.message || 'Internal Server Error', details: err.payload || null });
+    }
+  }
+);
+// =============================================================================
+// 24/7 REMOTE HOSTED AGENT CLOUD SCHEDULER CRON (Runs every 2 mins when browser is closed!)
+// =============================================================================
+export const omniHostedAgentCron = onSchedule(
+  {
+    schedule: 'every 2 minutes',
+    timeZone: 'America/New_York',
+    region: 'us-central1',
+    memory: '256MiB',
+    timeoutSeconds: 60
+  },
+  async () => {
+    try {
+      const res = await runServerSideHostedCronTick();
+      console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
+    } catch (err) {
+      console.error('[omniHostedAgentCron] error:', err?.message || err);
     }
   }
 );

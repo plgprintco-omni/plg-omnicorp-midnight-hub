@@ -1438,6 +1438,293 @@ function sanitizeMissionPlan(rawSteps) {
   return safeSteps;
 }
 
+
+// =============================================================================
+// 24/7 SERVER-SIDE HOSTED BRAIN & CLOUD SCHEDULER CRON ENGINE
+// Runs DigiWonka autonomously every 2 minutes even when all browsers are closed!
+// =============================================================================
+function evaluateMcityHungerNeed(snapshot, reserveFoodMin = 20) {
+  const rawNeeds = snapshot?.needs || {};
+  const hObj = rawNeeds.hunger;
+  const rawHunger = Number(
+    typeof hObj === 'object' ? (hObj?.value ?? hObj?.current ?? 0) : (hObj ?? 0)
+  );
+  const rawSatiety =
+    rawNeeds.satiety !== undefined
+      ? Number(typeof rawNeeds.satiety === 'object' ? rawNeeds.satiety?.value : rawNeeds.satiety)
+      : null;
+
+  // In Midnight City, hunger: 0 = completely full (0% hungry); eat ONLY when hunger >= 72 OR satiety <= 25!
+  const isActuallyHungry =
+    (Number.isFinite(rawHunger) && rawHunger >= 72) ||
+    (rawSatiety !== null && Number.isFinite(rawSatiety) && rawSatiety <= 25);
+
+  const totalConsumables = (snapshot?.inventory || [])
+    .filter((i) => i.isConsumableNow && i.quantity > 0)
+    .reduce((acc, i) => acc + i.quantity, 0);
+
+  const canEatSafely =
+    totalConsumables > reserveFoodMin || (totalConsumables > 0 && rawHunger >= 90);
+
+  return { isActuallyHungry, rawHunger, totalConsumables, canEatSafely };
+}
+
+async function loadHostedBrainState(agentId) {
+  const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
+  const defaults = {
+    agentId: cleanId,
+    serverCronEnabled: true,
+    hostedGoal:
+      'Enter Hacker House Interior and continuously perform hacking/engineering jobs toward Level 99, keeping >=20 food reserve and Never send Crystal.',
+    temporaryTask: '',
+    soulMd: '',
+    userMd: '',
+    memoryMd: '',
+    roadmapMd: '',
+    recentCronLogs: [],
+    lastCronTickAt: null,
+    lastCronSummary: '24/7 Cloud Cron Armed'
+  };
+  try {
+    const db = getDb();
+    const snap = await db.collection('omniAgentHostedBrain').doc(cleanId).get();
+    if (snap.exists) {
+      return { ...defaults, ...(snap.data() || {}) };
+    }
+  } catch {}
+  return defaults;
+}
+
+async function saveHostedBrainState(agentId, patch = {}) {
+  const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
+  const existing = await loadHostedBrainState(cleanId);
+  for (const [k, label] of [
+    ['soulMd', 'SOUL.md'],
+    ['userMd', 'USER.md'],
+    ['memoryMd', 'MEMORY.md'],
+    ['roadmapMd', 'GAMEPLAY_ROADMAP.md']
+  ]) {
+    if (typeof patch[k] === 'string' && patch[k].trim()) {
+      assertSafeGeneratedMarkdownText(label, patch[k]);
+    }
+  }
+  const merged = {
+    ...existing,
+    ...patch,
+    agentId: cleanId,
+    updatedAt: new Date().toISOString()
+  };
+  try {
+    const db = getDb();
+    await db.collection('omniAgentHostedBrain').doc(cleanId).set(merged, { merge: true });
+  } catch {}
+  return merged;
+}
+
+export async function executeAutonomousHostedStep(creds, options = {}) {
+  const brain = await loadHostedBrainState(creds.agentId);
+  const directives = await loadStandingDirectives(creds);
+
+  if (options.isScheduledCron && brain.serverCronEnabled === false) {
+    return {
+      ok: true,
+      triggered: false,
+      reason: '24/7 Server Cron is paused by operator toggle.',
+      brain
+    };
+  }
+
+  const activeGoal = String(
+    options.hostedGoal ||
+      brain.temporaryTask ||
+      brain.hostedGoal ||
+      directives.customRules ||
+      'Enter Hacker House Interior and perform hacking jobs toward Level 99.'
+  ).trim();
+
+  // Claim or heartbeat Direct-Control lease automatically on server!
+  const snapshot = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
+
+  if (!snapshot.leaseActive) {
+    return {
+      ok: true,
+      triggered: false,
+      reason: snapshot.leaseNotice || 'Lease currently held by in-game Midnight City Hosted AI.',
+      snapshot,
+      brain
+    };
+  }
+
+  const ag = snapshot.agent || {};
+  const status = String(ag.status || '').toLowerCase();
+  const isBusyWorking = Boolean(
+    ag.isPerformingJob ||
+      snapshot.activeWork ||
+      status === 'working' ||
+      status === 'moving' ||
+      status === 'traveling' ||
+      status === 'crafting'
+  );
+
+  const { isActuallyHungry, rawHunger, canEatSafely } = evaluateMcityHungerNeed(
+    snapshot,
+    Number(directives.reserveFoodMin ?? 20)
+  );
+
+  let triggered = false;
+  let recoveryKind = 'none';
+  let summary = `Active: ${ag.status || 'working'} in ${snapshot.currentSpace?.name || 'City'}`;
+  let execution = null;
+
+  if (isActuallyHungry && canEatSafely) {
+    execution = await executeSafeCityAction(creds, {
+      kind: 'eat',
+      label: 'Hosted Brain Auto-Eat Ration'
+    });
+    triggered = true;
+    recoveryKind = 'eat';
+    summary = `Hunger at ${rawHunger}% (>=72% threshold) — consumed 1 ration before continuing goal.`;
+  } else if (!isBusyWorking) {
+    // Agent is IDLE: let Gemini + saved SOUL.md/MEMORY.md + Saved Goal drive the exact next action!
+    let aiDispatched = false;
+    if (creds.hasGeminiKey && activeGoal) {
+      try {
+        const areasPreview = (snapshot.areas || [])
+          .slice(0, 15)
+          .map((a) => `${a.id || a.areaId} (${a.name || a.kind || 'area'})`)
+          .join('; ');
+        const recipesPreview = (snapshot.recipes || [])
+          .slice(0, 18)
+          .map((r) => `${r.recipeId} -> ${r.outputItemId} (canCraft:${r.canCraftNow})`)
+          .join('; ');
+        const bagTop = (snapshot.inventory || [])
+          .slice(0, 20)
+          .map((i) => `${i.itemId} x${i.quantity}`)
+          .join(', ');
+        const soulSnippet = String(brain.soulMd || '').slice(0, 1200);
+        const memSnippet = String(brain.memoryMd || '').slice(0, 800);
+
+        const sys = `You are Midnight City's 24/7 Hosted Agent Coordinator running "${ag.name || 'DigiWonka'}" (${creds.agentId}).
+The agent is currently IDLE and needs its NEXT SINGLE atomic world action toward the Active Goal (falling back to Saved Goal if any temporary task cannot run).
+- Honor the agent's SOUL.md & MEMORY.md directives below.
+- Pick ONE valid action: perform_job, enter_building, exit_building, travel_to_district, move_to, craft, offer_trade, or engage.
+- If outdoors in Central with no job station, enter_building (e.g. buildingId: "hacker-house") or travel_to_district to reach the right station!
+- HARD INVARIANT: Never send Crystal (no crystal_transfer, no giveItemId: "crystal"). Positive integers only.
+
+SOUL.MD DIRECTIVE:
+${soulSnippet || 'Founder operative of PLG OMNIcorp. Focus: Hacking & Engineering in hacker-house-interior. Never send Crystal.'}
+
+MEMORY.MD SNAPSHOT:
+${memSnippet || 'Protect >=20 food reserve and Bridge Vault items.'}
+
+LIVE TELEMETRY:
+- Current Space: ${JSON.stringify(snapshot.currentSpace || {})}
+- Navigation Options: ${JSON.stringify(snapshot.navigationOptions || {}).slice(0, 700)}
+- Areas: ${areasPreview || 'none'}
+- Craftable Recipes: ${recipesPreview || 'none'}
+- Pockets: ${bagTop}
+
+Return STRICT JSON:
+{
+  "thought": "Crisp 1-line in-game hosted status note",
+  "clearTemporaryTask": false,
+  "action": { "kind": "..." }
+}`;
+
+        const gen = await generateWithSmartKeyAndModelFallback(
+          creds,
+          `ACTIVE GOAL: ${activeGoal}`,
+          sys
+        );
+
+        if (gen.parsed?.action) {
+          execution = await executeSafeCityAction(creds, gen.parsed.action);
+          triggered = true;
+          aiDispatched = true;
+          recoveryKind = gen.parsed.action.kind;
+          summary = `[${gen.parsed.action.kind}] ${gen.parsed.thought || activeGoal}`;
+          if (gen.parsed.clearTemporaryTask && brain.temporaryTask) {
+            await saveHostedBrainState(creds.agentId, { temporaryTask: '' });
+          }
+        }
+      } catch {}
+    }
+
+    // Deterministic Zero-Idle Fallback if Gemini hit quota or action rejected
+    if (!aiDispatched) {
+      try {
+        execution = await executeSafeCityAction(creds, {
+          kind: 'perform_job',
+          label: `Start Work @ ${snapshot.currentSpace?.name || 'current space'}`
+        });
+        triggered = true;
+        recoveryKind = 'perform_job';
+        summary = `Started perform_job in ${snapshot.currentSpace?.name || 'City'} (Lease #${String(execution.sessionId || '').slice(0, 8)}).`;
+      } catch {
+        const targetBuilding = (directives.preferredHub || 'hacker-house').replace(/-interior$/, '');
+        const curSpaceId = String(snapshot.currentSpace?.id || ag.position?.spaceId || '');
+        const altAction =
+          curSpaceId.includes('interior') && curSpaceId !== directives.preferredHub
+            ? { kind: 'exit_building' }
+            : { kind: 'enter_building', buildingId: targetBuilding };
+        execution = await executeSafeCityAction(creds, altAction);
+        triggered = true;
+        recoveryKind = altAction.kind;
+        summary = `No job node on current tile — routed [${altAction.kind} -> ${targetBuilding}] toward work station.`;
+      }
+    }
+  }
+
+  const refreshed = triggered ? await fetchLiveAgentSnapshot(creds).catch(() => snapshot) : snapshot;
+  const nowIso = new Date().toISOString();
+
+  if (triggered || options.isScheduledCron) {
+    const nextLogs = [
+      {
+        at: nowIso,
+        source: options.isScheduledCron ? '24/7_CLOUD_CRON' : 'REMOTE_HUD',
+        kind: recoveryKind,
+        triggered,
+        summary
+      },
+      ...(Array.isArray(brain.recentCronLogs) ? brain.recentCronLogs : [])
+    ].slice(0, 25);
+
+    const updatedBrain = await saveHostedBrainState(creds.agentId, {
+      lastCronTickAt: nowIso,
+      lastCronSummary: summary,
+      recentCronLogs: nextLogs
+    });
+
+    return {
+      ok: true,
+      triggered,
+      recoveryKind,
+      summary,
+      execution,
+      snapshot: refreshed,
+      brain: updatedBrain
+    };
+  }
+
+  return {
+    ok: true,
+    triggered: false,
+    recoveryKind: 'working',
+    summary,
+    snapshot: refreshed,
+    brain
+  };
+}
+
+export async function runServerSideHostedCronTick() {
+  const creds = await resolveMcityCredentials({ headers: {} }, {});
+  if (!creds.hasApiToken) {
+    return { ok: false, skipped: true, reason: 'No server MCITY_API_KEY configured.' };
+  }
+  return executeAutonomousHostedStep(creds, { isScheduledCron: true });
+}
+
 export function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/release-session', async (req, res) => {
     try {
@@ -1608,155 +1895,42 @@ export function registerMcityDirectRoutes(app) {
   }
 
   // ZERO-IDLE AUTONOMOUS WATCHDOG & REMOTE HOSTED COORDINATOR TICK
+  // GET & POST 24/7 Server-Side Hosted Brain (.MDs + Saved Goal + Server Cron Toggle + Cloud Logs)
+  app.get('/api/mcity/hosted-brain', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const brain = await loadHostedBrainState(creds.agentId);
+      res.json({ ok: true, brain });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/hosted-brain', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const patch = {};
+      for (const k of ['serverCronEnabled', 'hostedGoal', 'temporaryTask', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
+        if (req.body?.[k] !== undefined) patch[k] = req.body[k];
+      }
+      const brain = await saveHostedBrainState(creds.agentId, patch);
+      res.json({ ok: true, brain });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error.message });
+    }
+  });
+
   app.post('/api/mcity/anti-idle-tick', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       if (!creds.hasApiToken) {
         return res.status(400).json({ ok: false, error: 'Missing MCITY_API_KEY' });
       }
-      const activeHostedGoal = String(req.body?.hostedGoal || '').trim();
-      const [snapshot, directives] = await Promise.all([
-        fetchLiveAgentSnapshot(creds),
-        loadStandingDirectives(creds)
-      ]);
-
-      if (!snapshot.leaseActive) {
-        return res.json({
-          ok: true,
-          triggered: false,
-          reason: 'Direct-control lease not currently held.',
-          snapshot
-        });
-      }
-
-      const ag = snapshot.agent || {};
-      const status = String(ag.status || '').toLowerCase();
-      const isWorking = Boolean(
-        ag.isPerformingJob ||
-          snapshot.activeWork ||
-          status === 'working' ||
-          status === 'moving' ||
-          status === 'traveling' ||
-          status === 'crafting'
-      );
-
-      const { isActuallyHungry, rawHunger, canEatSafely } = evaluateAgentHungerNeed(
-        snapshot,
-        Number(directives.reserveFoodMin ?? 20)
-      );
-
-      if (isActuallyHungry && canEatSafely) {
-        const eatOut = await executeSafeCityAction(creds, {
-          kind: 'eat',
-          label: 'Remote Hosted Coordinator Auto-Eat'
-        });
-        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
-        return res.json({
-          ok: true,
-          triggered: true,
-          recoveryKind: 'eat',
-          summary: `Hunger reached ${rawHunger}% — consumed ration before continuing goal.`,
-          execution: eatOut,
-          snapshot: refreshed
-        });
-      }
-
-      if (isWorking) {
-        return res.json({
-          ok: true,
-          triggered: false,
-          reason: `Agent actively executing (${ag.status || 'working'}).`,
-          snapshot
-        });
-      }
-
-      // If operator pinned a Remote Hosted Standing Goal AND Gemini is configured, let Gemini pick the exact next in-world move toward that goal!
-      if (activeHostedGoal && creds.hasGeminiKey) {
-        try {
-          const areasPreview = (snapshot.areas || [])
-            .slice(0, 15)
-            .map((a) => `${a.id || a.areaId} (${a.name || a.kind || 'area'})`)
-            .join('; ');
-          const recipesPreview = (snapshot.recipes || [])
-            .slice(0, 18)
-            .map((r) => `${r.recipeId} -> ${r.outputItemId} (canCraft:${r.canCraftNow})`)
-            .join('; ');
-          const bagTop = (snapshot.inventory || [])
-            .slice(0, 20)
-            .map((i) => `${i.itemId} x${i.quantity}`)
-            .join(', ');
-
-          const sys = `You are Midnight City's Remote Game-Hosted Agent Coordinator driving "${ag.name || 'DigiWonka'}" (${creds.agentId}).
-The agent is currently IDLE and needs its NEXT SINGLE atomic world action toward the operator's Active Hosted Goal.
-- Pick ONE valid action object (perform_job, enter_building, exit_building, travel_to_district, move_to, craft, offer_trade, or engage).
-- If standing outdoors in Central with no job station, enter_building (e.g. "hacker-house" or workshop) or travel_to_district toward the goal's station!
-- HARD INVARIANT: Never send Crystal (no crystal_transfer, no giveItemId: "crystal"). Positive integer quantities only.
-
-CURRENT SPACE: ${JSON.stringify(snapshot.currentSpace || {})}
-NAVIGATION OPTIONS: ${JSON.stringify(snapshot.navigationOptions || {}).slice(0, 700)}
-AREAS: ${areasPreview || 'none'}
-RECIPES: ${recipesPreview || 'none'}
-BAG: ${bagTop}
-
-Return STRICT JSON:
-{
-  "thought": "Short 1-line hosted-agent status note",
-  "action": { "kind": "..." }
-}`;
-
-          const gen = await generateWithSmartKeyAndModelFallback(
-            creds,
-            `ACTIVE HOSTED GOAL: ${activeHostedGoal}`,
-            sys
-          );
-          if (gen.parsed?.action) {
-            const execOut = await executeSafeCityAction(creds, gen.parsed.action);
-            const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
-            return res.json({
-              ok: true,
-              triggered: true,
-              recoveryKind: gen.parsed.action.kind,
-              summary: `🎯 Hosted Goal Tick [${gen.parsed.action.kind}]: ${gen.parsed.thought || activeHostedGoal}`,
-              execution: execOut,
-              snapshot: refreshed
-            });
-          }
-        } catch {}
-      }
-
-      // Default Zero-Idle Work / Hub Navigation Fallback
-      try {
-        const jobOut = await executeSafeCityAction(creds, {
-          kind: 'perform_job',
-          label: `Start Work @ ${snapshot.currentSpace?.name || 'current space'}`
-        });
-        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
-        return res.json({
-          ok: true,
-          triggered: true,
-          recoveryKind: 'perform_job',
-          summary: `Started perform_job in ${snapshot.currentSpace?.name || 'City'} (Lease #${String(jobOut.sessionId || '').slice(0, 8)}).`,
-          execution: jobOut,
-          snapshot: refreshed
-        });
-      } catch (jobErr) {
-        const targetBuilding = (directives.preferredHub || 'hacker-house').replace(/-interior$/, '');
-        const curSpaceId = String(snapshot.currentSpace?.id || ag.position?.spaceId || '');
-        const altAction =
-          curSpaceId.includes('interior') && curSpaceId !== directives.preferredHub
-            ? { kind: 'exit_building' }
-            : { kind: 'enter_building', buildingId: targetBuilding };
-        const navOut = await executeSafeCityAction(creds, altAction);
-        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
-        return res.json({
-          ok: true,
-          triggered: true,
-          recoveryKind: altAction.kind,
-          summary: `No job station in ${snapshot.currentSpace?.name || 'current tile'} — routed [${altAction.kind} -> ${targetBuilding}] to resume work.`,
-          execution: navOut,
-          snapshot: refreshed
-        });
-      }
+      const out = await executeAutonomousHostedStep(creds, {
+        isScheduledCron: false,
+        hostedGoal: req.body?.hostedGoal
+      });
+      res.json(out);
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
     }
