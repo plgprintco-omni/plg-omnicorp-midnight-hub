@@ -898,7 +898,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
       )}
 
       {omniWorkspaceTab === 'room_map' && (
-        <OmniRoomAndWorldDeck user={typeof user !== 'undefined' ? user : null} />
+        <OmniRoomAndWorldDeck user={typeof user !== 'undefined' ? user : null}  onOpenTempestDesk={() => setOmniWorkspaceTab('tempest_desk')} />
       )}
 
       {omniWorkspaceTab === 'sequencer_pacer' && (

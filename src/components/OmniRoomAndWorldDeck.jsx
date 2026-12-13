@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
+import TempestHolomapBuildingModal, { TempestHoloCrestMini } from './TempestHolomapBuildingModal';
 
 // Complete 18-District Midnight City Geographic World Atlas (0..100% normalized coordinates)
 const MCITY_WORLD_DISTRICTS = [
@@ -48,7 +49,8 @@ const MCITY_WORLD_TRANSIT_RAILS = [
   ['portside-forest', 'portside-mine']
 ];
 
-export default function OmniRoomAndWorldDeck({ user }) {
+export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
+  const [showTempestHoloModal, setShowTempestHoloModal] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(false);
   const [stepSize, setStepSize] = useState(5);
@@ -285,6 +287,13 @@ export default function OmniRoomAndWorldDeck({ user }) {
             </button>
           ))}
 
+          <button
+            type="button"
+            onClick={() => setShowTempestHoloModal(true)}
+            className="rounded-lg border border-cyan-300 bg-gradient-to-r from-cyan-500/30 via-violet-500/30 to-rose-500/30 px-2.5 py-1 text-[10px] font-black text-white shadow-[0_0_15px_rgba(34,211,238,0.4)] hover:brightness-125"
+          >
+            🏯 Tempest Holo-HQ
+          </button>
           <label className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/30 px-2.5 py-1 text-[10px] text-amber-200 cursor-pointer">
             <input
               type="checkbox"
@@ -430,6 +439,8 @@ export default function OmniRoomAndWorldDeck({ user }) {
                     );
                   })}
 
+                  <circle cx="585" cy="305" r="24" fill="#22d3ee" fillOpacity="0.14" stroke="#22d3ee" strokeDasharray="4 3" strokeWidth="2" />
+                  <circle cx="585" cy="305" r="34" fill="none" stroke="#f43f5e" strokeOpacity="0.45" strokeDasharray="8 5" strokeWidth="1.5" />
                   {/* Watermark Label */}
                   <text
                     x="24"
@@ -480,6 +491,27 @@ export default function OmniRoomAndWorldDeck({ user }) {
                 })}
               </div>
             )}
+
+            
+            {/* CLICKABLE HOLOGRAM TEMPEST FEDERATION HQ PIN (ALWAYS ACCESSIBLE ON HOLOMAP) */}
+            <button
+              type="button"
+              title="Open Demon Slayer x Spider-Verse Hologram Tempest Federation HQ"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setShowTempestHoloModal(true);
+              }}
+              style={{
+                left: backdropMode === 'world_focus' ? '58.5%' : `${Math.min(92, Math.max(8, (72 / spaceW) * 100))}%`,
+                top: backdropMode === 'world_focus' ? '46.5%' : `${Math.min(90, Math.max(10, (65 / spaceH) * 100))}%`
+              }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center group transition-transform duration-300 hover:scale-110"
+            >
+              <span className="rounded-md border-2 border-cyan-300 bg-gradient-to-r from-[#041024] via-[#12092b] to-[#24071c] px-2 py-0.5 text-[9px] font-black text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.85)] whitespace-nowrap">
+                🏯 TEMPEST HOLO-HQ ⚡
+              </span>
+              <TempestHoloCrestMini size={38} />
+            </button>
 
             {/* =================================================================== */}
             {/* LAYER 1 (FOREGROUND): 16-BIT PIXEL ROOM / LOCAL DISTRICT GRID        */}
@@ -934,6 +966,17 @@ export default function OmniRoomAndWorldDeck({ user }) {
           </div>
         </div>
       </div>
+      <TempestHolomapBuildingModal
+        open={showTempestHoloModal}
+        onClose={() => setShowTempestHoloModal(false)}
+        onOpenDispatchTab={onOpenTempestDesk}
+        onWalkToPlaza={async () => {
+          if (curSpaceId !== 'central') {
+            await dispatchRoomAction({ kind: 'travel_to_district', destination: 'central' }, 'Travel to Central for Tempest Holo-HQ');
+          }
+          await dispatchRoomAction({ kind: 'move_to', destination: { x: 72, y: 65 }, x: 72, y: 65 }, 'Walk to Tempest Federation Holo-HQ @ Partner Plaza (72, 65)');
+        }}
+      />
     </div>
   );
 }
