@@ -1904,8 +1904,10 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     if (goalLower.includes('farming') && !spaceLower.includes('farm')) {
       return {
         tone: 'amber',
-        badge: '🔄 ROUTING TO STAGE 1 (FARMING)',
-        detail: `Currently in ${spaceName} (${posX}, ${posY}) — transitioning to Rooftop Farms`
+        badge: isWorking ? '⚒️ STILL ON CURRENT JOB' : '⏸ WAITING FOR ACTION',
+        detail: `Live state: ${snapshot?.agent?.activity || 'Trade Crypto'} @ ${spaceName} (${posX}, ${posY}) — target Farming not yet entered`
+      };
+    } (${posX}, ${posY}) — transitioning to Rooftop Farms`
       };
     }
 

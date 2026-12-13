@@ -1367,8 +1367,22 @@ export async function executeSafeCityAction(creds, rawAction) {
   }
 
   const { label, stepReason, ...cleanFields } = rawAction;
+  const normalizedAction = { ...cleanFields };
+  if (
+    (normalizedAction.kind === 'travel_to_district' || normalizedAction.kind === 'move_to') &&
+    !normalizedAction.destination
+  ) {
+    normalizedAction.destination =
+      normalizedAction.districtId ||
+      normalizedAction.spaceId ||
+      normalizedAction.targetId ||
+      normalizedAction.to ||
+      (normalizedAction.x !== undefined && normalizedAction.y !== undefined
+        ? { x: Number(normalizedAction.x), y: Number(normalizedAction.y) }
+        : 'central');
+  }
   const actionPayload = {
-    ...cleanFields,
+    ...normalizedAction,
     agentId: creds.agentId
   };
 
