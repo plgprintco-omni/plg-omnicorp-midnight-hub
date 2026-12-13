@@ -1,3 +1,4 @@
+import { MCITY_DOCS_META, MCITY_DOCS_PAGES, retrieveRelevantMcityDocs } from './mcityDocsKnowledgeBase.js';
 import { GoogleGenAI } from '@google/genai';
 import admin from 'firebase-admin';
 import {
@@ -1634,7 +1635,7 @@ Return STRICT JSON:
         const gen = await generateWithSmartKeyAndModelFallback(
           creds,
           `ACTIVE GOAL: ${activeGoal}`,
-          sys
+          `${sys}\n\nOFFICIAL MIDNIGHT CITY DOCS REFERENCE:\n${retrieveRelevantMcityDocs(`${activeGoal} ${snapshot?.currentSpace?.id || ''}`, { maxSections: 4, maxChars: 4500 })}`
         );
 
         if (gen.parsed?.action) {
@@ -1752,6 +1753,28 @@ export function registerMcityDirectRoutes(app) {
         ok: false,
         error: formatLeaseClaimNotice(error, null, req.body?.agentId || DEFAULT_AGENT_ID)
       });
+    }
+  });
+
+  app.get('/api/mcity/docs-kb', async (req, res) => {
+    try {
+      const q = String(req.query?.q || '').trim();
+      const slug = String(req.query?.slug || '').trim();
+      if (slug) {
+        const page = MCITY_DOCS_PAGES.find((p) => p.slug === slug);
+        return res.json({ ok: Boolean(page), meta: MCITY_DOCS_META, page: page || null });
+      }
+      if (q) {
+        return res.json({
+          ok: true,
+          meta: MCITY_DOCS_META,
+          query: q,
+          matchedContext: retrieveRelevantMcityDocs(q, { maxSections: 8, maxChars: 9000 })
+        });
+      }
+      res.json({ ok: true, meta: MCITY_DOCS_META });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
     }
   });
 
@@ -1989,7 +2012,7 @@ Return STRICT JSON:
       const gen = await generateWithSmartKeyAndModelFallback(
         creds,
         `OVERALL GOAL: ${overallGoal}\nFAILED STEP: ${JSON.stringify(failedStep)}\nOBSERVER ERROR: ${errorMessage}`,
-        sys
+        `${sys}\n\nOFFICIAL MIDNIGHT CITY DOCS REFERENCE FOR RECOVERY:\n${retrieveRelevantMcityDocs(`${overallGoal} ${errorMessage} ${JSON.stringify(failedStep)}`, { maxSections: 5, maxChars: 6000 })}`
       );
 
       const recoverySteps = sanitizeMissionPlan(gen.parsed?.recoverySteps || []);
@@ -2343,7 +2366,7 @@ Return STRICT JSON:
       const gen = await generateWithSmartKeyAndModelFallback(
         creds,
         `LIVE THREAD TRANSCRIPT WITH ${peerName} (${peerAgentId}):\n${transcriptText || '(New thread)'}`,
-        sys
+        `${sys}\n\nOFFICIAL MIDNIGHT CITY DOCS & TRADE RULES:\n${retrieveRelevantMcityDocs(transcriptText || 'agent-to-agent trades crafting items', { maxSections: 4, maxChars: 5000 })}`
       );
 
       const missionPlan = sanitizeMissionPlan(gen.parsed?.missionPlan || []);
@@ -2437,7 +2460,7 @@ Return STRICT JSON:
       const gen = await generateWithSmartKeyAndModelFallback(
         creds,
         `Current draft context:\n${JSON.stringify(currentBundle).slice(0, 3500)}`,
-        sys
+        `${sys}\n\nOFFICIAL MIDNIGHT CITY DOCS & PROGRESSION RULES:\n${retrieveRelevantMcityDocs(`${customFocus} ${directives?.focusSkill || ''} skills crafting economy trades`, { maxSections: 5, maxChars: 6000 })}`
       );
 
       const out = gen.parsed || {};
@@ -2563,7 +2586,12 @@ Return STRICT JSON:
   "missionPlan": []
 }`;
 
-        const genResult = await generateWithSmartKeyAndModelFallback(creds, userPrompt, systemPrompt);
+        const docsContext = retrieveRelevantMcityDocs(
+          `${userPrompt} ${snapshot?.currentSpace?.id || ''} ${standingDirectives?.focusSkill || ''}`,
+          { maxSections: 6, maxChars: 7500 }
+        );
+        const enrichedSystemPrompt = `${systemPrompt}\n\nOFFICIAL MIDNIGHT CITY DOCS & TECH-TREE KNOWLEDGE BASE:\n${docsContext}`;
+        const genResult = await generateWithSmartKeyAndModelFallback(creds, userPrompt, enrichedSystemPrompt);
         activeModelUsed = genResult.usedModel;
         parsedPlan = genResult.parsed;
       } else {
