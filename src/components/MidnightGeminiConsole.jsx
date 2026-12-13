@@ -299,6 +299,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [autoRespondingThread, setAutoRespondingThread] = useState(false);
   const [chatTargetAgentId, setChatTargetAgentId] = useState('');
   const [chatText, setChatText] = useState('');
+  const [taskQtyInput, setTaskQtyInput] = useState(100);
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
 
@@ -439,7 +440,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       setSavingServerBrain(true);
       try {
         const headers = await getAuthHeaders();
-        const res = await fetch('/api/mcity/hosted-brain', {
+        await fetch('/api/mcity/hosted-brain', {
+        method: 'POST',
+        headers: await getAuthHeaders(),
+        body: JSON.stringify({ taskTargetQty: Number(taskQtyInput || 0), taskCompletedQty: 0 })
+      }).catch(() => {});
+      const res = await fetch('/api/mcity/hosted-brain', {
           method: 'POST',
           headers,
           body: JSON.stringify(patchObj)

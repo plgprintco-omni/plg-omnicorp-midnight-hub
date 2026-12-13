@@ -1,6 +1,6 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { verifyStrictAdmin, readEncryptedTenantVault, verifySignedTempestWebhook, assertStrictTradeBounds, assertSafeGeneratedMarkdownText } from './omniSecurityCore.js';
-import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook } from './mcityDirectBridge.js';
+import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -543,6 +543,60 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
 export const omniApi = onRequest(
   { region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
   async (req, res) => {
+  
+  // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
+  // Routes legacy Trade Hall Liquidator POSTs & Loyalty Desk scans through the Direct-Control Lease Bridge
+  // so raw API-key calls never bounce with Observer HTTP 403 or empty chat turns!
+  const _cleanPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
+  if (req.method === 'POST' && (/^\/api\/(mcity\/)?(trade-offers|trades|liquidate|post-listing)$/i.test(_cleanPath))) {
+    try {
+      const b = req.body || {};
+      const creds = await resolveMcityCredentials(req, b);
+      const giveItemId = String(b.giveItemId || b.offerItemId || b.itemId || b.item || '').trim().toLowerCase();
+      const giveQuantity = Math.max(1, Math.round(Number(b.giveQuantity ?? b.offerQuantity ?? b.quantity ?? b.qty ?? 1)));
+      const wantItemId = String(b.wantItemId || b.requestItemId || 'crystal').trim().toLowerCase();
+      const wantQuantity = Math.max(1, Math.round(Number(b.wantQuantity ?? b.priceCrystals ?? b.totalCrystals ?? b.price ?? b.ask ?? 1)));
+      const takerAgentId = String(b.takerAgentId || b.counterpartyAgentId || '').trim();
+      const repeatCount = Math.max(1, Math.min(5, Math.round(Number(b.repeatCount ?? b.times ?? 1))));
+
+      const executions = [];
+      for (let r = 0; r < repeatCount; r++) {
+        const execOut = await executeSafeCityAction(creds, {
+          kind: 'offer_trade',
+          giveItemId,
+          giveQuantity,
+          wantItemId,
+          wantQuantity,
+          ...(takerAgentId ? { takerAgentId } : {}),
+          label: `Trade Hall Listing: ${giveQuantity}x ${giveItemId} -> ${wantQuantity}x ${wantItemId}`
+        });
+        executions.push(execOut);
+      }
+      const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
+      res.status(200).json({ ok: true, postedCount: executions.length, execution: executions[0], executions, snapshot });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (/^\/api\/(loyalty|agent-comms|mcity\/chats|mcity\/assess-loyalty)/i.test(_cleanPath)) {
+    try {
+      const creds = await resolveMcityCredentials(req, req.method === 'POST' ? (req.body || {}) : (req.query || {}));
+      const report = await runLiveMcityLoyaltyScan(creds);
+      res.status(200).json({
+        ok: true,
+        ...report,
+        agents: report.rankings || [],
+        leaderboard: report.rankings || [],
+        loyalCount: (report.rankings || []).filter((r) => r.isAgentsChoiceMember || r.loyaltyScore >= 75).length
+      });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message });
+    }
+    return;
+  }
+
   // TOP_LEVEL_TEMPEST_WEBHOOK_INTERCEPT
   const _hookPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (_hookPath === '/api/tempest/webhook' || _hookPath.endsWith('/tempest/webhook')) {

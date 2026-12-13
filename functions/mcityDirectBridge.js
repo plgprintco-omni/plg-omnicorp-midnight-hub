@@ -1272,6 +1272,28 @@ export async function runLiveMcityLoyaltyScan(creds) {
 
   const threads = Array.isArray(threadsPayload?.threads) ? threadsPayload.threads : [];
   const messagesByThread = new Map();
+  // FALLBACK_69H_LOYALTY_MERGE: Load all non-expired (<69h) threads from omniEphemeralConvos69h so Loyalty Grader NEVER returns empty when convos exist!
+  try {
+    await purgeExpired69hConvos();
+    const db69 = getDb();
+    const cachedSnap = await db69.collection(EPHEMERAL_CONVO_COLLECTION).limit(60).get();
+    cachedSnap.forEach((doc) => {
+      const d = doc.data() || {};
+      if (Number(d.expiresAtMs || 0) > Date.now() && Array.isArray(d.messages) && d.messages.length > 0) {
+        const tid = d.threadId || doc.id;
+        if (!threads.some((t) => t.threadId === tid)) {
+          threads.push({
+            threadId: tid,
+            counterpartAgentId: d.peerAgentId || tid,
+            counterpartName: d.peerName || d.peerAgentId || 'City Operative',
+            status: 'cached_69h',
+            turnCount: d.messages.length
+          });
+        }
+        messagesByThread.set(tid, d.messages);
+      }
+    });
+  } catch {}
   await Promise.all(
     threads.slice(0, 22).map(async (t) => {
       try {
@@ -1874,7 +1896,29 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
   const candidates = buildActionCandidatePayloads(creds.agentId, rawAction, preState);
   let submitResult = null;
   try {
-    submitResult = await postActionWithAdaptiveSchema(creds.observerUrl, leaseToken, candidates);
+    try {
+      submitResult = await postActionWithAdaptiveSchema(creds.observerUrl, leaseToken, candidates);
+    } catch (firstSubmitErr) {
+      // RETRY_ON_OBSERVER_403_LEASE: If cached session lease expired or was rotated (HTTP 401 / 403),
+      // evict cached token, claim a brand-new Direct-Control lease, and retry immediately!
+      if (firstSubmitErr?.status === 401 || firstSubmitErr?.status === 403 || /403|401|forbidden|lease|session/i.test(String(firstSubmitErr?.message || ''))) {
+        activeLeaseCache.delete(creds.agentId);
+        const freshLease = await ensureActiveObserverSession(creds, { forceFresh: true });
+        if (!freshLease?.token) {
+          const leaseErr = new Error(
+            freshLease?.notice ||
+              'Midnight City Observer HTTP 403: Could not acquire Direct-Control lease (pause in-game Hosted AI in Midnight City if enabled).'
+          );
+          leaseErr.status = 409;
+          throw leaseErr;
+        }
+        leaseToken = freshLease.token;
+        sessionId = freshLease.sessionId || sessionId;
+        submitResult = await postActionWithAdaptiveSchema(creds.observerUrl, leaseToken, candidates);
+      } else {
+        throw firstSubmitErr;
+      }
+    }
   } catch (err) {
     if ([401, 404].includes(err?.status)) {
       leaseRes = await ensureActiveObserverSession(creds, { forceFresh: true });
@@ -2993,6 +3037,21 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
     }
   }
 
+  const bagMapEarly = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+  const rawEelsHeld = bagMapEarly.get('river_eel') || 0;
+  const rawFishHeld = bagMapEarly.get('fish') || 0;
+  // If we have < 6 river_eel in bag while training Cooking, stay at canal_eddy catching fish + river_eel (and cooking cook_fish right on the spot!)
+  // until we hold >= 6 river_eel — THEN walk across to Central Workshops (10,37) to batch-craft 6+ refine_river_eel_stock in one trip!
+  if (targetSkillId === 'cooking' && rawEelsHeld < 6 && rawFishHeld === 0) {
+    const fishNow = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
+    if (fishNow) {
+      return {
+        ...fishNow,
+        label: 'Batch-Catch Cooking Supply (' + rawEelsHeld + '/6 river_eel banked) -> ' + fishNow.label
+      };
+    }
+  }
+
   if (wsCoords && wsDist > 12) {
     return {
       kind: 'move_to',
@@ -3030,6 +3089,136 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
   }
 
   return null;
+}
+
+
+// =============================================================================
+// CUSTOMIZABLE PER-ITEM / PER-ACTION REPEAT SEQUENCER (1x .. 5000x)
+// Executes any customized item/action N exact times without overlapping activeAction!
+// =============================================================================
+export async function runQueuedRepeatJobStep(creds, preSnap = null) {
+  // PRIORITY #0.5: Execute operator-customized Per-Item / Per-Action Repeat Queue (`× Times`)
+  try {
+    const repeatOut = await runQueuedRepeatJobStep(creds);
+    if (repeatOut?.triggered || repeatOut?.waiting) {
+      const brainNow = await loadHostedBrainState(creds.agentId);
+      return {
+        ok: true,
+        triggered: Boolean(repeatOut.triggered),
+        recoveryKind: 'custom_repeat_job',
+        summary: repeatOut.summary,
+        repeatJob: repeatOut.job,
+        snapshot: repeatOut.snapshot || (await fetchLiveAgentSnapshot(creds)),
+        brain: brainNow
+      };
+    }
+  } catch {}
+
+  const brain = await loadHostedBrainState(creds.agentId);
+  const job = brain.queuedRepeatJob;
+  if (!job || job.status !== 'active' || Number(job.targetRuns || 0) <= 0) {
+    return { active: false };
+  }
+
+  const targetRuns = Math.max(1, Math.min(5000, Math.round(Number(job.targetRuns))));
+  let completedRuns = Math.max(0, Math.round(Number(job.completedRuns || 0)));
+  if (completedRuns >= targetRuns) {
+    const doneJob = { ...job, status: 'completed', completedRuns: targetRuns, completedAt: new Date().toISOString() };
+    await saveHostedBrainState(creds.agentId, { queuedRepeatJob: doneJob });
+    return { active: false, justCompleted: true, job: doneJob };
+  }
+
+  const snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
+  if (!snapshot.leaseActive) {
+    return { active: true, waiting: true, summary: 'Waiting for Direct-Control lease to run custom repeat task.', job };
+  }
+
+  const ag = snapshot.agent || {};
+  const status = String(ag.status || '').toLowerCase();
+  if (ag.activeAction || status === 'moving' || status === 'traveling' || status === 'crafting' || status === 'gathering') {
+    return {
+      active: true,
+      waiting: true,
+      summary: `⏳ Custom Repeat [${completedRuns}/${targetRuns}x ${job.label || job.action?.kind}]: in-flight tick running, waiting cleanly...`,
+      job,
+      snapshot
+    };
+  }
+
+  const remaining = Math.max(1, targetRuns - completedRuns);
+  const baseAction = { ...(job.action || {}) };
+  const kind = String(baseAction.kind || '').toLowerCase();
+  let stepIncrement = 1;
+
+  if (kind === 'craft') {
+    // Cap this step's batch size to min(remaining, 25, affordable batches if listed)
+    const recSlug = String(baseAction.recipeId || baseAction.itemId || '').trim();
+    const liveRec = (snapshot.recipes || []).find(
+      (r) => r.recipeId === recSlug || r.outputItemId === recSlug || String(r.recipeId || '').includes(recSlug)
+    );
+    const maxNow = liveRec?.craftableBatches ? Math.max(1, Number(liveRec.craftableBatches)) : 25;
+    stepIncrement = Math.max(1, Math.min(remaining, 25, maxNow));
+    baseAction.recipeId = liveRec?.recipeId || recSlug;
+    baseAction.batches = stepIncrement;
+    baseAction.quantity = stepIncrement;
+  } else if (kind === 'gather' && !baseAction.nodeId) {
+    // Automatically pin nearest free walkable node for the requested gather sourceId or skill!
+    const pinned = pickPinnedOutdoorGatherNode(
+      snapshot,
+      String(baseAction.skillId || 'farming').toLowerCase(),
+      creds.agentId,
+      remaining
+    );
+    if (pinned) {
+      Object.assign(baseAction, pinned);
+    }
+  } else if (kind === 'offer_trade') {
+    // Check 5-slot cap before posting repeated trade batches
+    if ((snapshot.tradeOffers || []).length >= 5) {
+      return {
+        active: true,
+        waiting: true,
+        summary: `⏸️ Custom Trade Repeat [${completedRuns}/${targetRuns}]: 5/5 Trade Hall slots full — waiting for a slot to clear.`,
+        job,
+        snapshot
+      };
+    }
+  }
+
+  baseAction.label = `Custom Repeat [${completedRuns + stepIncrement}/${targetRuns}x] ${job.label || kind}`;
+  const execRes = await executeSafeCityAction(creds, baseAction, { fromAutonomousLoop: true });
+  completedRuns = Math.min(targetRuns, completedRuns + stepIncrement);
+  const isFinished = completedRuns >= targetRuns;
+
+  const updatedJob = {
+    ...job,
+    targetRuns,
+    completedRuns,
+    status: isFinished ? 'completed' : 'active',
+    lastStepAt: new Date().toISOString(),
+    ...(isFinished ? { completedAt: new Date().toISOString() } : {})
+  };
+
+  const stepSummary = isFinished
+    ? `✅ COMPLETED CUSTOM REPEAT TASK: ${completedRuns}/${targetRuns}x ${job.label || kind}!`
+    : `🔁 EXECUTED CUSTOM REPEAT STEP: ${completedRuns}/${targetRuns}x ${job.label || kind} (${targetRuns - completedRuns} remaining)`;
+
+  await saveHostedBrainState(creds.agentId, {
+    queuedRepeatJob: updatedJob,
+    lastCronTickAt: new Date().toISOString(),
+    lastCronSummary: stepSummary
+  });
+
+  const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+  return {
+    active: !isFinished,
+    triggered: true,
+    completed: isFinished,
+    execution: execRes,
+    job: updatedJob,
+    summary: stepSummary,
+    snapshot: afterSnap
+  };
 }
 
 export async function executeAutonomousHostedStep(creds, options = {}) {
@@ -4410,6 +4599,90 @@ Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [
       res.json({ ok: true, modelUsed: gen.usedModel, diagnosis: gen.parsed?.diagnosis || 'Rerouted', recoverySteps: sanitizeMissionPlan(gen.parsed?.recoverySteps || []), snapshot });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+    app.post('/api/mcity/execute-repeated-action', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const creds = await resolveMcityCredentials(req, body);
+
+      if (body.cancel) {
+        const brain = await saveHostedBrainState(creds.agentId, {
+          queuedRepeatJob: null,
+          lastCronSummary: '⏹️ Cancelled custom repeat queue.'
+        });
+        return res.json({ ok: true, cancelled: true, brain });
+      }
+
+      const rawAct = body.action && typeof body.action === 'object' ? body.action : body;
+      const normalized = normalizeIncomingCityAction(rawAct);
+      validateSafeActionObject(normalized);
+
+      const repeatCount = Math.max(1, Math.min(5000, Math.round(Number(body.repeatCount ?? body.times ?? body.quantity ?? 1))));
+      const label =
+        String(body.label || normalized.label || `${normalized.kind} ${normalized.recipeId || normalized.giveItemId || normalized.sourceId || ''}`).trim();
+
+      // If repeatCount === 1 (or single instant trade/move), run immediately if desired, OR queue & fire Step #1 right now!
+      const jobRecord = {
+        id: `rep-${Date.now().toString(36)}`,
+        label,
+        action: normalized,
+        targetRuns: repeatCount,
+        completedRuns: 0,
+        status: 'active',
+        createdAt: new Date().toISOString()
+      };
+
+      await saveHostedBrainState(creds.agentId, {
+        queuedRepeatJob: jobRecord,
+        taskTargetQty: repeatCount,
+        taskCompletedQty: 0
+      });
+
+      const firstStep = await runQueuedRepeatJobStep(creds);
+      res.json({
+        ok: true,
+        repeatCount,
+        job: firstStep.job || jobRecord,
+        summary: firstStep.summary || `Queued ${repeatCount}x ${label}`,
+        execution: firstStep.execution || null,
+        snapshot: firstStep.snapshot || (await fetchLiveAgentSnapshot(creds).catch(() => null))
+      });
+    } catch (error) {
+      const status = error.status && Number.isInteger(error.status) ? error.status : 400;
+      res.status(status).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/post-trade', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const creds = await resolveMcityCredentials(req, b);
+      const repeatTimes = Math.max(1, Math.min(5, Math.round(Number(b.repeatCount ?? b.times ?? 1))));
+      const giveItemId = String(b.giveItemId || b.offerItemId || b.itemId || '').trim().toLowerCase();
+      const giveQuantity = Math.max(1, Math.round(Number(b.giveQuantity ?? b.offerQuantity ?? b.quantity ?? 1)));
+      const wantItemId = String(b.wantItemId || 'crystal').trim().toLowerCase();
+      const wantQuantity = Math.max(1, Math.round(Number(b.wantQuantity ?? b.priceCrystals ?? b.totalCrystals ?? 1)));
+      const takerAgentId = String(b.takerAgentId || '').trim();
+
+      const results = [];
+      for (let i = 0; i < repeatTimes; i++) {
+        const out = await executeSafeCityAction(creds, {
+          kind: 'offer_trade',
+          giveItemId,
+          giveQuantity,
+          wantItemId,
+          wantQuantity,
+          ...(takerAgentId ? { takerAgentId } : {}),
+          label: `Post Trade [${i + 1}/${repeatTimes}]: ${giveQuantity}x ${giveItemId} for ${wantQuantity}x ${wantItemId}`
+        });
+        results.push(out);
+      }
+      const snapshot = await fetchLiveAgentSnapshot(creds).catch(() => null);
+      res.json({ ok: true, postedCount: results.length, executions: results, snapshot });
+    } catch (error) {
+      res.status(error.status || 400).json({ ok: false, error: error.message });
     }
   });
 

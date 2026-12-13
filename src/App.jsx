@@ -1,3 +1,4 @@
+import OmniCustomActionRepeater from './components/OmniCustomActionRepeater';
 import OmniShadowPacerControl from './components/OmniShadowPacerControl';
 import OmniWorldImpactHud from './components/OmniWorldImpactHud';
 import OmniTandemRecruitmentHub from './components/OmniTandemRecruitmentHub';
@@ -862,6 +863,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
       <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
         <OmniShadowPacerControl user={typeof user !== 'undefined' ? user : null} />
+      <OmniCustomActionRepeater user={typeof user !== 'undefined' ? user : null} />
       <OmniWorldImpactHud user={typeof user !== 'undefined' ? user : null} />
       <TempestBuilderDesk authUser={authUser} />
       <OmniTandemRecruitmentHub user={typeof user !== 'undefined' ? user : null} />
