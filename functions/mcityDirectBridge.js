@@ -2497,7 +2497,7 @@ export function normalizeIncomingTempestPayload(rawBody = {}) {
     .replace(/\s+/g, '_');
 
   if (!itemId || !SAFE_ITEM_SLUG_RE.test(itemId) || itemId === 'crystal' || itemId === 'crystals') {
-    throw new Error(`Invalid or restricted Tempest item_id: "${itemId}"`);
+    throw new Error(`Invalid Tempest item_id: "${itemId}"`);
   }
 
   const quantity = Math.max(1, Math.min(5000, Math.round(Number(payload.qty ?? payload.quantity ?? 1))));
