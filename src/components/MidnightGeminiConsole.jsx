@@ -1907,9 +1907,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         badge: isWorking ? '⚒️ STILL ON CURRENT JOB' : '⏸ WAITING FOR ACTION',
         detail: `Live state: ${snapshot?.agent?.activity || 'Trade Crypto'} @ ${spaceName} (${posX}, ${posY}) — target Farming not yet entered`
       };
-    } (${posX}, ${posY}) — transitioning to Rooftop Farms`
-      };
-    }
 
     if (isWorking) {
       return {
