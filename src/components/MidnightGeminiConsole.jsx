@@ -1866,6 +1866,96 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   // ===========================================================================
   // SELF-CONTAINED IN-GAME AGENT WINDOW (Chat + All 19 Skills Focus Scheduler + .MDs)
   // ===========================================================================
+  
+  // LIVE ACTIVE TASK & VISUAL PROOF OF COMPLIANCE STATE
+  const activeTaskLabel = useMemo(() => {
+    if (activeMission?.running) {
+      const curStep = activeMission.steps?.find((s) => s.status === 'running') || activeMission.steps?.[0];
+      return curStep ? `${activeMission.title}: ${curStep.label}` : activeMission.title;
+    }
+    if (skillSchedule?.enabled && Array.isArray(skillSchedule?.stages)) {
+      const st = skillSchedule.stages[skillSchedule.currentStageIndex || 0];
+      if (st) return `Stage #${st.stageNumber}: ${st.skillName} (Lv.${st.currentLevel ?? st.startLevel} → Lv.${st.targetLevel})`;
+    }
+    const workKind = snapshot?.activeWork?.kind || snapshot?.activeWork?.type || snapshot?.agent?.activity || 'Trade Crypto';
+    return `${agent.isPerformingJob ? '⚒️ Active Job' : 'Status'}: ${workKind} @ ${spaceName}`;
+  }, [activeMission, skillSchedule, snapshot?.activeWork, snapshot?.agent?.activity, agent.isPerformingJob, spaceName]);
+
+  const latestProofReceipt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.mcReceipt) return messages[i].mcReceipt;
+    }
+    return null;
+  }, [messages]);
+
+  const visualProofStatus = useMemo(() => {
+    const goalLower = String(standingHostedGoal || '').toLowerCase();
+    const spaceLower = String(spaceName || '').toLowerCase();
+    const isWorking = Boolean(agent.isPerformingJob || snapshot?.activeWork);
+
+    if (latestProofReceipt) {
+      return {
+        tone: 'emerald',
+        badge: `✓ API VERIFIED (${latestProofReceipt.kind.toUpperCase()} #${latestProofReceipt.session})`,
+        detail: `Last world push confirmed at ${spaceName} (${posX}, ${posY}) · ${Number(invSummary.totalUnits || 0).toLocaleString()} bag units`
+      };
+    }
+
+    if (goalLower.includes('farming') && !spaceLower.includes('farm')) {
+      return {
+        tone: 'amber',
+        badge: '🔄 ROUTING TO STAGE 1 (FARMING)',
+        detail: `Currently in ${spaceName} (${posX}, ${posY}) — transitioning to Rooftop Farms`
+      };
+    }
+
+    if (isWorking) {
+      return {
+        tone: 'emerald',
+        badge: '✓ LIVE WORK CONFIRMED',
+        detail: `Actively executing in ${spaceName} (${posX}, ${posY}) · Tick #${Number(snapshot?.tick || 0).toLocaleString()}`
+      };
+    }
+
+    return {
+      tone: 'cyan',
+      badge: '👁️ TELEMETRY SYNCED',
+      detail: `${spaceName} (${posX}, ${posY}) · ${Number(invSummary.totalUnits || 0).toLocaleString()} units in bag`
+    };
+  }, [standingHostedGoal, spaceName, posX, posY, agent.isPerformingJob, snapshot?.activeWork, snapshot?.tick, invSummary.totalUnits, latestProofReceipt]);
+
+  const renderVisualProofStrip = () => (
+    <div className="border-b border-cyan-500/25 bg-[#07111e] px-3 py-2 space-y-1.5 text-[10px] {/* LIVE ACTIVE TASK & VISUAL PROOF BANNER */}">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-extrabold uppercase tracking-wider text-cyan-300">
+          ⚡ DOING RIGHT NOW:
+        </span>
+        <span
+          className={`rounded px-2 py-0.5 text-[9px] font-extrabold border ${
+            visualProofStatus.tone === 'emerald'
+              ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+              : visualProofStatus.tone === 'amber'
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                : 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
+          }`}
+        >
+          {visualProofStatus.badge}
+        </span>
+      </div>
+
+      <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5 font-bold text-emerald-100 truncate" title={activeTaskLabel}>
+        {activeTaskLabel}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[9px] text-zinc-400">
+        <span className="truncate">{visualProofStatus.detail}</span>
+        <span className="shrink-0 text-amber-300 font-semibold">
+          {Number(invSummary.totalUnits || 0).toLocaleString()}u · ({posX},{posY})
+        </span>
+      </div>
+    </div>
+  );
+
   const renderInGameAgentWindow = () => (
     <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
       {/* DRAGGABLE HEADER BAR WITH PUSH BELL & 24/7 CRON */}
@@ -2000,6 +2090,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       {/* ===================================================================== */}
       {popupTab === 'chat' && (
         <>
+          {renderVisualProofStrip()}
           <div className="border-b border-zinc-800/90 bg-[#080d17] px-3 py-2 space-y-1">
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-bold uppercase tracking-wider text-amber-300">
