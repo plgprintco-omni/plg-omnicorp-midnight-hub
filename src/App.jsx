@@ -1614,7 +1614,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 {[
                   {
                     step: 'Stage 1 — Midnight Uplink (Hacking Lv 21 UNLOCKED)',
-                    detail: 'Farm Encrypted Packets (13,405 banked) + Routing Keys -> Craft Data Chips (Lv 30, 40c).',
+                    detail: 'Farm Encrypted Packets (14,824 banked) + Routing Keys -> Craft Data Chips (Lv 30, 40c).',
                     badge: 'ACTIVE'
                   },
                   {

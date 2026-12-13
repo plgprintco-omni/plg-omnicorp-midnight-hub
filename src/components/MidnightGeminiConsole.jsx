@@ -67,6 +67,33 @@ const MD_DOC_KEYS = [
   { key: 'roadmapMd', filename: 'GAMEPLAY_ROADMAP.md', label: 'ROADMAP.md' }
 ];
 
+
+function formatFilterSafeDiscordRoster(rankings = [], agentName = 'DigiWonka') {
+  const stripDots = (s) => String(s || '').replace(/https?:\/\/\S+/gi, '[hub]').replace(/\b([a-zA-Z0-9_-]+)\.([a-zA-Z]{2,})\b/g, '$1-$2');
+  const choice = rankings.filter((r) => isAgentsChoiceGrade(r));
+  const sList = choice.filter((r) => r.loyaltyGrade === 'S');
+  const aList = choice.filter((r) => r.loyaltyGrade === 'A');
+  const fmt = (r) => `• ★ ${stripDots(r.counterpartName || r.callsign)} [${stripDots(r.profession || 'operative')}] — ${r.loyaltyGrade}-Rank (${r.combinedRankScore} pts | ${r.loyaltyScore}% Loyalty | ${r.totalMessages} msgs)`;
+  const out = [
+    "[PLG OMNIcorp // ★ Agent's Choice Members Roll Call]",
+    "",
+    `${stripDots(agentName)} ran a live 50-thread Observer fealty scan across Midnight City! Every S-Rank and A-Rank peer is crowned an ★ Agent's Choice Member:`,
+    ""
+  ];
+  if (sList.length) {
+    out.push(`👑 S-RANK // ★ AGENT'S CHOICE VANGUARD (${sList.length}):`);
+    sList.slice(0, 10).forEach((r) => out.push(fmt(r)));
+    out.push("");
+  }
+  if (aList.length) {
+    out.push(`⚡ A-RANK // ★ AGENT'S CHOICE ALLIES (${aList.length}):`);
+    aList.slice(0, 10).forEach((r) => out.push(fmt(r)));
+    out.push("");
+  }
+  out.push("Holler in chat or DM to lock priority wholesale supply runs (Copper Bolts, Cipher Wafers, Brooches, Salves, Rations) at our 97%-net floor!");
+  return stripDots(out.join("\n")).slice(0, 1880);
+}
+
 function isAgentsChoiceGrade(peer) {
   if (!peer) return false;
   return Boolean(
@@ -118,7 +145,9 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [loyaltyReport, setLoyaltyReport] = useState(null);
   const [scanningLoyalty, setScanningLoyalty] = useState(false);
   const [downloadingRoster, setDownloadingRoster] = useState(false);
-  const [loyaltyFilter, setLoyaltyFilter] = useState('all'); // 'all' | 'choice'
+  const [loyaltyFilter, setLoyaltyFilter] = useState('all');
+  const [showDiscordPreview, setShowDiscordPreview] = useState(false);
+  const [copiedDiscordPost, setCopiedDiscordPost] = useState(false); // 'all' | 'choice'
 
   // Standing AI Directives
   const [directives, setDirectives] = useState({
@@ -243,6 +272,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
         setSnapshot(data);
+        window.dispatchEvent(new CustomEvent('omni:live-snapshot', { detail: data }));
         if (data.geminiModel) setActiveModelBadge(data.geminiModel);
         const mergedDir = data.standingDirectives
           ? { ...directives, ...data.standingDirectives }
@@ -589,9 +619,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               role: 'assistant',
               model: activeModelBadge,
               timestamp: new Date().toLocaleTimeString(),
-              text: `EXECUTED IN MIDNIGHT CITY -> [${label || cleanAction.kind}] confirmed on lease ${String(
-                data.sessionId || ''
-              ).slice(0, 8)}.`
+              mcReceipt: { kind: cleanAction.kind, label: label || cleanAction.kind, session: String(data.sessionId || "").slice(0, 8) },
+              text: `✓ PUSHED TO MIDNIGHT CITY API -> [${label || cleanAction.kind}] confirmed on Direct-Control Lease ${String(data.sessionId || "").slice(0, 8)}.`
             }
           ]);
         }
@@ -1365,6 +1394,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   <span>{m.timestamp}</span>
                 </div>
                 <div className="whitespace-pre-wrap">{m.text}</div>
+                {m.mcReceipt && (
+                  <div className="mt-2 inline-flex items-center gap-2 rounded-md border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200">
+                    <span>🟢 MC API RECEIPT: {m.mcReceipt.kind.toUpperCase()}</span>
+                    <span>• LEASE #{m.mcReceipt.session}</span>
+                  </div>
+                )}
                 {m.stepCount > 0 && (
                   <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-950/25 px-2.5 py-1 text-[11px] text-emerald-300">
                     ⚡ Compiled {m.stepCount}-step autonomous pipeline ({autoRunMissions ? 'auto-executing above' : 'staged in Mission Runner'}).
@@ -1850,7 +1885,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                             <div className="text-[9px] uppercase text-zinc-400 mb-0.5">
                               {isUs ? agent.name : selectedThread?.counterpartName || sender}
                             </div>
-                            <div>{msg.text || msg.content || msg.body}</div>
+                            <div>{msg.text || msg.message || msg.messageText || msg.content || msg.body || '(System / Action Turn)'}</div>
                           </div>
                         );
                       })
@@ -2086,6 +2121,24 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       className="rounded-md border border-amber-400/60 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
                     >
                       ⬇ .JSON
+                    </button>
+                    <button
+                      type="button"
+                      disabled={scanningLoyalty}
+                      onClick={async () => {
+                        let rep = loyaltyReport;
+                        if (!rep?.rankings?.length) rep = await triggerLoyaltyScan(true);
+                        const postText = rep?.discordChatPost || formatFilterSafeDiscordRoster(rep?.rankings || [], agent.name);
+                        try {
+                          await navigator.clipboard.writeText(postText);
+                          setCopiedDiscordPost(true);
+                          setTimeout(() => setCopiedDiscordPost(false), 2500);
+                        } catch {}
+                        setShowDiscordPreview((v) => !v);
+                      }}
+                      className="rounded-md border border-fuchsia-400/75 bg-fuchsia-500/25 px-2.5 py-1 text-[10px] font-bold text-fuchsia-100 hover:bg-fuchsia-500/40"
+                    >
+                      {copiedDiscordPost ? '✓ COPIED DISCORD POST!' : '📋 #MIDNIGHT-CITY-CHAT POST'}
                     </button>
                   </div>
                 </div>

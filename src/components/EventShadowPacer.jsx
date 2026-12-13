@@ -218,7 +218,7 @@ export default function EventShadowPacer({ defaultAgent = 'DigiWonka' }) {
               Pre-Flight Weight &amp; Speed Gate (&quot;What Weighs Anything?&quot; Check)
             </h3>
             <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94a3b8' }}>
-              Only <strong>Ore</strong>, <strong>Logs</strong>, and <strong>Meme Coins (&gt;70)</strong> slow movement/work (67% or 33%). Bridge Vault stacks (13,405 Encrypted Packets, Wafers, Planks) add <strong>0 load</strong>.
+              Only <strong>Ore</strong>, <strong>Logs</strong>, and <strong>Meme Coins (&gt;70)</strong> slow movement/work (67% or 33%). Bridge Vault stacks (14,824 Encrypted Packets, Wafers, Planks) add <strong>0 load</strong>.
             </p>
           </div>
           <span

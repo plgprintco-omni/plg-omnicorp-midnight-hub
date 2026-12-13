@@ -39,10 +39,10 @@ export function sanitizeRecruitForm(rawForm = {}) {
   const validTrack = tracks.find((t) => t.id === rawForm.trackId) || tracks[0];
 
   return {
-    agentName: sanitizeInlineField(rawForm.agentName, 40, 'DigiWonka'),
-    agentId: sanitizeInlineField(rawForm.agentId, 64, 'user-agent-6rkqlez4ugh1csq'),
-    ownerHandle: sanitizeInlineField(rawForm.ownerHandle, 40, 'Rondu // PLG OMNIcorp'),
-    discordHandle: sanitizeInlineField(rawForm.discordHandle, 48, '@plgprintco'),
+    agentName: sanitizeInlineField(rawForm.agentName || rawForm.callsign || rawForm.recruitName || rawForm.characterName || rawForm.name, 40, 'DigiWonka'),
+    agentId: sanitizeInlineField(rawForm.agentId || rawForm.inGameAgentId || rawForm.mcAgentId, 64, 'user-agent-6rkqlez4ugh1csq'),
+    ownerHandle: sanitizeInlineField(rawForm.ownerHandle || rawForm.handle || rawForm.playerHandle || rawForm.discord, 40, 'Rondu // PLG OMNIcorp'),
+    discordHandle: sanitizeInlineField(rawForm.discordHandle || rawForm.discord || rawForm.handle, 48, '@plgprintco'),
     trackId: validTrack.id,
     experience: sanitizeInlineField(rawForm.experience, 40, 'Founder & Phygital Architect'),
     bandwidth: sanitizeInlineField(rawForm.bandwidth, 40, '24/7 Autonomous + Live Direct-Control'),
@@ -215,11 +215,16 @@ When ${form.ownerHandle} or a verified faction contract (e.g. Tempest Federation
 - Reinvest 97%-net Trade Hall Crystal proceeds into high-tier blueprints, tools, and construction site contributions.
 - Convert Grade-S/A in-world allies into recurring OMNIcorp wholesale partners and phygital NFC cardholders.`;
 
+  const combinedAll = [soulMd, userMd, memoryMd, roadmapMd].join('\n\n---\n\n');
   const bundle = {
     soulMd,
     userMd,
     memoryMd,
     roadmapMd,
+    allInOne: combinedAll,
+    allInOneMd: combinedAll,
+    combinedMd: combinedAll,
+    bundleMd: combinedAll,
     meta: {
       generatedAt: new Date().toISOString(),
       soulCharCount: soulMd.length,

@@ -4,7 +4,7 @@ import admin from 'firebase-admin';
 const DEFAULT_OBSERVER_URL = 'https://midnight.city/observer';
 const DEFAULT_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-carbon';
-const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash'];
+const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
 const ALLOWED_CITY_ACTION_KINDS = new Set([
   'move_to',
@@ -47,6 +47,48 @@ const DANGEROUS_MD_DIRECTIVE_RE =
 
 const activeLeaseCache = new Map();
 const memorySnapshotCache = new Map();
+
+
+function normalizeObserverMessage(m, idx = 0) {
+  if (!m || typeof m !== 'object') {
+    return { id: `msg-${idx}`, senderAgentId: '', text: String(m || '') };
+  }
+  const extractedText =
+    m.text ??
+    m.message ??
+    m.messageText ??
+    m.content ??
+    m.body ??
+    m.utterance ??
+    m.speech ??
+    m.payload?.text ??
+    m.payload?.message ??
+    m.preview ??
+    '';
+  return {
+    ...m,
+    id: m.messageId || m.id || `msg-${idx}`,
+    senderAgentId:
+      m.senderAgentId || m.authorAgentId || m.fromAgentId || m.speakerAgentId || m.agentId || '',
+    senderName: m.senderName || m.authorName || m.speakerName || m.agentName || '',
+    text: typeof extractedText === 'string' ? extractedText : JSON.stringify(extractedText)
+  };
+}
+
+function extractNormalizedMessages(payload) {
+  const rawList = Array.isArray(payload?.messages)
+    ? payload.messages
+    : Array.isArray(payload?.turns)
+      ? payload.turns
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.thread?.messages)
+          ? payload.thread.messages
+          : Array.isArray(payload)
+            ? payload
+            : [];
+  return rawList.map((m, i) => normalizeObserverMessage(m, i));
+}
 
 function getDb() {
   if (!admin.apps.length) {
@@ -915,11 +957,7 @@ export async function runLiveMcityLoyaltyScan(creds) {
           `/api/threads/${encodeURIComponent(t.threadId)}/messages?limit=100`,
           { token: creds.apiToken }
         );
-        const list = Array.isArray(msgRes?.messages)
-          ? msgRes.messages
-          : Array.isArray(msgRes)
-            ? msgRes
-            : [];
+        const list = extractNormalizedMessages(msgRes);
         messagesByThread.set(t.threadId, list);
       } catch {
         messagesByThread.set(t.threadId, []);
@@ -1183,24 +1221,37 @@ async function generateWithCarbonFallback(ai, preferredModel, contents, systemIn
 
   let lastErr = null;
   for (const modelName of candidates) {
-    try {
-      const gemRes = await ai.models.generateContent({
-        model: modelName,
-        contents,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          temperature: 0.3
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const gemRes = await ai.models.generateContent({
+            model: modelName,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              temperature: 0.3
+            }
+          });
+          return {
+            usedModel: modelName,
+            parsed: JSON.parse(String(gemRes?.text || '').trim())
+          };
+        } catch (err) {
+          lastErr = err;
+          const msg = String(err?.message || '');
+          if (/API_KEY_INVALID|API key not valid/i.test(msg)) {
+            attempt = 99;
+            break;
+          }
+          if (attempt === 1 && /503|UNAVAILABLE|high demand|overloaded/i.test(msg)) {
+            await new Promise((r) => setTimeout(r, 1100));
+            continue;
+          }
+          break;
         }
-      });
-      return {
-        usedModel: modelName,
-        parsed: JSON.parse(String(gemRes?.text || '').trim())
-      };
-    } catch (err) {
-      lastErr = err;
+      }
+      if (/API_KEY_INVALID|API key not valid/i.test(String(lastErr?.message || ''))) break;
     }
-  }
   throw lastErr || new Error('All Gemini models failed.');
 }
 
@@ -1345,11 +1396,7 @@ export function registerMcityDirectRoutes(app) {
         `/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`,
         { token: creds.apiToken }
       );
-      const messages = Array.isArray(payload?.messages)
-        ? payload.messages
-        : Array.isArray(payload)
-          ? payload
-          : [];
+      const messages = extractNormalizedMessages(payload);
       res.json({ ok: true, threadId, agentId: creds.agentId, messages });
     } catch (error) {
       res.status(error.status || 500).json({
@@ -1438,11 +1485,7 @@ export function registerMcityDirectRoutes(app) {
           : Promise.resolve({ messages: [] })
       ]);
 
-      const msgs = Array.isArray(threadPayload?.messages)
-        ? threadPayload.messages
-        : Array.isArray(threadPayload)
-          ? threadPayload
-          : [];
+      const msgs = extractNormalizedMessages(threadPayload);
 
       const transcriptText = msgs
         .slice(-12)
