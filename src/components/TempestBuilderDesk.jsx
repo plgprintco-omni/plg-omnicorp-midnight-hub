@@ -1,3 +1,4 @@
+import { sendOmniPushNotification } from '../utils/omniPushNotifications';
 import React, { useState, useEffect, useCallback } from 'react';
 import TempestAutoDispatchControls from './TempestAutoDispatchControls';
 
@@ -19,6 +20,8 @@ export default function TempestBuilderDesk(props = {}) {
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedOfferId, setCopiedOfferId] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [deskLinkInput, setDeskLinkInput] = useState('');
+  const knownOrderIdsRef = React.useRef(new Set());
   const [newItem, setNewItem] = useState('power_cell');
   const [newQty, setNewQty] = useState(1);
   const [newBuyer, setNewBuyer] = useState('Rimuru');
@@ -51,7 +54,22 @@ export default function TempestBuilderDesk(props = {}) {
         const res = await fetch(url, { headers });
         const data = await res.json();
         if (res.ok && data.ok) {
-          setOrders(Array.isArray(data.orders) ? data.orders : []);
+          const incoming = Array.isArray(data.orders) ? data.orders : [];
+          const hadInitial = knownOrderIdsRef.current.size > 0;
+          for (const ord of incoming) {
+            const oid = ord.orderId || ord.id;
+            if (oid && !knownOrderIdsRef.current.has(oid)) {
+              knownOrderIdsRef.current.add(oid);
+              if (hadInitial) {
+                sendOmniPushNotification({
+                  title: `⚡ New Tempest Dispatch: ${ord.quantity}x ${ord.itemName || ord.itemId}`,
+                  body: `Order #${oid} (+${ord.builderShare}c share) arrived & DigiWonka was auto-tasked to fulfill it!`,
+                  tag: `tempest-new-${oid}`
+                });
+              }
+            }
+          }
+          setOrders(incoming);
           if (data.stats) setStats(data.stats);
           if (scanThreads) {
             setSyncNotice(
@@ -200,6 +218,50 @@ export default function TempestBuilderDesk(props = {}) {
         </div>
       </div>
 
+      
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!deskLinkInput.trim()) return;
+          setLoading(true);
+          try {
+            const headers = await getHeaders();
+            const r = await fetch('/api/mcity/tempest-ingest-link', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ deskLink: deskLinkInput.trim() })
+            });
+            const d = await r.json();
+            if (!r.ok || !d.ok) throw new Error(d.error || 'Ingest failed');
+            setDeskLinkInput('');
+            setSyncNotice(d.autoExecution?.summary || `✓ Ingested & Auto-Tasked Order #${d.orderId}!`);
+            fetchTempestOrders(false);
+          } catch (err) {
+            setSyncNotice(`Ingest error: ${err.message}`);
+          } finally {
+            setLoading(false);
+          }
+        }}
+        className="mt-2.5 flex gap-2"
+      >
+        <input
+          type="text"
+          value={deskLinkInput}
+          onChange={(e) => setDeskLinkInput(e.target.value)}
+          placeholder="Optional fallback: paste any tempest-federation-shop.netlify.app/builder-desk/#d=... link to ingest & auto-execute..."
+          className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-[11px] text-zinc-200 placeholder-zinc-500 focus:border-cyan-400 focus:outline-none"
+        />
+        {deskLinkInput.trim() && (
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg border border-emerald-400 bg-emerald-500/25 px-3 py-1.5 text-[11px] font-extrabold text-emerald-100"
+          >
+            ⚡ Ingest &amp; Auto-Fulfill
+          </button>
+        )}
+      </form>
+
       {syncNotice && (
         <div className="mt-2.5 rounded-lg border border-cyan-500/30 bg-cyan-950/25 px-3 py-1.5 text-[11px] text-cyan-200 flex items-center justify-between">
           <span>{syncNotice}</span>
@@ -324,6 +386,11 @@ export default function TempestBuilderDesk(props = {}) {
                     </div>
                   </div>
 
+                  {ord.autoStatusNote && (
+                    <div className="rounded-lg border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      {ord.autoStatusNote}
+                    </div>
+                  )}
                   {ord.notes && (
                     <div className="text-[11px] text-zinc-400 truncate">Note: {ord.notes}</div>
                   )}
