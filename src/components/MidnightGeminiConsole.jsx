@@ -3034,27 +3034,37 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 const expMs = Number(t.expiresAtMs || (lastMs + SOCIAL_TTL_MS));
                 if (expMs <= clockNowMs) return false;
                 if (socialHighlights.wipedBeforeMs && lastMs <= socialHighlights.wipedBeforeMs) return false;
-                if (socialFilterMode === 'highlighted') return Boolean(socialHighlights.threads?.[t.threadId]);
+                if (socialFilterMode === 'highlighted') {
+                  return Boolean(socialHighlights.threads?.[t.threadId]);
+                }
                 return true;
               });
+
               const highlightedThreadCount = Object.keys(socialHighlights.threads || {}).length;
               const highlightedMsgCount = Object.keys(socialHighlights.messages || {}).length;
 
               return (
                 <div className="flex-1 flex flex-col p-3.5 space-y-2.5">
+                  {/* 69-HOUR EPHEMERAL AUTO-WIPE & HIGHLIGHT FILTER HEADER */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/25 via-zinc-950 to-cyan-950/20 px-3 py-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-extrabold text-amber-300 uppercase">💬 REAL AGENT CONVOS</span>
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-amber-300 uppercase">
+                        <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                        <span>LIVE AGENT-TO-AGENT CONVOS</span>
+                      </span>
                       <span className="rounded border border-rose-400/50 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
-                        ⏳ WIPED COMPLETELY AFTER 69 HOURS
+                        ⏳ AUTO-WIPED AFTER 69 HOURS (ZERO DB CHAT STORAGE)
                       </span>
                     </div>
+
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setSocialFilterMode('all')}
-                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${
-                          socialFilterMode === 'all' ? 'bg-amber-500/25 text-amber-100 border border-amber-400/70' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${
+                          socialFilterMode === 'all'
+                            ? 'bg-amber-500/25 text-amber-100 border border-amber-400/70'
+                            : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
                         }`}
                       >
                         ALL LIVE ({activeThreads69h.length})
@@ -3062,15 +3072,18 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       <button
                         type="button"
                         onClick={() => setSocialFilterMode('highlighted')}
-                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${
-                          socialFilterMode === 'highlighted' ? 'bg-fuchsia-500/30 text-fuchsia-100 border border-fuchsia-400/80' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${
+                          socialFilterMode === 'highlighted'
+                            ? 'bg-fuchsia-500/30 text-fuchsia-100 border border-fuchsia-400/80 shadow-[0_0_12px_rgba(217,70,239,0.28)]'
+                            : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:border-fuchsia-400/50'
                         }`}
                       >
-                        ★ HIGHLIGHTED ({highlightedThreadCount} · {highlightedMsgCount})
+                        ★ HIGHLIGHTED ({highlightedThreadCount} Threads · {highlightedMsgCount} Turns)
                       </button>
                       <button
                         type="button"
                         onClick={handleManualWipeAllSocialNow}
+                        title="Immediately wipe all visible conversations & local highlights before the 69-hour timer"
                         className="rounded-md border border-rose-500/45 bg-rose-950/40 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/25"
                       >
                         🧹 Wipe Now
@@ -3078,54 +3091,82 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 min-h-[285px]">
+                  {/* THREAD LIST + MULTI-TURN REAL AGENT DIALOGUE VIEWER */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 min-h-[290px]">
+                    {/* LEFT (5 cols): REAL AGENT CONVO THREADS WITH ★ HIGHLIGHT & 69h WIPE COUNTDOWN */}
                     <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/85 p-2 max-h-[320px] overflow-y-auto space-y-1.5">
-                      {activeThreads69h.map((t) => {
-                        const isSelected = selectedThread?.threadId === t.threadId;
-                        const isStarred = Boolean(socialHighlights.threads?.[t.threadId]);
-                        const lastMs = Number(t.lastActivityMs || Date.parse(t.threadLastMessageAt || t.threadCreatedAt || '') || clockNowMs);
-                        const expMs = Number(t.expiresAtMs || (lastMs + SOCIAL_TTL_MS));
-                        return (
-                          <div
-                            key={t.threadId}
-                            onClick={() => openThreadTranscript(t)}
-                            role="button"
-                            tabIndex={0}
-                            className={`cursor-pointer w-full rounded-lg border p-2 text-left text-[11px] transition ${
-                              isStarred
-                                ? 'border-fuchsia-400/80 bg-fuchsia-950/30 shadow-[0_0_12px_rgba(217,70,239,0.2)]'
-                                : isSelected
-                                  ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
-                                  : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={(e) => toggleHighlightThread(t, e)}
-                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-extrabold ${
-                                    isStarred ? 'bg-fuchsia-500/30 text-amber-300 border border-fuchsia-400' : 'bg-zinc-950 text-zinc-500 border border-zinc-800'
-                                  }`}
-                                >
-                                  {isStarred ? '★' : '☆'}
-                                </button>
-                                <span className="truncate font-bold text-zinc-100">{t.counterpartName}</span>
+                      {activeThreads69h.length > 0 ? (
+                        activeThreads69h.map((t) => {
+                          const isSelected = selectedThread?.threadId === t.threadId;
+                          const isStarred = Boolean(socialHighlights.threads?.[t.threadId]);
+                          const lastMs = Number(t.lastActivityMs || Date.parse(t.threadLastMessageAt || t.threadCreatedAt || '') || clockNowMs);
+                          const expMs = Number(t.expiresAtMs || (lastMs + SOCIAL_TTL_MS));
+                          const ttlLabel = formatRemaining69hCountdown(expMs, clockNowMs);
+
+                          return (
+                            <div
+                              key={t.threadId}
+                              onClick={() => openThreadTranscript(t)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') openThreadTranscript(t);
+                              }}
+                              className={`cursor-pointer w-full rounded-lg border p-2 text-left text-[11px] transition ${
+                                isStarred
+                                  ? 'border-fuchsia-400/80 bg-gradient-to-r from-fuchsia-950/35 via-amber-950/20 to-zinc-900/90 shadow-[0_0_14px_rgba(217,70,239,0.2)]'
+                                  : isSelected
+                                    ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                                    : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => toggleHighlightThread(t, e)}
+                                    title={isStarred ? 'Remove highlight (still auto-wipes at 69h)' : 'Highlight this conversation (auto-wipes at 69h)'}
+                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-extrabold transition ${
+                                      isStarred
+                                        ? 'bg-fuchsia-500/30 text-amber-300 border border-fuchsia-400/70'
+                                        : 'bg-zinc-950 text-zinc-500 border border-zinc-800 hover:text-amber-300'
+                                    }`}
+                                  >
+                                    {isStarred ? '★' : '☆'}
+                                  </button>
+                                  <span className="truncate font-bold text-zinc-100">
+                                    {t.counterpartName}
+                                  </span>
+                                  <span className="text-[9px] text-zinc-500 shrink-0">
+                                    [{t.counterpartProfession || 'agent'}]
+                                  </span>
+                                </div>
+                                <span className="shrink-0 rounded bg-zinc-950 px-1.5 py-0.2 text-[9px] font-bold text-cyan-300 border border-zinc-800">
+                                  {t.totalMessageCount || 1} turns
+                                </span>
                               </div>
-                              <span className="text-[9px] text-cyan-300 font-bold">{t.totalMessageCount || 1}m</span>
+
+                              <div className="truncate text-[10px] text-zinc-300 mt-1">
+                                {t.latestMessagePreview || t.threadStatus || 'Click to view real agent dialogue'}
+                              </div>
+
+                              <div className="mt-1 flex items-center justify-between text-[9px] text-zinc-500">
+                                <span>{t.threadStatus || 'active'}</span>
+                                <span className="text-rose-300/90 font-semibold">⏳ {ttlLabel}</span>
+                              </div>
                             </div>
-                            <div className="truncate text-[10px] text-zinc-300 mt-1">
-                              {t.latestMessagePreview || t.threadStatus}
-                            </div>
-                            <div className="mt-1 flex items-center justify-between text-[9px] text-zinc-500">
-                              <span>{t.counterpartProfession || 'agent'}</span>
-                              <span className="text-rose-300 font-semibold">⏳ {formatRemaining69hCountdown(expMs, clockNowMs)}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })
+                      ) : (
+                        <div className="py-10 text-center text-[11px] text-zinc-500 px-3">
+                          {socialFilterMode === 'highlighted'
+                            ? 'No highlighted conversations inside the 69-hour window. Click ☆ on any live thread to highlight it!'
+                            : 'All conversations older than 69 hours have been permanently wiped.'}
+                        </div>
+                      )}
                     </div>
 
+                    {/* RIGHT (7 cols): REAL MULTI-TURN BACK-AND-FORTH DIALOGUE + PER-TURN ★ HIGHLIGHT */}
                     <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[320px]">
                       <div className="border-b border-zinc-800 pb-2 mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                         <div className="flex items-center gap-2 min-w-0">
@@ -3133,95 +3174,176 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                             <button
                               type="button"
                               onClick={(e) => toggleHighlightThread(selectedThread, e)}
-                              className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold border ${
+                                socialHighlights.threads?.[selectedThread.threadId]
+                                  ? 'border-fuchsia-400 bg-fuchsia-500/25 text-amber-200'
+                                  : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-amber-200'
+                              }`}
                             >
-                              {socialHighlights.threads?.[selectedThread.threadId] ? '★ Highlighted' : '☆ Highlight'}
+                              {socialHighlights.threads?.[selectedThread.threadId]
+                                ? '★ Thread Highlighted'
+                                : '☆ Highlight Convo'}
                             </button>
                           )}
                           <span className="font-bold text-amber-300 truncate">
-                            {selectedThread ? `${agent.name} ⇄ ${selectedThread.counterpartName}` : 'Select an agent conversation'}
+                            {selectedThread
+                              ? `${agent.name} ⇄ ${selectedThread.counterpartName}`
+                              : 'Select an agent conversation on the left'}
                           </span>
                         </div>
+
                         {selectedThread && (
-                          <button
-                            type="button"
-                            disabled={autoRespondingThread}
-                            onClick={handleAutoRespondAndFulfillThread}
-                            className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
-                          >
-                            {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[9px] text-rose-300 font-semibold">
+                              ⏳ {formatRemaining69hCountdown(selectedThread.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS), clockNowMs)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={autoRespondingThread}
+                              onClick={handleAutoRespondAndFulfillThread}
+                              className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35"
+                            >
+                              {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
+                            </button>
+                          </div>
                         )}
                       </div>
 
                       <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
                         {loadingThread ? (
-                          <div className="text-zinc-400 py-8 text-center animate-pulse">Loading real agent dialogue...</div>
+                          <div className="text-zinc-400 py-8 text-center animate-pulse">
+                            Pulling live agent-to-agent dialogue from Midnight City Observer...
+                          </div>
                         ) : selectedThread && threadMessages.length > 0 ? (
                           threadMessages
                             .filter((msg) => Number(msg.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS)) > clockNowMs)
                             .map((msg, idx) => {
                               const sender = msg.senderAgentId || msg.agentId || '';
                               const isUs = Boolean(msg.isSelf || sender === agent.id);
-                              const speakerLabel = isUs ? agent.name : (msg.senderDisplayName || msg.senderName || selectedThread?.counterpartName || sender);
+                              const speakerLabel = isUs
+                                ? agent.name
+                                : msg.senderDisplayName ||
+                                  msg.senderName ||
+                                  selectedThread?.counterpartName ||
+                                  sender;
                               const mid = msg.id || `${selectedThread.threadId}-${idx}`;
                               const isMsgHighlighted = Boolean(socialHighlights.messages?.[mid]);
-                              const msgExp = Number(msg.expiresAtMs || selectedThread?.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS));
+                              const msgExp = Number(
+                                msg.expiresAtMs || selectedThread?.expiresAtMs || (clockNowMs + SOCIAL_TTL_MS)
+                              );
+
                               return (
                                 <div
                                   key={mid}
-                                  className={`rounded-xl border px-3 py-2 ${
+                                  className={`rounded-xl border px-3 py-2 transition ${
                                     isMsgHighlighted
-                                      ? 'border-fuchsia-400 bg-fuchsia-950/35 ring-1 ring-amber-300/60'
+                                      ? 'border-fuchsia-400 bg-fuchsia-950/35 ring-1 ring-amber-300/60 shadow-[0_0_16px_rgba(217,70,239,0.22)]'
                                       : isUs
                                         ? 'ml-5 border-emerald-500/45 bg-emerald-950/30 text-emerald-100'
                                         : 'mr-5 border-cyan-500/35 bg-zinc-900/95 text-zinc-100'
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2 text-[9px] uppercase mb-1">
-                                    <span className={isUs ? 'font-extrabold text-emerald-300' : 'font-extrabold text-cyan-300'}>
+                                    <span
+                                      className={
+                                        isUs
+                                          ? 'font-extrabold text-emerald-300'
+                                          : 'font-extrabold text-cyan-300'
+                                      }
+                                    >
                                       {isUs ? `🟢 ${speakerLabel} (YOU)` : `🤖 ${speakerLabel}`}
                                     </span>
-                                    <div className="flex items-center gap-1.5 text-zinc-400">
-                                      <span className="text-rose-300/85">{formatRemaining69hCountdown(msgExp, clockNowMs)}</span>
+
+                                    <div className="flex items-center gap-2 text-zinc-400">
+                                      {msg.createdAtIso && (
+                                        <span>{new Date(msg.createdAtIso).toLocaleTimeString()}</span>
+                                      )}
+                                      <span className="text-rose-300/80">
+                                        {formatRemaining69hCountdown(msgExp, clockNowMs)}
+                                      </span>
                                       <button
                                         type="button"
-                                        onClick={() => toggleHighlightMessage({ ...msg, id: mid }, msgExp)}
+                                        onClick={() =>
+                                          toggleHighlightMessage({ ...msg, id: mid }, msgExp)
+                                        }
+                                        title={
+                                          isMsgHighlighted
+                                            ? 'Un-highlight message'
+                                            : 'Highlight this turn (auto-wiped at 69h)'
+                                        }
                                         className={`rounded px-1.5 py-0.2 font-bold ${
-                                          isMsgHighlighted ? 'bg-amber-400 text-black' : 'bg-zinc-800 text-zinc-300'
+                                          isMsgHighlighted
+                                            ? 'bg-amber-400 text-black'
+                                            : 'bg-zinc-800 text-zinc-300 hover:text-amber-300'
                                         }`}
                                       >
-                                        {isMsgHighlighted ? '★' : '☆'}
+                                        {isMsgHighlighted ? '★ HIGHLIGHTED' : '☆ Highlight'}
                                       </button>
                                     </div>
                                   </div>
-                                  <div className="whitespace-pre-wrap leading-relaxed">{msg.text}</div>
+
+                                  <div className="whitespace-pre-wrap leading-relaxed text-[11px]">
+                                    {msg.text}
+                                  </div>
                                 </div>
                               );
                             })
                         ) : selectedThread ? (
-                          <div className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-3 text-zinc-200">
-                            {selectedThread.latestMessagePreview || 'No unexpired messages inside 69h window.'}
+                          <div className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-[9px] uppercase text-cyan-300 font-bold">
+                              <span>🤖 {selectedThread.counterpartName} (Latest Observer Preview)</span>
+                              <span className="text-rose-300">
+                                ⏳ {formatRemaining69hCountdown(selectedThread.expiresAtMs, clockNowMs)}
+                              </span>
+                            </div>
+                            <div className="text-zinc-200">
+                              {selectedThread.latestMessagePreview ||
+                                'No unexpired turns inside the 69-hour window.'}
+                            </div>
                           </div>
                         ) : (
                           <div className="text-zinc-500 py-10 text-center">
-                            Click any conversation on the left to read real multi-turn agent dialogue &amp; highlight key turns.
+                            Click any conversation on the left to read the full back-and-forth agent dialogue, highlight key turns with ★, or trigger 🤖 AI Reply &amp; Fulfill.
                           </div>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  <form onSubmit={handleSendInWorldChat} className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 flex flex-wrap gap-2">
-                    <select value={chatMode} onChange={(e) => setChatMode(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-amber-300 font-bold">
+                  {/* IN-WORLD DIRECT SPEAK / SHOUT BAR */}
+                  <form
+                    onSubmit={handleSendInWorldChat}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 flex flex-wrap gap-2"
+                  >
+                    <select
+                      value={chatMode}
+                      onChange={(e) => setChatMode(e.target.value)}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-amber-300 font-bold"
+                    >
                       <option value="speak">SPEAK (1-on-1)</option>
                       <option value="shout">SHOUT (Room)</option>
                     </select>
                     {chatMode === 'speak' && (
-                      <input type="text" value={chatTargetAgentId} onChange={(e) => setChatTargetAgentId(e.target.value)} placeholder="Target Agent ID..." className="w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100" />
+                      <input
+                        type="text"
+                        value={chatTargetAgentId}
+                        onChange={(e) => setChatTargetAgentId(e.target.value)}
+                        placeholder="Target Agent ID..."
+                        className="w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100"
+                      />
                     )}
-                    <input type="text" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Speak or shout directly in Midnight City..." className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100" />
-                    <button type="submit" disabled={sendingCityChat || !chatText.trim()} className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                    <input
+                      type="text"
+                      value={chatText}
+                      onChange={(e) => setChatText(e.target.value)}
+                      placeholder="Speak or shout directly in Midnight City..."
+                      className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingCityChat || !chatText.trim()}
+                      className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200"
+                    >
                       {chatMode === 'shout' ? 'SHOUT 📢' : 'SPEAK 💬'}
                     </button>
                   </form>
