@@ -1,0 +1,471 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="masterHoloSVG" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" class="w-full h-full max-h-[640px] rgb-split-active select-none" style="overflow: visible;" width="1920" height="1320"><style>
+        text { font-family: 'Orbitron', 'Chakra Petch', 'Segoe UI', sans-serif; }
+        .ribbon-flow { stroke-dasharray: 90 36 45 24; }
+        .ribbon-flow-reverse { stroke-dasharray: 110 40 35 30; }
+      </style><rect width="960" height="660" fill="#05091a"/>
+
+            <defs>
+              <!-- Neon Glow Filters -->
+              <filter id="cyanGlow" x="-35%" y="-35%" width="170%" height="170%">
+                <feGaussianBlur stdDeviation="5" result="blur1"/>
+                <feGaussianBlur stdDeviation="12" result="blur2"/>
+                <feMerge>
+                  <feMergeNode in="blur2"/>
+                  <feMergeNode in="blur1"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+
+              <filter id="softHoloGlow" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+
+              <filter id="crimsonGlow" x="-40%" y="-40%" width="180%" height="180%">
+                <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#ff2a6d" flood-opacity="0.9"/>
+              </filter>
+
+              <!-- Spider-Verse Halftone Comic Dot Pattern -->
+              <pattern id="comicHalftone" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(22)">
+                <circle cx="2.5" cy="2.5" r="1.35" fill="#00f0ff" fill-opacity="0.28"/>
+                <circle cx="6.5" cy="6.5" r="0.95" fill="#ff2a6d" fill-opacity="0.24"/>
+              </pattern>
+
+              <!-- Hologram Scanline Fill Pattern -->
+              <pattern id="holoScanPattern" width="6" height="5" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="1" x2="6" y2="1" stroke="#00f0ff" stroke-width="0.9" stroke-opacity="0.32"/>
+              </pattern>
+
+              <!-- Voxel Roof Shingle Pattern -->
+              <pattern id="roofTilePattern" width="12" height="8" patternUnits="userSpaceOnUse" patternTransform="skewY(-26)">
+                <rect width="12" height="8" fill="#0b1d3d" fill-opacity="0.82"/>
+                <path d="M0 0 L12 0 M0 8 L12 8 M6 0 L6 8" stroke="#00e5ff" stroke-width="0.8" stroke-opacity="0.45"/>
+              </pattern>
+
+              <!-- Shell Arch Glass Gradient -->
+              <linearGradient id="archShellGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#7df9ff" stop-opacity="0.65"/>
+                <stop offset="45%" stop-color="#0ea5e9" stop-opacity="0.32"/>
+                <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0.72"/>
+              </linearGradient>
+
+              <linearGradient id="archGlassGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.58"/>
+                <stop offset="60%" stop-color="#0284c7" stop-opacity="0.28"/>
+                <stop offset="100%" stop-color="#3b0764" stop-opacity="0.55"/>
+              </linearGradient>
+
+              <linearGradient id="holoBeamGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.52"/>
+                <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.16"/>
+                <stop offset="100%" stop-color="#00f0ff" stop-opacity="0.0"/>
+              </linearGradient>
+
+              <linearGradient id="waterRibbonGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#00f0ff"/>
+                <stop offset="55%" stop-color="#e0ffff"/>
+                <stop offset="100%" stop-color="#38bdf8"/>
+              </linearGradient>
+
+              <linearGradient id="fireRibbonGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#ff2a6d"/>
+                <stop offset="50%" stop-color="#ff7b00"/>
+                <stop offset="100%" stop-color="#b537f2"/>
+              </linearGradient>
+
+              <radialGradient id="floorGridFade" cx="50%" cy="55%" r="48%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.34"/>
+                <stop offset="60%" stop-color="#6d28d9" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+
+            <!-- AMBIENT FLOOR GLOW & TACTICAL ISOMETRIC HOLOMAP GRID -->
+            <g id="tacticalFloorGrid">
+              <ellipse cx="480" cy="515" rx="430" ry="135" fill="url(#floorGridFade)"/>
+
+              <!-- Isometric Grid Lines -->
+              <g stroke="#00f0ff" stroke-opacity="0.18" stroke-width="0.9">
+                <line x1="120" y1="510" x2="480" y2="330"/>
+                <line x1="180" y1="540" x2="540" y2="360"/>
+                <line x1="240" y1="570" x2="600" y2="390"/>
+                <line x1="300" y1="600" x2="660" y2="420"/>
+                <line x1="360" y1="630" x2="720" y2="450"/>
+                <line x1="420" y1="650" x2="780" y2="470"/>
+                <line x1="480" y1="660" x2="840" y2="480"/>
+
+                <line x1="840" y1="510" x2="480" y2="330"/>
+                <line x1="780" y1="540" x2="420" y2="360"/>
+                <line x1="720" y1="570" x2="360" y2="390"/>
+                <line x1="660" y1="600" x2="300" y2="420"/>
+                <line x1="600" y1="630" x2="240" y2="450"/>
+                <line x1="540" y1="650" x2="180" y2="470"/>
+                <line x1="480" y1="660" x2="120" y2="480"/>
+              </g>
+
+              <!-- Outer Framing Brackets -->
+              <g stroke="#00f0ff" stroke-width="1.6" stroke-opacity="0.65" fill="none">
+                <polyline points="110,470 90,480 90,535 110,545"/>
+                <polyline points="850,470 870,480 870,535 850,545"/>
+                <polyline points="455,638 480,650 505,638"/>
+              </g>
+            </g>
+
+            <!-- =================================================================== -->
+            <!-- BUILDING 1: TEMPEST FEDERATION HQ (NEO-JAPANESE PAGODA ARCOLOGY)    -->
+            <!-- =================================================================== -->
+            <g id="groupTempestHQ" transform="translate(0, 0) scale(1)" style="display: block;">
+
+              <!-- Base Isometric Diamond Compound Platform -->
+              <g id="tempestBaseCompound">
+                <!-- Outer Glowing Footprint -->
+                <polygon points="480,618 235,495 480,375 725,495" fill="#07152e" fill-opacity="0.72" stroke="#00f0ff" stroke-width="2.2" filter="url(#softHoloGlow)" class="solid-fill"/>
+
+                <!-- Halftone Comic Shading on Base -->
+                <polygon points="480,618 235,495 480,445 725,495" fill="url(#comicHalftone)" class="svg-halftone"/>
+
+                <!-- Left & Right Compound Fortress Walls (3D Extrusion) -->
+                <polygon points="235,495 480,618 480,636 235,513" fill="#0a1e40" stroke="#00e5ff" stroke-width="1.5" class="solid-fill"/>
+                <polygon points="725,495 480,618 480,636 725,513" fill="#061229" stroke="#00b8d4" stroke-width="1.5" class="solid-fill"/>
+
+                <!-- Spider-Verse Grease Pencil Sketch Accent Lines -->
+                <path d="M242,504 L476,621 M718,504 L484,621" stroke="#ff2a6d" stroke-width="1.4" stroke-dasharray="14 6 4 5" opacity="0.7" class="grease-stroke"/>
+
+                <!-- Inner Raised Courtyard Terrace -->
+                <polygon points="480,565 305,478 480,392 655,478" fill="#0d2247" fill-opacity="0.88" stroke="#38bdf8" stroke-width="1.6" class="solid-fill"/>
+                <polygon points="305,478 480,565 480,582 305,495" fill="#0b1b3a" stroke="#00f0ff" stroke-width="1.2" class="solid-fill"/>
+                <polygon points="655,478 480,565 480,582 655,495" fill="#07132c" stroke="#00bcd4" stroke-width="1.2" class="solid-fill"/>
+
+                <!-- Dual Isometric Entry Staircases (Left-Front & Right-Front) -->
+                <!-- Left-Front Grand Staircase -->
+                <g stroke="#00f0ff" stroke-width="1.2" fill="#0e2954">
+                  <polygon points="348,544 386,563 406,545 368,526"/>
+                  <line x1="354" y1="539" x2="392" y2="558"/>
+                  <line x1="360" y1="534" x2="398" y2="553"/>
+                  <line x1="365" y1="529" x2="403" y2="548"/>
+                </g>
+                <!-- Right-Front Grand Staircase -->
+                <g stroke="#00f0ff" stroke-width="1.2" fill="#0a1f42">
+                  <polygon points="612,544 574,563 554,545 592,526"/>
+                  <line x1="606" y1="539" x2="568" y2="558"/>
+                  <line x1="600" y1="534" x2="562" y2="553"/>
+                  <line x1="595" y1="529" x2="557" y2="548"/>
+                </g>
+
+                <!-- Cyber-Torii Gate over Left-Front Staircase -->
+                <g id="cyberToriiGate" filter="url(#softHoloGlow)">
+                  <!-- Pillars -->
+                  <line x1="352" y1="542" x2="352" y2="496" stroke="#ff2a6d" stroke-width="4.5" stroke-linecap="round"/>
+                  <line x1="386" y1="559" x2="386" y2="513" stroke="#ff2a6d" stroke-width="4.5" stroke-linecap="round"/>
+                  <line x1="352" y1="542" x2="352" y2="496" stroke="#00f0ff" stroke-width="1.5"/>
+                  <line x1="386" y1="559" x2="386" y2="513" stroke="#00f0ff" stroke-width="1.5"/>
+                  <!-- Curved Kasagi Top Lintel -->
+                  <path d="M340,488 Q369,506 398,515" stroke="#00f0ff" stroke-width="5" fill="none" stroke-linecap="round"/>
+                  <path d="M345,498 L393,522" stroke="#ff2a6d" stroke-width="2.5" fill="none"/>
+                </g>
+
+                <!-- Courtyard Mini Holo-Terminals & Comms Masts -->
+                <g stroke="#00f0ff" stroke-width="1.2">
+                  <!-- Left Comms Antenna -->
+                  <line x1="278" y1="490" x2="278" y2="432"/>
+                  <circle cx="278" cy="430" r="2.5" fill="#ff2a6d" stroke="none"/>
+                  <!-- Right Comms Antenna -->
+                  <line x1="682" y1="490" x2="682" y2="434"/>
+                  <circle cx="682" cy="432" r="2.5" fill="#ff2a6d" stroke="none"/>
+                  <!-- Glowing Crimson Data Kiosks in Courtyard -->
+                  <polygon points="425,532 455,546 455,526 425,512" fill="#ff2a6d" fill-opacity="0.22" stroke="#ff2a6d"/>
+                  <polygon points="535,532 505,546 505,526 535,512" fill="#00f0ff" fill-opacity="0.22" stroke="#00f0ff"/>
+                </g>
+              </g>
+
+              <!-- PAGODA TIER 1 (GROUND HALL & SWEPT EAVES) -->
+              <g id="pagodaTier1">
+                <!-- Left & Right Walls -->
+                <polygon points="375,472 480,524 480,474 375,422" fill="#0d234a" stroke="#00f0ff" stroke-width="1.6" class="solid-fill"/>
+                <polygon points="585,472 480,524 480,474 585,422" fill="#081736" stroke="#00bcd4" stroke-width="1.6" class="solid-fill"/>
+                <!-- Glowing Shoji Cyber-Windows -->
+                <g fill="#ff2a6d" fill-opacity="0.45" stroke="#ff99bb" stroke-width="0.8">
+                  <polygon points="395,472 418,483 418,463 395,452"/>
+                  <polygon points="432,490 458,503 458,483 432,470"/>
+                  <polygon points="565,472 542,483 542,463 565,452"/>
+                  <polygon points="528,490 502,503 502,483 528,470"/>
+                </g>
+                <!-- Swept Neo-Pagoda Roof 1 -->
+                <path d="M480,382 L338,442 Q412,476 480,508 Q548,476 622,442 Z" fill="url(#roofTilePattern)" stroke="#00f0ff" stroke-width="2" class="solid-fill"/>
+                <!-- Upturned Eave Tips + Red Neon Lanterns -->
+                <path d="M338,442 Q408,482 480,508 Q552,482 622,442" fill="none" stroke="#7df9ff" stroke-width="2.4"/>
+                <circle cx="344" cy="452" r="3.5" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+                <circle cx="616" cy="452" r="3.5" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+                <circle cx="480" cy="516" r="4" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+              </g>
+
+              <!-- PAGODA TIER 2 (MID ARCOLOGY CORE) -->
+              <g id="pagodaTier2">
+                <polygon points="398,422 480,462 480,416 398,376" fill="#102a58" stroke="#00f0ff" stroke-width="1.6" class="solid-fill"/>
+                <polygon points="562,422 480,462 480,416 562,376" fill="#091b3e" stroke="#00bcd4" stroke-width="1.6" class="solid-fill"/>
+                <!-- Cyan Holo Windows -->
+                <polygon points="416,420 462,443 462,423 416,400" fill="#00f0ff" fill-opacity="0.32" stroke="#7df9ff" stroke-width="0.9"/>
+                <polygon points="544,420 498,443 498,423 544,400" fill="#b537f2" fill-opacity="0.32" stroke="#e879f9" stroke-width="0.9"/>
+
+                <!-- Swept Neo-Pagoda Roof 2 -->
+                <path d="M480,336 L362,388 Q422,418 480,446 Q538,418 598,388 Z" fill="url(#roofTilePattern)" stroke="#00f0ff" stroke-width="2" class="solid-fill"/>
+                <path d="M362,388 Q420,422 480,446 Q540,422 598,388" fill="none" stroke="#00f0ff" stroke-width="2.4"/>
+                <circle cx="368" cy="397" r="3.2" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+                <circle cx="592" cy="397" r="3.2" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+                <circle cx="480" cy="454" r="3.8" fill="#ff2a6d" filter="url(#crimsonGlow)"/>
+              </g>
+
+              <!-- PAGODA TIER 3 (UPPER COMMAND SANCTUM & ROOF PROJECTORS) -->
+              <g id="pagodaTier3">
+                <polygon points="422,368 480,396 480,356 422,328" fill="#133268" stroke="#00f0ff" stroke-width="1.5" class="solid-fill"/>
+                <polygon points="538,368 480,396 480,356 538,328" fill="#0b2149" stroke="#00bcd4" stroke-width="1.5" class="solid-fill"/>
+
+                <!-- Swept Top Pagoda Roof 3 -->
+                <path d="M480,295 L386,338 Q432,362 480,382 Q528,362 574,338 Z" fill="#0d2652" stroke="#7df9ff" stroke-width="2.2" class="solid-fill"/>
+                <path d="M480,295 L480,382 M433,317 L480,382 M527,317 L480,382" stroke="#00f0ff" stroke-width="1" stroke-opacity="0.55"/>
+
+                <!-- Spider-Verse Grease Pencil Ink Highlights -->
+                <path d="M382,337 Q432,365 480,385 Q528,365 578,337" fill="none" stroke="#040814" stroke-width="3.2" class="grease-stroke"/>
+                <path d="M384,336 Q432,363 480,383 Q528,363 576,336" fill="none" stroke="#00f0ff" stroke-width="1.8" filter="url(#softHoloGlow)"/>
+              </g>
+
+              <!-- UFOTABLE ELEMENTAL BREATHING ENERGY RIBBONS (WATER CYAN, CRIMSON FIRE, VIOLET) -->
+              <g class="elemental-ribbon" filter="url(#cyanGlow)">
+                <!-- Cyan Water-Breathing Spiraling Stream -->
+                <path d="M352,475 C305,435 375,380 445,370 C525,358 595,328 538,278" fill="none" stroke="url(#waterRibbonGrad)" stroke-width="6.5" stroke-linecap="round" opacity="0.82" class="ribbon-flow"/>
+                <path d="M352,475 C305,435 375,380 445,370 C525,358 595,328 538,278" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.9" class="ribbon-flow-fast"/>
+
+                <!-- Neon Crimson & Electric Violet Counter-Spiral -->
+                <path d="M608,468 C648,425 568,382 495,365 C415,348 360,318 422,272" fill="none" stroke="url(#fireRibbonGrad)" stroke-width="5.5" stroke-linecap="round" opacity="0.85" class="ribbon-flow-reverse"/>
+
+                <!-- Floating Water Foam / Spark Particles -->
+                <circle cx="338" cy="420" r="3.5" fill="#e0ffff"/>
+                <circle cx="352" cy="395" r="2.2" fill="#00f0ff"/>
+                <circle cx="602" cy="405" r="3.2" fill="#ff2a6d"/>
+                <circle cx="575" cy="348" r="2.8" fill="#b537f2"/>
+              </g>
+
+              <!-- CURVED FLOATING HOLOGRAM BANNERS ("TEMPEST FEDERATION") -->
+              <g id="tempestCurvedBanners" class="holo-ring-pulse">
+                <!-- Orbital Ring Arc -->
+                <ellipse cx="480" cy="412" rx="192" ry="64" fill="none" stroke="#00f0ff" stroke-width="1.3" stroke-dasharray="16 8 4 8" opacity="0.65"/>
+
+                <!-- Left Curved Hologram Signboard -->
+                <path d="M306,396 Q350,428 416,444 L416,482 Q350,466 306,434 Z" fill="#00f0ff" fill-opacity="0.16" stroke="#00f0ff" stroke-width="1.8" filter="url(#softHoloGlow)"/>
+                <text transform="matrix(0.92, 0.36, 0, 1, 318, 422)" fill="#e0ffff" font-family="Orbitron, sans-serif" font-weight="800" font-size="13.5" letter-spacing="1.2">
+                  TEMPEST
+                </text>
+                <text transform="matrix(0.92, 0.36, 0, 1, 315, 438)" fill="#7df9ff" font-family="Chakra Petch, sans-serif" font-weight="700" font-size="10.5" letter-spacing="1.4">
+                  FEDERATION
+                </text>
+
+                <!-- Right Curved Hologram Signboard -->
+                <path d="M654,396 Q610,428 544,444 L544,482 Q610,466 654,434 Z" fill="#00f0ff" fill-opacity="0.16" stroke="#00f0ff" stroke-width="1.8" filter="url(#softHoloGlow)"/>
+                <text transform="matrix(0.92, -0.36, 0, 1, 556, 458)" fill="#e0ffff" font-family="Orbitron, sans-serif" font-weight="800" font-size="13.5" letter-spacing="1.2">
+                  TEMPEST
+                </text>
+                <text transform="matrix(0.92, -0.36, 0, 1, 554, 474)" fill="#7df9ff" font-family="Chakra Petch, sans-serif" font-weight="700" font-size="10.5" letter-spacing="1.4">
+                  FEDERATION
+                </text>
+              </g>
+
+              <!-- HOLOGRAPHIC PROJECTION LIGHT CONES FROM ROOF -->
+              <g id="crestProjectorBeams">
+                <polygon points="480,342 365,175 595,175" fill="url(#holoBeamGrad)"/>
+                <polygon points="412,340 375,210 432,210" fill="url(#holoBeamGrad)" opacity="0.7"/>
+                <polygon points="548,340 528,210 585,210" fill="url(#holoBeamGrad)" opacity="0.7"/>
+                <!-- Emitter Lens Nodes -->
+                <ellipse cx="480" cy="342" rx="14" ry="6" fill="#e0ffff" filter="url(#cyanGlow)"/>
+                <circle cx="412" cy="340" r="4.5" fill="#7df9ff" filter="url(#cyanGlow)"/>
+                <circle cx="548" cy="340" r="4.5" fill="#7df9ff" filter="url(#cyanGlow)"/>
+              </g>
+
+              <!-- =============================================================== -->
+              <!-- FLOATING HOLOGRAPHIC CHARACTER CREST                            -->
+              <!-- Blue Hologram Wreath & Banners + Full-Color Voxel Characters    -->
+              <!-- =============================================================== -->
+              <g id="tempestCharacterCrest" class="crest-floater" transform="translate(480, 178)">
+
+                <!-- Outer Holographic Crest Aura & Concentric Ring -->
+                <circle cx="0" cy="0" r="126" fill="#00f0ff" fill-opacity="0.06" stroke="#00f0ff" stroke-width="1.2" stroke-dasharray="10 6"/>
+                <circle cx="0" cy="0" r="110" fill="#04132c" fill-opacity="0.72" stroke="#38bdf8" stroke-width="2.4" filter="url(#softHoloGlow)"/>
+
+                <!-- Sacred Geometric Rune Diamond Behind Characters -->
+                <g stroke="#00f0ff" stroke-width="1.2" fill="none" opacity="0.65">
+                  <polygon points="0,-78 24,-54 0,-30 -24,-54"/>
+                  <polygon points="0,-70 16,-54 0,-38 -16,-54" fill="#00f0ff" fill-opacity="0.2"/>
+                  <line x1="-58" y1="-40" x2="58" y2="-40" stroke-dasharray="4 4"/>
+                </g>
+
+                <!-- BLUE HOLOGRAM LAUREL WREATHS (Left & Right) -->
+                <g id="blueHoloLaurel" fill="#00e5ff" fill-opacity="0.34" stroke="#7df9ff" stroke-width="1.3" filter="url(#softHoloGlow)">
+                  <!-- Left Wreath Leaves -->
+                  <ellipse cx="-106" cy="24" rx="14" ry="6" transform="rotate(-55 -106 24)"/>
+                  <ellipse cx="-112" cy="4" rx="14" ry="6" transform="rotate(-40 -112 4)"/>
+                  <ellipse cx="-113" cy="-18" rx="14" ry="6" transform="rotate(-25 -113 -18)"/>
+                  <ellipse cx="-108" cy="-40" rx="14" ry="6" transform="rotate(-10 -108 -40)"/>
+                  <ellipse cx="-97" cy="-60" rx="14" ry="6" transform="rotate(12 -97 -60)"/>
+                  <ellipse cx="-96" cy="44" rx="14" ry="6" transform="rotate(-70 -96 44)"/>
+                  <!-- Right Wreath Leaves -->
+                  <ellipse cx="106" cy="24" rx="14" ry="6" transform="rotate(55 106 24)"/>
+                  <ellipse cx="112" cy="4" rx="14" ry="6" transform="rotate(40 112 4)"/>
+                  <ellipse cx="113" cy="-18" rx="14" ry="6" transform="rotate(25 113 -18)"/>
+                  <ellipse cx="108" cy="-40" rx="14" ry="6" transform="rotate(10 108 -40)"/>
+                  <ellipse cx="97" cy="-60" rx="14" ry="6" transform="rotate(-12 97 -60)"/>
+                  <ellipse cx="96" cy="44" rx="14" ry="6" transform="rotate(70 96 44)"/>
+                </g>
+
+                <!-- TOP BLUE HOLOGRAM SCROLL BANNER ("TEMPEST FEDERATION") -->
+                <g filter="url(#softHoloGlow)">
+                  <path d="M-96,-74 Q0,-116 96,-74 L86,-52 Q0,-92 -86,-52 Z" fill="#022c4a" fill-opacity="0.9" stroke="#00f0ff" stroke-width="2.2"/>
+                  <!-- Ornate Cyan Hologram Scroll Curls -->
+                  <circle cx="-95" cy="-66" r="8" fill="#00f0ff" fill-opacity="0.35" stroke="#7df9ff" stroke-width="1.8"/>
+                  <circle cx="95" cy="-66" r="8" fill="#00f0ff" fill-opacity="0.35" stroke="#7df9ff" stroke-width="1.8"/>
+                  <path id="topCrestArc" d="M-78,-62 Q0,-98 78,-62" fill="none"/>
+                  <text fill="#e0ffff" font-family="Orbitron, sans-serif" font-size="11.5" font-weight="900" letter-spacing="1.4" text-anchor="middle">
+                    <textPath href="#topCrestArc" startOffset="50%">TEMPEST FEDERATION</textPath>
+                  </text>
+                </g>
+
+                <!-- =========================================================== -->
+                <!-- FULL-COLOR VOXEL CHARACTERS INSIDE THE BLUE HOLOGRAM CREST   -->
+                <!-- =========================================================== -->
+
+                <!-- 1. LEFT VOXEL CHARACTER: CRIMSON KIJIN GENERAL (RED ROBES, BLACK HORNS) -->
+                <g class="voxel-char" transform="translate(-54, 4)">
+                  <!-- Red Haori Coat & White Collar Trim -->
+                  <polygon points="-32,58 -24,-6 24,-6 30,58" fill="#c81e32" stroke="#1a0812" stroke-width="1.8"/>
+                  <polygon points="-28,-8 0,12 28,-8 22,-18 0,-4 -22,-18" fill="#f1f5f9" stroke="#1e293b" stroke-width="1.5"/>
+                  <!-- Gold Lion Clasp & Belt -->
+                  <rect x="-8" y="4" width="16" height="14" rx="2" fill="#f59e0b" stroke="#451a03" stroke-width="1.3"/>
+                  <rect x="-10" y="28" width="20" height="14" fill="#fbbf24" stroke="#451a03" stroke-width="1.2"/>
+                  <!-- Outstretched Right Hand -->
+                  <rect x="-46" y="16" width="16" height="13" rx="1" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.4"/>
+                  <!-- Voxel Head -->
+                  <rect x="-18" y="-42" width="36" height="30" rx="2" fill="#f5cba7" stroke="#1e293b" stroke-width="1.6"/>
+                  <!-- Golden Eyes & Scar -->
+                  <rect x="-11" y="-29" width="6" height="6" fill="#f59e0b"/>
+                  <rect x="5" y="-29" width="6" height="6" fill="#f59e0b"/>
+                  <line x1="8" y1="-34" x2="8" y2="-18" stroke="#b91c1c" stroke-width="1.4"/>
+                  <!-- Spiky Crimson Voxel Hair -->
+                  <polygon points="-22,-36 -18,-54 -8,-48 0,-58 10,-50 20,-54 23,-36 16,-38 0,-42 -16,-38" fill="#dc2626" stroke="#450a0a" stroke-width="1.5"/>
+                  <!-- Twin Black Kijin Horns -->
+                  <polygon points="-12,-46 -9,-63 -4,-47" fill="#18181b" stroke="#00f0ff" stroke-width="0.7"/>
+                  <polygon points="12,-46 9,-63 4,-47" fill="#18181b" stroke="#00f0ff" stroke-width="0.7"/>
+                </g>
+
+                <!-- 2. RIGHT VOXEL CHARACTER: VIOLET SECRETARY WARRIOR + WRAPPED GREATSWORD -->
+                <g class="voxel-char" transform="translate(52, 6)">
+                  <!-- Tailored Purple Business Suit -->
+                  <polygon points="-24,56 -20,-6 22,-6 26,56" fill="#581c87" stroke="#1e1b4b" stroke-width="1.8"/>
+                  <!-- Light Green Shirt Lapel -->
+                  <polygon points="-8,-6 0,10 8,-6" fill="#bef264" stroke="#1e293b" stroke-width="1.2"/>
+                  <!-- Gold Suit Buttons -->
+                  <circle cx="0" cy="18" r="2" fill="#fbbf24"/>
+                  <circle cx="0" cy="28" r="2" fill="#fbbf24"/>
+                  <!-- Voxel Head -->
+                  <rect x="-17" y="-40" width="34" height="29" rx="2" fill="#fde2cc" stroke="#1e293b" stroke-width="1.6"/>
+                  <!-- Violet Eyes -->
+                  <rect x="-10" y="-27" width="6" height="6" fill="#a855f7"/>
+                  <rect x="4" y="-27" width="6" height="6" fill="#a855f7"/>
+                  <!-- Lavender Ponytail & Hair -->
+                  <polygon points="-21,-32 -18,-50 0,-53 19,-48 21,-28 15,-36 -14,-36" fill="#c084fc" stroke="#3b0764" stroke-width="1.5"/>
+                  <!-- Single Center Obsidian Horn -->
+                  <polygon points="-3,-46 0,-64 4,-46" fill="#18181b" stroke="#e879f9" stroke-width="0.8"/>
+                  <!-- Wrapped Great-Sword Held Diagonally -->
+                  <g transform="rotate(-18 28 10)">
+                    <rect x="22" y="-68" width="13" height="128" rx="1.5" fill="#78350f" stroke="#1e1b4b" stroke-width="1.5"/>
+                    <!-- White Cloth Bandage Wraps -->
+                    <rect x="21" y="-36" width="15" height="34" fill="#e2e8f0" stroke="#334155" stroke-width="1.2"/>
+                    <line x1="21" y1="-26" x2="36" y2="-22" stroke="#475569" stroke-width="1.2"/>
+                    <line x1="21" y1="-14" x2="36" y2="-10" stroke="#475569" stroke-width="1.2"/>
+                  </g>
+                </g>
+
+                <!-- 3. CENTER VOXEL CHARACTER: BLUE-HAIRED LEADER + GLOWING CYAN SLIME -->
+                <g class="voxel-char" transform="translate(0, 14)">
+                  <!-- Dark Navy Long Coat with Gold Trim & Fur Collar -->
+                  <polygon points="-30,56 -20,-4 20,-4 30,56" fill="#1e3a5f" stroke="#091526" stroke-width="1.8"/>
+                  <line x1="-6" y1="2" x2="-6" y2="52" stroke="#fbbf24" stroke-width="1.6"/>
+                  <line x1="6" y1="2" x2="6" y2="52" stroke="#fbbf24" stroke-width="1.6"/>
+                  <!-- Fluffy Winter Collar -->
+                  <rect x="-20" y="-10" width="40" height="10" rx="3" fill="#e2e8f0" stroke="#334155" stroke-width="1.4"/>
+                  <!-- Voxel Head -->
+                  <rect x="-18" y="-38" width="36" height="28" rx="2" fill="#fde2cc" stroke="#1e293b" stroke-width="1.6"/>
+                  <!-- Bright Golden Eyes -->
+                  <rect x="-11" y="-26" width="6.5" height="6.5" fill="#f59e0b"/>
+                  <rect x="4.5" y="-26" width="6.5" height="6.5" fill="#f59e0b"/>
+                  <!-- Flowing Sky-Cyan Voxel Hair -->
+                  <polygon points="-23,-10 -23,-38 -16,-49 0,-52 16,-49 23,-38 23,-10 17,-10 16,-34 -16,-34 -17,-10" fill="#38bdf8" stroke="#0c4a6e" stroke-width="1.5"/>
+
+                  <!-- Front Glowing Voxel Slime Mascot -->
+                  <g transform="translate(-14, 42)" filter="url(#softHoloGlow)">
+                    <rect x="-18" y="-12" width="36" height="24" rx="6" fill="#38bdf8" fill-opacity="0.88" stroke="#e0ffff" stroke-width="1.8"/>
+                    <rect x="-12" y="-16" width="24" height="6" rx="2" fill="#7df9ff"/>
+                    <circle cx="-6" cy="-1" r="2.2" fill="#082f49"/>
+                    <circle cx="6" cy="-1" r="2.2" fill="#082f49"/>
+                    <path d="M-4,4 Q0,8 4,4" fill="none" stroke="#082f49" stroke-width="1.6" stroke-linecap="round"/>
+                  </g>
+                </g>
+
+                <!-- BLUE HOLOGRAM WATER WAVES & BOTTOM "TEMPEST" RIBBON -->
+                <g filter="url(#softHoloGlow)">
+                  <!-- Swirling Cyan Water Crest Waves -->
+                  <path d="M-92,58 Q-65,40 -42,60 Q0,78 42,60 Q68,40 92,58" fill="none" stroke="#00f0ff" stroke-width="3.5" stroke-linecap="round"/>
+                  <path d="M-68,72 Q0,104 68,72 L60,92 Q0,120 -60,92 Z" fill="#022c4a" fill-opacity="0.94" stroke="#00f0ff" stroke-width="2.2"/>
+                  <text x="0" y="95" fill="#e0ffff" font-family="Orbitron, sans-serif" font-size="13" font-weight="900" letter-spacing="2.2" text-anchor="middle">
+                    TEMPEST
+                  </text>
+                </g>
+
+                <!-- Vertical Hologram Scan Bar sweeping across Crest -->
+                <rect x="-115" y="-4" width="230" height="5" fill="#00f0ff" fill-opacity="0.35" class="holo-scan-bar" pointer-events="none"/>
+              </g>
+
+              <!-- TACTICAL CALLOUT LINES & HOTSPOTS FOR TEMPEST HQ -->
+              <g id="tempestHotspots">
+                <!-- Hotspot 1: Character Crest Projector -->
+                <g class="hotspot-node" onclick="selectHotspot('tempest_crest')" transform="translate(612, 165)">
+                  <circle cx="0" cy="0" r="8" fill="#00f0ff" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#00f0ff" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                  <polyline points="8,0 24,-14 96,-14" fill="none" stroke="#00f0ff" stroke-width="1.1" opacity="0.8"/>
+                  <text x="28" y="-19" fill="#00f0ff" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">CREST EMITTER // HQ-01</text>
+                </g>
+
+                <!-- Hotspot 2: Elemental Breathing Core -->
+                <g class="hotspot-node" onclick="selectHotspot('tempest_core')" transform="translate(592, 355)">
+                  <circle cx="0" cy="0" r="8" fill="#ff2a6d" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#ff2a6d" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                  <polyline points="8,0 26,-10 105,-10" fill="none" stroke="#ff2a6d" stroke-width="1.1" opacity="0.85"/>
+                  <text x="30" y="-15" fill="#ff99bb" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">MANA-BREATH REACTOR</text>
+                </g>
+
+                <!-- Hotspot 3: Cyber-Torii Perimeter Gate -->
+                <g class="hotspot-node" onclick="selectHotspot('tempest_gate')" transform="translate(342, 505)">
+                  <circle cx="0" cy="0" r="8" fill="#00f0ff" fill-opacity="0.3" class="hotspot-ping"/>
+                  <circle cx="0" cy="0" r="5" fill="#00f0ff" stroke="#ffffff" stroke-width="1.5" class="core"/>
+                  <polyline points="-8,0 -28,-12 -112,-12" fill="none" stroke="#00f0ff" stroke-width="1.1" opacity="0.8"/>
+                  <text x="-110" y="-17" fill="#7df9ff" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">TORII SHIELD GATE</text>
+                </g>
+              </g>
+            </g>
+
+            <!-- =================================================================== -->
+            <!-- BUILDING 2: FEDERATION TRADE HALL (TIERS 1 TO 4 PROGRESSION)        -->
+            <!-- Nested Parabolic Shell-Arch Opera-Vault Architecture                -->
+            <!-- =================================================================== -->
+            
+
+            <!-- HUD CORNER RETICLES INSIDE SVG (EXPORTED CLEANLY WITH SVG!) -->
+            <g id="svgHudFrame" stroke="#00f0ff" stroke-width="1.4" fill="none" opacity="0.6">
+              <polyline points="24,48 24,24 48,24"/>
+              <polyline points="936,48 936,24 912,24"/>
+              <polyline points="24,612 24,636 48,636"/>
+              <polyline points="936,612 936,636 912,636"/>
+              <text x="38" y="42" fill="#00f0ff" stroke="none" font-family="JetBrains Mono, monospace" font-size="10" letter-spacing="1.5" id="svgHeaderLabel">MIDNIGHT CITY HOLOMAP // TEMPEST FEDERATION HQ-01</text>
+            </g>
+          </svg>

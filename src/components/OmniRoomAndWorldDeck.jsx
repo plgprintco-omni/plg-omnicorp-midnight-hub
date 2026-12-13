@@ -510,7 +510,7 @@ export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
               <span className="rounded-md border-2 border-cyan-300 bg-gradient-to-r from-[#041024] via-[#12092b] to-[#24071c] px-2 py-0.5 text-[9px] font-black text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.85)] whitespace-nowrap">
                 🏯 TEMPEST HOLO-HQ ⚡
               </span>
-              <TempestHoloCrestMini size={38} />
+              <TempestHoloCrestMini size={56} />
             </button>
 
             {/* =================================================================== */}

@@ -1379,54 +1379,65 @@ function verifyTempestInboundAuth(req) {
         Number(fedMeta.totalCrystalVolume || 0)
       );
 
-      // Composite HoloGauge Points (HGP):
+      // Composite HoloGauge Points (HGP) across 4 Evolution Levels:
       // +100 HGP per Completed Transaction
       // +25 HGP per Active/In-Flight Signed Webhook Order
       // +1 HGP per 10 Gross Crystals transacted
       // +1 HGP per 2 Units Crafted/Delivered
-      // Tier 1 (Small Outpost):       0 .. 999 HGP   (0 - 9 Completed Tx baseline)
-      // Tier 2 (Medium Grand HQ):  1000 .. 2499 HGP  (Unlocks at 10 Completed Tx or equivalent volume)
-      // Tier 3 (Large Citadel):    2500+ HGP         (Unlocks at 25 Completed Tx or equivalent volume)
+      // Level 1 (Holographic Blueprint SVG):    0 ..  499 HGP (0 - 4 Tx)
+      // Level 2 (Tempest Small Outpost):      500 .. 1499 HGP (Unlocks @ 5 Tx or 500 HGP)
+      // Level 3 (Tempest Medium Exchange):   1500 .. 2999 HGP (Unlocks @ 15 Tx or 1,500 HGP)
+      // Level 4 (Tempest Large Citadel):     3000+ HGP        (Unlocks @ 30 Tx or 3,000 HGP)
       const txPoints = effectiveCompletedTx * 100;
       const activePoints = activeOrders.length * 25;
       const crystalPoints = Math.floor(grossFederationCrystals / 10);
       const unitPoints = Math.floor(totalUnitsDelivered / 2);
       const totalHoloPoints = txPoints + activePoints + crystalPoints + unitPoints;
 
-      const TIER_1_MAX = 1000;
-      const TIER_2_MAX = 2500;
+      const LV1_MAX = 500;
+      const LV2_MAX = 1500;
+      const LV3_MAX = 3000;
 
       let currentTier = 1;
-      let tierName = 'STAGE I // TEMPEST OUTPOST (SMALL)';
-      let nextTierName = 'STAGE II // FEDERATION EXCHANGE (MEDIUM)';
+      let maxTiers = 4;
+      let tierName = 'LEVEL 1 // HOLOGRAPHIC BLUEPRINT PROJECTION';
+      let nextTierName = 'LEVEL 2 // TEMPEST OUTPOST (SMALL HQ)';
       let tierFloorPts = 0;
-      let tierCeilingPts = TIER_1_MAX;
-      let txNeededForNext = Math.max(0, 10 - effectiveCompletedTx);
+      let tierCeilingPts = LV1_MAX;
+      let txNeededForNext = Math.max(0, 5 - effectiveCompletedTx);
 
-      if (totalHoloPoints >= TIER_2_MAX || effectiveCompletedTx >= 25) {
-        currentTier = 3;
-        tierName = 'STAGE III // GRAND ARCOLOGY CITADEL (LARGE)';
+      if (totalHoloPoints >= LV3_MAX || effectiveCompletedTx >= 30) {
+        currentTier = 4;
+        tierName = 'LEVEL 4 // SOVEREIGN ARCOLOGY CITADEL (LARGE HQ)';
         nextTierName = 'MAX EVOLUTION // SOVEREIGN CITADEL';
-        tierFloorPts = TIER_2_MAX;
+        tierFloorPts = LV3_MAX;
         tierCeilingPts = Math.max(totalHoloPoints, 5000);
         txNeededForNext = 0;
-      } else if (totalHoloPoints >= TIER_1_MAX || effectiveCompletedTx >= 10) {
+      } else if (totalHoloPoints >= LV2_MAX || effectiveCompletedTx >= 15) {
+        currentTier = 3;
+        tierName = 'LEVEL 3 // FEDERATION EXCHANGE (MEDIUM HQ)';
+        nextTierName = 'LEVEL 4 // SOVEREIGN ARCOLOGY CITADEL (LARGE HQ)';
+        tierFloorPts = LV2_MAX;
+        tierCeilingPts = LV3_MAX;
+        txNeededForNext = Math.max(0, 30 - effectiveCompletedTx);
+      } else if (totalHoloPoints >= LV1_MAX || effectiveCompletedTx >= 5) {
         currentTier = 2;
-        tierName = 'STAGE II // FEDERATION EXCHANGE (MEDIUM)';
-        nextTierName = 'STAGE III // GRAND ARCOLOGY CITADEL (LARGE)';
-        tierFloorPts = TIER_1_MAX;
-        tierCeilingPts = TIER_2_MAX;
-        txNeededForNext = Math.max(0, 25 - effectiveCompletedTx);
+        tierName = 'LEVEL 2 // TEMPEST OUTPOST (SMALL HQ)';
+        nextTierName = 'LEVEL 3 // FEDERATION EXCHANGE (MEDIUM HQ)';
+        tierFloorPts = LV1_MAX;
+        tierCeilingPts = LV2_MAX;
+        txNeededForNext = Math.max(0, 15 - effectiveCompletedTx);
       }
 
       const span = Math.max(1, tierCeilingPts - tierFloorPts);
       const intoTier = Math.max(0, Math.min(span, totalHoloPoints - tierFloorPts));
-      const gaugePct = currentTier === 3 ? 100 : Math.min(99.9, Number(((intoTier / span) * 100).toFixed(1)));
-      const pointsToNextTier = currentTier === 3 ? 0 : Math.max(0, tierCeilingPts - totalHoloPoints);
+      const gaugePct = currentTier === 4 ? 100 : Math.min(99.9, Number(((intoTier / span) * 100).toFixed(1)));
+      const pointsToNextTier = currentTier === 4 ? 0 : Math.max(0, tierCeilingPts - totalHoloPoints);
 
       res.status(200).json({
         ok: true,
         currentTier,
+        maxTiers,
         tierName,
         nextTierName,
         gaugePct,
