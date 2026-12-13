@@ -3804,6 +3804,113 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   }
 }
 
+// =============================================================================
+// MINIMUM 100+ INGREDIENT RESTOCK ENGINE (ingredientRestockJob)
+// =============================================================================
+const SKILL_INGREDIENT_RESTOCK_PROFILES = {
+  cooking: {
+    gatherSkill: 'fishing',
+    preferredSourceId: 'canal_eddy',
+    district: 'central',
+    trackedItems: ['fish', 'river_eel'],
+    label: 'Raw Fish & River Eel (for Cooking)'
+  },
+  smithing: {
+    gatherSkill: 'mining',
+    preferredSourceId: 'copper_vein',
+    district: 'copper-bison-miners-cave',
+    trackedItems: ['copper_ore', 'iron_ore'],
+    label: 'Copper/Iron Ore (for Smithing)'
+  },
+  crafting: {
+    gatherSkill: 'woodcutting',
+    preferredSourceId: 'timber_stand',
+    district: 'cedar-bison-forest',
+    trackedItems: ['wood', 'timber', 'biofiber_thread'],
+    label: 'Crafting Precursors (100+ Batch)'
+  },
+  chemistry: {
+    gatherSkill: 'farming',
+    preferredSourceId: 'mycelium_nursery',
+    district: 'bison-valley',
+    trackedItems: ['mushroom', 'violet_herb'],
+    label: 'Botanical Reagents (for Chemistry)'
+  }
+};
+
+export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) {
+  const cleanSkill = String(targetSkillId || '').toLowerCase();
+  const minBatchTarget = Math.max(100, Math.min(2000, Math.round(Number(brain?.minIngredientRestockQty || 100))));
+  const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+
+  const countItems = (itemIds = []) =>
+    itemIds.reduce((sum, id) => sum + Number(bagMap.get(id) || 0), 0);
+
+  const existingLock = brain?.ingredientRestockJob;
+  if (existingLock && existingLock.active && existingLock.forSkillId === cleanSkill) {
+    const heldNow = countItems(existingLock.trackedItems || []);
+    const reqTarget = Math.max(100, Number(existingLock.targetQty || minBatchTarget));
+    if (heldNow >= reqTarget) {
+      return { completedRestock: true, heldNow, reqTarget };
+    }
+    return {
+      needsRestock: true,
+      restockJob: { ...existingLock, currentQty: heldNow, targetQty: reqTarget }
+    };
+  }
+
+  const matchingCraftableRecipes = (snapshot?.recipes || []).filter(
+    (r) => String(r.skill || '').toLowerCase() === cleanSkill && Number(r.craftableBatches ?? 1) > 0
+  );
+
+  if (cleanSkill === 'cooking') {
+    const cookableRawHeld = countItems(['fish', 'river_eel']);
+    if (cookableRawHeld <= 0 && matchingCraftableRecipes.length === 0) {
+      const prof = SKILL_INGREDIENT_RESTOCK_PROFILES.cooking;
+      return {
+        needsRestock: true,
+        restockJob: {
+          active: true,
+          forSkillId: 'cooking',
+          gatherSkill: prof.gatherSkill,
+          preferredSourceId: prof.preferredSourceId,
+          district: prof.district,
+          trackedItems: prof.trackedItems,
+          label: prof.label,
+          currentQty: cookableRawHeld,
+          targetQty: minBatchTarget,
+          startedAt: new Date().toISOString()
+        }
+      };
+    }
+    return { needsRestock: false };
+  }
+
+  const prof = SKILL_INGREDIENT_RESTOCK_PROFILES[cleanSkill];
+  if (prof && matchingCraftableRecipes.length === 0) {
+    const heldNow = countItems(prof.trackedItems);
+    if (heldNow < 5) {
+      return {
+        needsRestock: true,
+        restockJob: {
+          active: true,
+          forSkillId: cleanSkill,
+          gatherSkill: prof.gatherSkill,
+          preferredSourceId: prof.preferredSourceId,
+          district: prof.district,
+          trackedItems: prof.trackedItems,
+          label: prof.label,
+          currentQty: heldNow,
+          targetQty: minBatchTarget,
+          startedAt: new Date().toISOString()
+        }
+      };
+    }
+  }
+
+  return { needsRestock: false };
+}
+
 export async function executeAutonomousHostedStep(creds, options = {}) {
   try {
     const tempestOut = await runAutonomousTempestFulfillment(creds);
@@ -3858,23 +3965,25 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     Array.isArray(brain.skillSchedule.stages) &&
     brain.skillSchedule.stages.length > 0
   ) {
-    const scheduleMode =
-      String(brain.skillSchedule.mode || 'sequential').toLowerCase() === 'concurrent'
-        ? 'concurrent'
-        : 'sequential';
+    const rawMode = String(brain.skillSchedule.mode || (brain.skillSchedule.stages.length > 1 ? 'concurrent' : 'sequential')).toLowerCase();
+    const scheduleMode = rawMode === 'sequential' ? 'sequential' : 'concurrent';
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
     let curIdx = Math.max(0, Number(brain.skillSchedule.currentStageIndex || 0));
     if (curIdx >= stages.length) curIdx = 0;
+    let needsPersist = brain.skillSchedule.mode !== scheduleMode;
 
-    // Update all live levels first
     for (const st of stages) {
       const sid = String(st.skillId || '').toLowerCase();
-      st.currentLevel = liveSkillLevelMap.get(sid) ?? st.currentLevel ?? st.startLevel ?? 1;
-      if (st.currentLevel >= Number(st.targetLevel || 99)) {
+      const prevRecordedLvl = Number(st.currentLevel ?? st.startLevel ?? 1);
+      const liveLvlNow = liveSkillLevelMap.get(sid) ?? prevRecordedLvl;
+      if (liveLvlNow !== prevRecordedLvl) needsPersist = true;
+      st.currentLevel = liveLvlNow;
+      if (liveLvlNow >= Number(st.targetLevel || 99)) {
         if (st.status !== 'completed') {
           st.status = 'completed';
           st.completedAt = new Date().toISOString();
           scheduleRotated = true;
+          needsPersist = true;
         }
       }
     }
@@ -3891,17 +4000,20 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
     const currentCandidate = stages[curIdx];
     const currentFinalTarget = Number(currentCandidate.targetLevel || 99);
-    const currentLiveLvl = currentCandidate.currentLevel;
+    const currentLiveLvl = Number(currentCandidate.currentLevel || 1);
 
     if (scheduleMode === 'concurrent' && stages.length > 1) {
-      // CONCURRENT ROUND-ROBIN MODE:
-      // Each turn trains the active skill until it gains +1 level (`stepGoalLevel`),
-      // then rotates evenly to the next incomplete skill in the ring!
+      const anchorStart = Number(
+        currentCandidate.sliceStartLevel !== undefined
+          ? currentCandidate.sliceStartLevel
+          : (currentCandidate.startLevel !== undefined ? currentCandidate.startLevel : currentLiveLvl)
+      );
       let stepGoal = Number(currentCandidate.stepGoalLevel || 0);
-      if (!stepGoal || stepGoal <= Number(currentCandidate.sliceStartLevel || 0)) {
-        currentCandidate.sliceStartLevel = currentLiveLvl;
-        stepGoal = Math.min(currentFinalTarget, currentLiveLvl + 1);
+      if (!stepGoal || stepGoal <= anchorStart) {
+        currentCandidate.sliceStartLevel = anchorStart;
+        stepGoal = Math.min(currentFinalTarget, anchorStart + 1);
         currentCandidate.stepGoalLevel = stepGoal;
+        needsPersist = true;
       }
 
       if (currentCandidate.status === 'completed' || currentLiveLvl >= stepGoal) {
@@ -3916,6 +4028,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         const nextIdx = findNextIncompleteStageIndex(curIdx);
         if (nextIdx === -1) {
           scheduleRotated = true;
+          needsPersist = true;
           scheduleNotification = {
             type: 'ALL_STAGES_COMPLETED',
             title: 'All Concurrent Skill Targets Reached!',
@@ -3923,16 +4036,22 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
           };
         } else if (nextIdx !== curIdx) {
           scheduleRotated = true;
+          needsPersist = true;
           const prevName = currentCandidate.skillName;
           curIdx = nextIdx;
           const nextSt = stages[curIdx];
-          nextSt.status = 'active';
+          for (let i = 0; i < stages.length; i++) {
+            if (stages[i].status !== 'completed') {
+              stages[i].status = i === curIdx ? 'active' : 'pending';
+            }
+          }
           nextSt.sliceStartLevel = nextSt.currentLevel;
           nextSt.stepGoalLevel = Math.min(Number(nextSt.targetLevel || 99), nextSt.currentLevel + 1);
           activeScheduleStage = nextSt;
+          brain.ingredientRestockJob = null;
           scheduleNotification = {
             type: 'CONCURRENT_LEVEL_ROTATE',
-            title: 'Concurrent +1 Lv Hit: ' + prevName + ' Lv.' + currentLiveLvl + '!',
+            title: '🔄 +1 Lv Switch: ' + prevName + ' hit Lv.' + currentLiveLvl + '!',
             body:
               'Alternating evenly to ' +
               nextSt.skillName +
@@ -3940,17 +4059,17 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
               nextSt.currentLevel +
               ' -> Lv.' +
               nextSt.stepGoalLevel +
-              ' / Goal Lv.' +
+              ' / Final Lv.' +
               nextSt.targetLevel +
               ')!'
           };
         } else {
-          // Only 1 incomplete skill remains in the ring — advance its slice +1 toward final target!
           currentCandidate.status = 'active';
           currentCandidate.sliceStartLevel = currentLiveLvl;
           currentCandidate.stepGoalLevel = Math.min(currentFinalTarget, currentLiveLvl + 1);
           activeScheduleStage = currentCandidate;
           scheduleRotated = true;
+          needsPersist = true;
         }
       } else {
         for (let i = 0; i < stages.length; i++) {
@@ -3961,55 +4080,35 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         activeScheduleStage = currentCandidate;
       }
     } else {
-      // SEQUENTIAL IN-ORDER MODE:
-      let guard = 0;
-      while (guard < stages.length) {
-        const candidate = stages[curIdx];
-        const liveLvl = candidate.currentLevel;
-
-        if (candidate.status === 'completed' || liveLvl >= Number(candidate.targetLevel || 99)) {
-          if (candidate.status !== 'completed') {
-            candidate.status = 'completed';
-            candidate.completedAt = new Date().toISOString();
-          }
-          scheduleRotated = true;
-          const nextIdx = findNextIncompleteStageIndex(curIdx);
-          if (nextIdx !== -1) {
-            curIdx = nextIdx;
-            stages[curIdx].status = 'active';
-            scheduleNotification = {
-              type: 'STAGE_COMPLETED_ADVANCE',
-              title: 'Skill Target Hit: ' + candidate.skillName + ' Lv.' + liveLvl + '!',
-              body:
-                'Completed ' +
-                candidate.skillName +
-                ' Lv.' +
-                candidate.targetLevel +
-                '. Advancing in order to ' +
-                stages[curIdx].skillName +
-                ' -> Lv.' +
-                stages[curIdx].targetLevel +
-                '!'
-            };
-            activeScheduleStage = stages[curIdx];
-            break;
-          } else {
-            scheduleNotification = {
-              type: 'ALL_STAGES_COMPLETED',
-              title: 'All Highlighted Skill Targets Reached!',
-              body: 'Completed every stage in your Focus Schedule!'
-            };
-            break;
-          }
-        } else {
+      const liveLvl = currentCandidate.currentLevel;
+      if (currentCandidate.status === 'completed' || liveLvl >= currentFinalTarget) {
+        currentCandidate.status = 'completed';
+        currentCandidate.completedAt = new Date().toISOString();
+        scheduleRotated = true;
+        needsPersist = true;
+        const nextIdx = findNextIncompleteStageIndex(curIdx);
+        if (nextIdx !== -1) {
+          curIdx = nextIdx;
           for (let i = 0; i < stages.length; i++) {
             if (stages[i].status !== 'completed') {
               stages[i].status = i === curIdx ? 'active' : 'pending';
             }
           }
-          activeScheduleStage = candidate;
-          break;
+          activeScheduleStage = stages[curIdx];
+          brain.ingredientRestockJob = null;
+          scheduleNotification = {
+            type: 'STAGE_COMPLETED_ADVANCE',
+            title: 'Skill Target Hit: ' + currentCandidate.skillName + ' Lv.' + liveLvl + '!',
+            body: 'Advancing in order to ' + stages[curIdx].skillName + ' -> Lv.' + stages[curIdx].targetLevel + '!'
+          };
         }
+      } else {
+        for (let i = 0; i < stages.length; i++) {
+          if (stages[i].status !== 'completed') {
+            stages[i].status = i === curIdx ? 'active' : 'pending';
+          }
+        }
+        activeScheduleStage = currentCandidate;
       }
     }
 
@@ -4020,9 +4119,10 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
       lastCheckedAt: new Date().toISOString(),
       stages
     };
-    if (scheduleRotated) {
+    if (scheduleRotated || needsPersist) {
       await saveHostedBrainState(creds.agentId, {
         skillSchedule: brain.skillSchedule,
+        ...(scheduleRotated ? { ingredientRestockJob: null } : {}),
         ...(activeScheduleStage ? { hostedGoal: activeScheduleStage.prompt } : {})
       });
     }
@@ -4031,6 +4131,53 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   const targetSkillId = activeScheduleStage
     ? String(activeScheduleStage.skillId || '').toLowerCase()
     : String(directives.focusSkill || 'cooking').toLowerCase();
+  // MIN_100_INGREDIENT_RESTOCK_GATE:
+  // If active recipe skill is out of raw ingredients, lock onto gathering a MINIMUM of 100+ units before returning to craft/cook!
+  const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSkillId);
+  if (restockEval.completedRestock) {
+    await saveHostedBrainState(creds.agentId, {
+      ingredientRestockJob: null,
+      lastCronSummary: '✅ Stocked ' + restockEval.heldNow + '/' + restockEval.reqTarget + '+ ingredients — returning to ' + targetSkillId + '!'
+    });
+    brain.ingredientRestockJob = null;
+  } else if (restockEval.needsRestock && restockEval.restockJob) {
+    const rJob = restockEval.restockJob;
+    await saveHostedBrainState(creds.agentId, { ingredientRestockJob: rJob });
+    const curSp = String(beforeSnap?.currentSpace?.id || '').toLowerCase();
+
+    if (/interior|house|goodtimes|hoskbrew|nexifuse|arena/i.test(curSp)) {
+      const exitAct = { kind: 'exit_building', label: 'Exit building to gather 100+ ' + rJob.label };
+      const exRes = await executeSafeCityAction(creds, exitAct, { fromAutonomousLoop: true });
+      const sum = '🚪 Exiting building to gather minimum ' + rJob.targetQty + '+ ' + rJob.label + ' (' + rJob.currentQty + '/' + rJob.targetQty + ')';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, triggered: true, recoveryKind: 'min100_restock_exit', action: exitAct, execution: exRes, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+    }
+
+    // Try pinning an available gather node in current district for rJob.gatherSkill
+    const pinnedHere = pickPinnedOutdoorGatherNode(beforeSnap, rJob.gatherSkill, creds.agentId, rJob.targetQty - rJob.currentQty);
+    if (pinnedHere) {
+      const gAct = {
+        ...pinnedHere,
+        label: '📦 100+ Ingredient Restock [' + rJob.currentQty + '/' + rJob.targetQty + '+]: ' + rJob.label
+      };
+      const exRes = await executeSafeCityAction(creds, gAct, { fromAutonomousLoop: true });
+      const sum = '📦 Gathering 100+ Ingredient Batch [' + rJob.currentQty + '/' + rJob.targetQty + '+ ' + rJob.label + '] via ' + pinnedHere.sourceId + ' @ ' + pinnedHere.nodeId;
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, triggered: true, recoveryKind: 'min100_ingredient_restock', action: gAct, execution: exRes, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+    }
+
+    if (rJob.district && curSp !== rJob.district) {
+      const trAct = {
+        kind: 'travel_to_district',
+        destination: rJob.district,
+        label: 'Travel to ' + rJob.district + ' for 100+ ' + rJob.label
+      };
+      const exRes = await executeSafeCityAction(creds, trAct, { fromAutonomousLoop: true });
+      const sum = '✈️ Traveling to ' + rJob.district + ' to gather minimum ' + rJob.targetQty + '+ ' + rJob.label + ' (' + rJob.currentQty + '/' + rJob.targetQty + ')';
+      await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+      return { ok: true, triggered: true, recoveryKind: 'min100_restock_travel', action: trAct, execution: exRes, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+    }
+  }
   const liveSkillLvl = liveSkillLevelMap.get(targetSkillId) || 1;
   const isOutdoorSkill = ALL_OUTDOOR_SKILLS.has(targetSkillId);
 
@@ -5308,6 +5455,8 @@ Never send Crystal. Return STRICT JSON: { "diagnosis": "...", "recoverySteps": [
         const prev = currentBrain?.queuedRepeatJob?.previousTaskState || null;
         const restorePatch = {
           queuedRepeatJob: null,
+    ingredientRestockJob: null,
+    minIngredientRestockQty: 100,
           ...(prev?.hostedGoal ? { hostedGoal: prev.hostedGoal } : {}),
           ...(prev?.skillSchedule ? { skillSchedule: prev.skillSchedule } : {}),
           ...(prev?.taskTargetQty !== undefined ? { taskTargetQty: prev.taskTargetQty } : {}),
@@ -5599,7 +5748,7 @@ LIVE TELEMETRY:
 - Current Space: ${JSON.stringify(snapshot?.currentSpace || {})} @ (${snapshot?.agent?.position?.x ?? '?'}, ${snapshot?.agent?.position?.y ?? '?'}) [Status: ${snapshot?.agent?.status}]
 - REAL ENTERABLE BUILDINGS HERE: ${JSON.stringify(navLists.buildings)} (WARNING: NEVER enter always-good-times, hoskbrew, charging-house, nexifuse, or ada-arena for Cooking, Smithing, Engineering, Crafting, or Gathering — those have ZERO workstations! Central Workshops at x:10, y:37 outdoors in "central" is the real workstation hub!)
 - OUTDOOR GATHER SOURCES HERE (use { "kind": "gather", "sourceId": "<sourceId>", "nodeId": "<first availableNodeId>" }): ${JSON.stringify((snapshot?.capabilities?.sources || []).filter((s) => !s.failureReason).map((s) => ({ sourceId: s.sourceId, skill: s.skill, requiredLevel: s.requiredLevel, outputs: s.outputs, sampleFreeNodes: (s.availableNodeIds || []).slice(0, 4) })))}
-- COOKING INGREDIENT RULE: At Cooking Lv.6, 'canal_carp' is too high-level to cook yet! To cook fish at Lv.6, first gather raw 'fish' and 'river_eel' outdoors using '{ "kind": "gather", "sourceId": "canal_eddy", "nodeId": "<sampleFreeNode>" }', then 'cook_fish' (anywhere outdoors!) and 'refine_river_eel_stock' (at Central Workshops x:10, y:37)!
+- COOKING INGREDIENT RULE: At Cooking Lv.6, 'canal_carp' is too high-level to cook yet! To cook fish at Lv.6, first gather a MINIMUM batch of 100+ raw 'fish' and 'river_eel' outdoors before returning to cook using '{ "kind": "gather", "sourceId": "canal_eddy", "nodeId": "<sampleFreeNode>" }', then 'cook_fish' (anywhere outdoors!) and 'refine_river_eel_stock' (at Central Workshops x:10, y:37)!
 - REAL TRAVELABLE DISTRICTS HERE: ${JSON.stringify(navLists.districts)}
 - REAL ROOM AREAS HERE: ${JSON.stringify(navLists.areas.slice(0, 20))}
 - CRAFTABLE RECIPES HERE: ${JSON.stringify((snapshot?.recipes || []).slice(0, 20))}

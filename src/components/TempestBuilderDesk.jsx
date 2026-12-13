@@ -5,7 +5,7 @@ export default function TempestBuilderDesk({ user }) {
   const [orders, setOrders] = useState([]);
   const [evo, setEvo] = useState(null);
   const [hmacArmed, setHmacArmed] = useState(true);
-  const [tabView, setTabView] = useState('active'); // 'active' | 'completed' | 'spec'
+  const [tabView, setTabView] = useState('active');
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState(
     '🟢 100% HMAC-SHA256 Signed Fast-Lane Active — Priority #0 Auto-Crafter & 2c Rimuru Locked Escrow Armed.'
@@ -81,7 +81,6 @@ export default function TempestBuilderDesk({ user }) {
 
   return (
     <section className="my-3 rounded-3xl border-2 border-cyan-400/50 bg-gradient-to-br from-[#040a18] via-[#081126] to-[#120722] p-5 font-mono text-zinc-100 shadow-[0_0_45px_rgba(34,211,238,0.18)] space-y-4">
-      {/* HEADER & 100% HANDSHAKE STATUS */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/25 pb-3.5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -119,7 +118,6 @@ export default function TempestBuilderDesk({ user }) {
         </div>
       </div>
 
-      {/* KPI SUMMARY STRIP */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
         <div className="rounded-2xl border border-cyan-400/35 bg-[#050e20] p-3">
           <div className="text-[10px] text-cyan-300/80">ACTIVE IN-FLIGHT</div>
@@ -139,7 +137,6 @@ export default function TempestBuilderDesk({ user }) {
         </div>
       </div>
 
-      {/* SUB-TABS */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-2 text-xs">
         <button
           type="button"
@@ -176,7 +173,6 @@ export default function TempestBuilderDesk({ user }) {
         </button>
       </div>
 
-      {/* ORDER CARDS */}
       {(tabView === 'active' || tabView === 'completed') && (
         <div className="space-y-2.5">
           {(tabView === 'active' ? activeOrders : completedOrders).length === 0 ? (
@@ -249,7 +245,6 @@ export default function TempestBuilderDesk({ user }) {
         </div>
       )}
 
-      {/* LIVE ENDPOINT REFERENCE FOR @BLACKWOLFX */}
       {tabView === 'spec' && (
         <div className="rounded-2xl border border-violet-500/30 bg-[#060919] p-4 space-y-2 text-xs text-zinc-300">
           <div>

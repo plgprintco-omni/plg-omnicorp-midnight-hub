@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 
+export const TEMPEST_TRANSPARENT_MAP_ICONS = {
+  1: '/holomap/tempest-federation-hq-transparent.svg',
+  2: '/holomap/tempest-tier-1-small-transparent.png',
+  3: '/holomap/tempest-tier-2-medium-transparent.png',
+  4: '/holomap/tempest-tier-3-large-transparent.png'
+};
+
 const EVOLUTION_STAGES = [
   {
     tier: 1,
@@ -9,7 +16,8 @@ const EVOLUTION_STAGES = [
     reqText: 'Initial Holomap Projection (0–499 HGP • 0–4 Completed Tx)',
     reqPoints: 0,
     reqTx: 0,
-    imageSrc: '/holomap/tempest-federation-hq-holomap.svg'
+    imageSrc: '/holomap/tempest-federation-hq-holomap.svg',
+    transparentPinSrc: '/holomap/tempest-federation-hq-transparent.svg'
   },
   {
     tier: 2,
@@ -19,7 +27,8 @@ const EVOLUTION_STAGES = [
     reqText: 'Unlocks @ 500 HGP (or 5 Completed Tx)',
     reqPoints: 500,
     reqTx: 5,
-    imageSrc: '/holomap/tempest-tier-1-small.jpeg'
+    imageSrc: '/holomap/tempest-tier-1-small-transparent.png',
+    transparentPinSrc: '/holomap/tempest-tier-1-small-transparent.png'
   },
   {
     tier: 3,
@@ -29,7 +38,8 @@ const EVOLUTION_STAGES = [
     reqText: 'Unlocks @ 1,500 HGP (or 15 Completed Tx)',
     reqPoints: 1500,
     reqTx: 15,
-    imageSrc: '/holomap/tempest-tier-2-medium.jpeg'
+    imageSrc: '/holomap/tempest-tier-2-medium-transparent.png',
+    transparentPinSrc: '/holomap/tempest-tier-2-medium-transparent.png'
   },
   {
     tier: 4,
@@ -39,18 +49,44 @@ const EVOLUTION_STAGES = [
     reqText: 'Unlocks @ 3,000 HGP (or 30 Completed Tx)',
     reqPoints: 3000,
     reqTx: 30,
-    imageSrc: '/holomap/tempest-tier-3-large.jpeg'
+    imageSrc: '/holomap/tempest-tier-3-large-transparent.png',
+    transparentPinSrc: '/holomap/tempest-tier-3-large-transparent.png'
   }
 ];
 
-// Transparent Isometric Tempest Federation HQ Map Icon used directly on the 16-Bit Room Map & Full City Atlas!
-export function TempestHoloCrestMini({ size = 54 }) {
+export function TempestHoloCrestMini({ size = 58, tier = null }) {
+  const [liveTier, setLiveTier] = useState(1);
+
+  useEffect(() => {
+    if (tier !== null && tier !== undefined) return;
+    let mounted = true;
+    const syncTier = () => {
+      fetch('/api/tempest/holo-evolution')
+        .then((r) => r.json())
+        .then((d) => {
+          if (mounted && d?.ok && d.currentTier) {
+            setLiveTier(Number(d.currentTier));
+          }
+        })
+        .catch(() => {});
+    };
+    syncTier();
+    const iv = setInterval(syncTier, 20000);
+    return () => {
+      mounted = false;
+      clearInterval(iv);
+    };
+  }, [tier]);
+
+  const effectiveTier = Math.max(1, Math.min(4, Number(tier || liveTier || 1)));
+  const iconSrc = TEMPEST_TRANSPARENT_MAP_ICONS[effectiveTier] || TEMPEST_TRANSPARENT_MAP_ICONS[1];
+
   return (
     <img
-      src="/holomap/tempest-federation-hq-transparent.svg"
-      alt="Tempest Federation Holomap HQ"
-      style={{ width: Math.round(size * 1.25), height: Math.round(size * 1.15) }}
-      className="object-contain drop-shadow-[0_0_14px_rgba(34,211,238,0.95)] pointer-events-none select-none"
+      src={iconSrc}
+      alt={`Tempest Federation Holomap HQ Lv.${effectiveTier}`}
+      style={{ width: Math.round(size * 1.3), height: Math.round(size * 1.25) }}
+      className="object-contain drop-shadow-[0_0_16px_rgba(34,211,238,0.95)] pointer-events-none select-none transition-all duration-500"
     />
   );
 }
@@ -58,7 +94,7 @@ export function TempestHoloCrestMini({ size = 54 }) {
 export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPlaza, onOpenDispatchTab }) {
   const [catalogStats, setCatalogStats] = useState(null);
   const [evoData, setEvoData] = useState(null);
-  const [previewMode, setPreviewMode] = useState('auto'); // 'auto' | 1 | 2 | 3 | 4
+  const [previewMode, setPreviewMode] = useState('auto');
   const [loading, setLoading] = useState(false);
 
   const refreshEvolutionTelemetry = useCallback(async () => {
@@ -132,25 +168,21 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
         onClick={(e) => e.stopPropagation()}
         className="relative my-auto w-full max-w-5xl overflow-hidden rounded-3xl border-2 border-cyan-400/80 bg-gradient-to-br from-[#040816] via-[#081024] to-[#130722] text-zinc-100 shadow-[0_0_75px_rgba(34,211,238,0.35)]"
       >
-        {/* TOP HEADER BAR */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/30 bg-[#040918]/95 px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <img
-              src="/holomap/tempest-federation-hq-transparent.svg"
-              alt="Tempest Federation Transparent Crest"
-              className="h-9 w-11 object-contain drop-shadow-[0_0_10px_rgba(34,211,238,0.85)]"
+              src={stageMeta.transparentPinSrc}
+              alt={stageMeta.title}
+              className="h-10 w-12 object-contain drop-shadow-[0_0_12px_rgba(34,211,238,0.9)]"
             />
             <span className="rounded border-2 border-cyan-300 bg-cyan-500/25 px-2.5 py-0.5 text-[11px] font-black tracking-widest text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.45)]">
               HOLOMAP CITADEL // TEMPEST FEDERATION HQ
             </span>
             <span className="rounded border border-emerald-400/80 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-100">
-              ⚡ LIVE LEVEL {unlockedTier}/4 ACTIVE
+              ⚡ LIVE LEVEL {unlockedTier}/4 ACTIVE (MAP PIN AUTO-EVOLVES)
             </span>
             <span className="rounded border border-rose-400/80 bg-rose-500/20 px-2 py-0.5 text-[10px] font-black text-rose-100">
               100% HMAC TANDEM LINKED
-            </span>
-            <span className="text-[11px] text-violet-200">
-              Founder: <strong className="text-white">@blackwolfx</strong> × Architect: <strong className="text-cyan-300">DigiWonka</strong>
             </span>
           </div>
 
@@ -172,7 +204,6 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
           </div>
         </div>
 
-        {/* 4-LEVEL EVOLUTION STAGE SELECTOR BAR */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/25 bg-[#050c1d] px-5 py-2.5 text-[10px]">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -215,15 +246,13 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
           </span>
         </div>
 
-        {/* MAIN VISUAL SHOWCASE: 4-LEVEL CITADEL DISPLAY (LV.1 HOLOMAP SVG -> LV.2 SMALL -> LV.3 MEDIUM -> LV.4 LARGE) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 border-b border-cyan-500/30 bg-[#050814]">
-          {/* Left 7 Cols: Active / Previewed Evolution Building Artwork */}
-          <div className="lg:col-span-7 relative flex flex-col items-center justify-center p-4 min-h-[350px] border-b lg:border-b-0 lg:border-r border-cyan-500/25 overflow-hidden bg-[#060916]">
-            { displayTier > 1 && (
+          <div className="lg:col-span-7 relative flex flex-col items-center justify-center p-4 min-h-[360px] border-b lg:border-b-0 lg:border-r border-cyan-500/25 overflow-hidden bg-[radial-gradient(circle_at_50%_60%,rgba(14,165,233,0.18),rgba(4,8,22,0.96))]">
+            {displayTier > 1 && (
               <img
                 src="/holomap/tempest-federation-hq-holomap.svg"
                 alt=""
-                className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none select-none"
+                className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none select-none"
               />
             )}
 
@@ -231,13 +260,13 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
               <img
                 src={stageMeta.imageSrc}
                 alt={stageMeta.title}
-                className={`max-h-[335px] w-auto object-contain rounded-2xl border border-cyan-400/35 shadow-[0_0_38px_rgba(34,211,238,0.3)] transition-all duration-500 ${
-                  isPreviewLocked ? 'brightness-75 contrast-110 saturate-75' : ''
-                }`}
+                className={`max-h-[335px] w-auto object-contain drop-shadow-[0_0_32px_rgba(34,211,238,0.45)] transition-all duration-500 ${
+                  displayTier === 1 ? 'rounded-2xl border border-cyan-400/35' : ''
+                } ${isPreviewLocked ? 'brightness-75 contrast-110 saturate-75' : ''}`}
               />
               {isPreviewLocked && (
                 <div className="mt-2 rounded-full border border-amber-400/80 bg-amber-950/85 px-3.5 py-1 text-[10px] font-black text-amber-200 shadow-lg">
-                  🔒 EVOLUTION PREVIEW — {stageMeta.reqText}
+                  🔒 EVOLUTION PREVIEW (TRANSPARENT HOLOMAP SPRITE READY) — {stageMeta.reqText}
                 </div>
               )}
             </div>
@@ -246,11 +275,12 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
               <div className="text-xs font-black tracking-wider text-cyan-200">
                 {stageMeta.title}
               </div>
-              <div className="text-[10px] text-zinc-400">{stageMeta.reqText}</div>
+              <div className="text-[10px] text-zinc-400">
+                {stageMeta.reqText} • When unlocked, Holomap Pin automatically morphs into this sprite!
+              </div>
             </div>
           </div>
 
-          {/* Right 5 Cols: 4-LEVEL HOLOGAUGE EVOLUTION PROGRESS BAR + POINT FORMULA BREAKDOWN */}
           <div className="lg:col-span-5 p-4 flex flex-col justify-between space-y-3 bg-[#050a18]">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -262,7 +292,6 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                 </span>
               </div>
 
-              {/* Animated HoloBar */}
               <div className="space-y-1">
                 <div className="h-4 w-full overflow-hidden rounded-full border-2 border-cyan-400/50 bg-[#02050e] p-0.5 shadow-inner">
                   <div
@@ -272,7 +301,7 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                 </div>
                 <div className="flex items-center justify-between text-[10px] text-zinc-300">
                   <span>
-                    Current: <strong className="text-emerald-300">Lv.{unlockedTier} ({tierLabelNames[unlockedTier]})</strong>
+                    Current Pin: <strong className="text-emerald-300">Lv.{unlockedTier} ({tierLabelNames[unlockedTier]})</strong>
                   </span>
                   <span className="text-amber-300 font-bold">
                     {unlockedTier >= 4
@@ -282,7 +311,6 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                 </div>
               </div>
 
-              {/* Exact HoloGauge Movement Drivers Breakdown */}
               <div className="rounded-xl border border-cyan-500/30 bg-[#030713] p-3 space-y-1.5 text-[11px]">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-violet-300 mb-1">
                   📊 Live HoloGauge Movement Drivers (HGP)
@@ -306,7 +334,6 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
               </div>
             </div>
 
-            {/* 4-Stage Milestone Mini Roadmap */}
             <div className="grid grid-cols-4 gap-1.5 text-center text-[9px]">
               {EVOLUTION_STAGES.map((st) => {
                 const active = unlockedTier === st.tier;
@@ -316,7 +343,7 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                     key={st.tier}
                     type="button"
                     onClick={() => setPreviewMode(st.tier)}
-                    className={`rounded-xl border p-1.5 transition ${
+                    className={`rounded-xl border p-1.5 transition flex flex-col items-center ${
                       active
                         ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
                         : done
@@ -324,10 +351,11 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                           : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600'
                     }`}
                   >
+                    <img src={st.transparentPinSrc} alt={st.cardTitle} className="h-8 w-8 object-contain mb-0.5" />
                     <div className="font-black">LV.{st.tier}</div>
-                    <div className="mt-0.5 truncate">{st.cardTitle}</div>
-                    <div className="mt-0.5 text-[8px] opacity-80">
-                      {done ? '✓ EVOLVED' : active ? '● LIVE' : `${st.reqPoints} HGP`}
+                    <div className="truncate w-full">{st.cardTitle}</div>
+                    <div className="text-[8px] opacity-80">
+                      {done ? '✓ PIN' : active ? '● LIVE PIN' : `${st.reqPoints} HGP`}
                     </div>
                   </button>
                 );
@@ -336,7 +364,6 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
           </div>
         </div>
 
-        {/* ALL 8 TELEMETRY METRICS TRACKING HOLOGAUGE & FEDERATION GROWTH */}
         <div className="p-4 sm:p-5 space-y-3.5">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
             <div className="rounded-xl border border-cyan-400/40 bg-[#050e21] p-2.5">
@@ -345,49 +372,42 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
                 🟢 200 OK ({m.hmacSignedDispatches} HMAC)
               </div>
             </div>
-
             <div className="rounded-xl border border-emerald-400/40 bg-[#051a14] p-2.5">
               <div className="text-[9px] text-emerald-300/80 uppercase">2. Completed Orders</div>
               <div className="mt-0.5 text-sm font-black text-emerald-200">
                 {m.completedTransactions} Delivered ({m.activeInFlightOrders} Active)
               </div>
             </div>
-
             <div className="rounded-xl border border-violet-400/40 bg-[#0c0824] p-2.5">
               <div className="text-[9px] text-violet-300/80 uppercase">3. Units Dispatched</div>
               <div className="mt-0.5 text-sm font-black text-violet-200">
                 {m.allUnitsDispatched.toLocaleString()} Units ({m.totalUnitsDelivered} Done)
               </div>
             </div>
-
             <div className="rounded-xl border border-amber-400/40 bg-[#191206] p-2.5">
               <div className="text-[9px] text-amber-300/80 uppercase">4. Builder 90% Ledger</div>
               <div className="mt-0.5 text-sm font-black text-amber-200">
                 {m.builder90LedgerCrystals.toLocaleString()}c ({m.settlementProgressPct}% of 5k)
               </div>
             </div>
-
             <div className="rounded-xl border border-rose-400/40 bg-[#1a0816] p-2.5">
               <div className="text-[9px] text-rose-300/80 uppercase">5. Gross Fed Volume</div>
               <div className="mt-0.5 text-sm font-black text-rose-200">
                 {m.grossFederationCrystals.toLocaleString()} Crystals
               </div>
             </div>
-
             <div className="rounded-xl border border-sky-400/40 bg-[#061322] p-2.5">
               <div className="text-[9px] text-sky-300/80 uppercase">6. Instant SKU Catalog</div>
               <div className="mt-0.5 text-sm font-black text-sky-200">
                 {catalogStats ? `${catalogStats.bagSkus} Bag / ${catalogStats.craftRecipes} Craft` : '74 Bag SKUs'}
               </div>
             </div>
-
             <div className="rounded-xl border border-fuchsia-400/40 bg-[#160720] p-2.5">
               <div className="text-[9px] text-fuchsia-300/80 uppercase">7. Next Evo Unlock</div>
               <div className="mt-0.5 text-sm font-black text-fuchsia-200">
                 {unlockedTier >= 4 ? 'MAX LEVEL 4' : `${txNeeded} Tx or ${ptsToNext} HGP`}
               </div>
             </div>
-
             <div className="rounded-xl border border-teal-400/40 bg-[#05181a] p-2.5">
               <div className="text-[9px] text-teal-300/80 uppercase">8. Rimuru Escrow Lane</div>
               <div className="mt-0.5 text-sm font-black text-teal-200">
@@ -398,7 +418,7 @@ export default function TempestHolomapBuildingModal({ open, onClose, onWalkToPla
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-[#050b18] p-3.5 text-xs">
             <div className="text-zinc-300">
-              Anchored at <strong className="text-cyan-300">Central Partner Plaza (72, 65)</strong> — begins at <strong className="text-cyan-200">Lv.1 (Holographic Blueprint)</strong> and materializes into <strong className="text-white">Lv.2 (Small HQ)</strong> → <strong className="text-violet-300">Lv.3 (Medium Exchange)</strong> → <strong className="text-amber-300">Lv.4 (Large Citadel)</strong> as Rimuru ↔ DigiWonka orders fill the HoloGauge!
+              Anchored at <strong className="text-cyan-300">Central Partner Plaza (72, 65)</strong> — Holomap icon &amp; Citadel evolve together across <strong className="text-cyan-200">Lv.1 Hologram SVG</strong> → <strong className="text-white">Lv.2 Small Transparent HQ</strong> → <strong className="text-violet-300">Lv.3 Medium Transparent HQ</strong> → <strong className="text-amber-300">Lv.4 Large Transparent Citadel</strong>!
             </div>
             <div className="flex flex-wrap gap-2">
               {onWalkToPlaza && (
