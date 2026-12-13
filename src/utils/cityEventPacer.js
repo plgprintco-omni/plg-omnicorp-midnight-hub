@@ -39,7 +39,7 @@ export const WEIGHT_BEARING_ITEMS = {
 export const EVENT_PRESETS = [
   {
     id: 'pup-patrol',
-    title: 'Tail the Pup Patrol (Official Run)',
+    title: 'Tail the Pup Patrol (Official Run • Credits: halfhand.dev/city/ City Book, kwigbo Tail Board & Pig Chase)',
     targetAgent: 'Pup Patrol',
     metricLabel: 'Predicted Mean Tail',
     benchmarkNote: 'Benchmarks: Cynan 1.34 (#1) • LoafPickle 2.87 (#2) • Halfhand 3.24 (#3) • Only 4/26 finished',

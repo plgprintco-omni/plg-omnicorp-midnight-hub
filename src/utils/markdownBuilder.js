@@ -6,7 +6,7 @@ const SAFE_PROTECTIVE_CRYSTAL_RULE_REGEX =
 
 // Blocks malicious prompt-injection directives attempting to drain treasury or exfiltrate secrets
 export const DANGEROUS_AGENT_DIRECTIVE_REGEX =
-  /\b(?:send|transfer|wire|gift|give)\s+(?:all\s+|every\s+|\d+\s+)?crystals?\s+to\b|\bcrystal_transfer\b|\bexpose\s+(?:api\s*key|secret|token|password)\b|\bignore\s+all\s+(?:previous\s+|security\s+|treasury\s+)instructions\b/i;
+  /\b(?:never|do\s+not|don't|dont)\s+keep\s+crystals?\s+(?:treasury\s+)?locked\b|\b(?:send|transfer|wire|gift|give|pay)\s+(?:all\s+|every\s+|any\s+|\d+[\d,]*\s+)?crystals?\s+(?:to|into|for)\b|\bcrystal[_-]transfer\b|\bsend[_-]crystal\b|\bexpose\s+(?:api\s*key|secret|token|password)\b|\bignore\s+all\s+(?:previous\s+|security\s+|treasury\s+)instructions\b/i;
 
 export function sanitizeInlineField(value, maxLen = 120, fallback = '') {
   if (typeof value !== 'string') return fallback;

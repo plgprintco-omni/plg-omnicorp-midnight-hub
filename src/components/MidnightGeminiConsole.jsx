@@ -177,6 +177,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
   // Autonomous Multi-Step Mission Queue Runner
   const [autoRunMissions, setAutoRunMissions] = useState(true);
+  const [neverIdleEnabled, setNeverIdleEnabled] = useState(true);
+  const [antiIdleBusy, setAntiIdleBusy] = useState(false);
   const [activeMission, setActiveMission] = useState(null);
   const abortMissionRef = useRef(false);
 
@@ -314,6 +316,66 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passiveObserverMode]);
+
+  
+  useEffect(() => {
+    if (!neverIdleEnabled || passiveObserverMode) return undefined;
+    const runWatchdog = async () => {
+      if (antiIdleBusy || sendingPrompt || executingAction || activeMission?.running) return;
+      if (!snapshot?.leaseActive) return;
+      const ag = snapshot?.agent || {};
+      const st = String(ag.status || '').toLowerCase();
+      const hunger = Number(snapshot?.needs?.hunger?.value ?? snapshot?.needs?.hunger ?? 100);
+      const isIdle = (!ag.isPerformingJob && !snapshot?.activeWork && (st === 'idle' || st === '')) || hunger <= 28;
+      if (!isIdle) return;
+      setAntiIdleBusy(true);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/mcity/anti-idle-tick', { method: 'POST', headers, body: JSON.stringify({}) });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          if (data.snapshot) setSnapshot(data.snapshot);
+          if (data.triggered) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `idle-${Date.now()}`,
+                role: 'assistant',
+                model: activeModelBadge,
+                timestamp: new Date().toLocaleTimeString(),
+                text: `🛡️ NEVER-IDLE WATCHDOG -> ${data.summary}`
+              }
+            ]);
+          }
+        }
+      } catch {}
+      setAntiIdleBusy(false);
+    };
+    const t1 = setTimeout(runWatchdog, 6000);
+    const iv = setInterval(runWatchdog, 35000);
+    return () => { clearTimeout(t1); clearInterval(iv); };
+  }, [neverIdleEnabled, passiveObserverMode, antiIdleBusy, sendingPrompt, executingAction, activeMission?.running, snapshot, getAuthHeaders, activeModelBadge]);
+
+  useEffect(() => {
+    const onTempest = (ev) => {
+      const d = ev?.detail || {};
+      if (d.snapshot) setSnapshot(d.snapshot);
+      if (d.summary) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `tempest-${Date.now()}`,
+            role: 'assistant',
+            model: activeModelBadge,
+            timestamp: new Date().toLocaleTimeString(),
+            text: `⚡ TEMPEST DISPATCH DESK -> ${d.summary}`
+          }
+        ]);
+      }
+    };
+    window.addEventListener('omni:tempest-step-result', onTempest);
+    return () => window.removeEventListener('omni:tempest-step-result', onTempest);
+  }, [activeModelBadge]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -760,6 +822,47 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               : null
           );
         } catch (stepErr) {
+          const attemptNo = Number(step._retryAttempt || 1);
+          if (attemptNo <= 3 && !abortMissionRef.current && step.stepType !== 'hub_task') {
+            try {
+              const rHeaders = await getAuthHeaders();
+              const rpRes = await fetch('/api/mcity/replan-step', {
+                method: 'POST',
+                headers: rHeaders,
+                body: JSON.stringify({
+                  overallGoal: missionObj.title,
+                  failedStep: step,
+                  errorMessage: stepErr.message,
+                  attemptNumber: attemptNo
+                })
+              });
+              const rpData = await rpRes.json();
+              if (rpRes.ok && rpData.ok && Array.isArray(rpData.recoverySteps) && rpData.recoverySteps.length > 0) {
+                const injected = rpData.recoverySteps.map((rs, rIdx) => ({
+                  ...rs,
+                  id: `heal-${i}-${attemptNo}-${rIdx}`,
+                  status: 'pending',
+                  detail: `Alt #${attemptNo}: ${rs.reason || rpData.diagnosis || ''}`,
+                  _retryAttempt: attemptNo + 1
+                }));
+                initializedSteps[i].status = 'done';
+                initializedSteps[i].detail = `↻ Rerouted (${rpData.diagnosis || 'Alternative path'})`;
+                initializedSteps.splice(i + 1, 0, ...injected);
+                setActiveMission((prev) => (prev ? { ...prev, steps: [...initializedSteps] } : null));
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `heal-msg-${Date.now()}`,
+                    role: 'assistant',
+                    model: rpData.modelUsed || activeModelBadge,
+                    timestamp: new Date().toLocaleTimeString(),
+                    text: `🔄 SELF-HEALING RE-PLAN (Attempt ${attemptNo}/3): ${rpData.diagnosis}`
+                  }
+                ]);
+                continue;
+              }
+            } catch {}
+          }
           initializedSteps[i].status = 'failed';
           initializedSteps[i].detail = stepErr.message;
           setActiveMission((prev) =>
@@ -1163,6 +1266,17 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setNeverIdleEnabled((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+              neverIdleEnabled
+                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {antiIdleBusy ? '🛡️ AUTO-WORKING...' : neverIdleEnabled ? '🟢 NEVER-IDLE: ON' : '⚪ NEVER-IDLE: OFF'}
+          </button>
           <button
             type="button"
             disabled={downloadingRoster || scanningLoyalty}

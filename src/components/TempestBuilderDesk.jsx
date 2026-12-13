@@ -1,3 +1,4 @@
+import TempestAutoDispatchControls from './TempestAutoDispatchControls';
 import React, { useState, useEffect, useCallback } from 'react';
 
 const WEBHOOK_URL = 'https://mc-omnihub.web.app/api/tempest/webhook';
@@ -238,6 +239,7 @@ export default function TempestBuilderDesk({ authUser }) {
                           Mark Paid
                         </button>
                       </div>
+                    <TempestAutoDispatchControls order={o}  onOrderPatched={() => {}} />
                     </div>
                   );
                 })}

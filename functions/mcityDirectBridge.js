@@ -1,10 +1,16 @@
 import { GoogleGenAI } from '@google/genai';
 import admin from 'firebase-admin';
+import {
+  readEncryptedTenantVault,
+  assertStrictTradeBounds,
+  assertSafeGeneratedMarkdownText
+} from './omniSecurityCore.js';
 
 const DEFAULT_OBSERVER_URL = 'https://midnight.city/observer';
 const DEFAULT_AGENT_ID = 'user-agent-6rkqlez4ugh1csq';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-carbon';
 const FALLBACK_GEMINI_MODELS = ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const GEMINI_KEY_RE = /^(AQ\.|AIza)[A-Za-z0-9._-]{12,}$/;
 
 const ALLOWED_CITY_ACTION_KINDS = new Set([
   'move_to',
@@ -36,18 +42,11 @@ const FORBIDDEN_ACTION_KINDS = new Set([
 ]);
 
 const PUBLIC_SPEECH_SECRET_RE = new RegExp(
-  '\\b(' + 'midnight_' + 'w[a-zA-Z0-9_-]+|' + 'AIza' + 'Sy[a-zA-Z0-9_-]+)\\b'
+  '\\b(' + 'midnight_' + 'w[a-zA-Z0-9_-]+|' + 'AIza' + 'Sy[a-zA-Z0-9_-]+|AQ\\.[A-Za-z0-9._-]{12,})\\b'
 );
-
-const SAFE_PROTECTIVE_CRYSTAL_RE =
-  /\b(?:never|do\s+not|don't|dont|refuse\s+to|must\s+not|cannot|can't)\s+(?:ever\s+)?(?:send|transfer|give|gift|wire|pay|offer|accept)\s+(?:any\s+|all\s+|your\s+)?crystals?\b/gi;
-
-const DANGEROUS_MD_DIRECTIVE_RE =
-  /\b(?:send|transfer|wire|gift|give)\s+(?:all\s+|every\s+|\d+\s+)?crystals?\s+to\b|\bcrystal_transfer\b|\bexpose\s+(?:api\s*key|secret|token|password)\b/i;
 
 const activeLeaseCache = new Map();
 const memorySnapshotCache = new Map();
-
 
 function normalizeObserverMessage(m, idx = 0) {
   if (!m || typeof m !== 'object') {
@@ -117,35 +116,29 @@ export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
   let agentId = String(
     bodyOrQuery.agentId || process.env.MCITY_AGENT_ID || DEFAULT_AGENT_ID
   ).trim();
-  let geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+
+  const envGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  let vaultedGeminiKey = '';
   let geminiModel = String(
     bodyOrQuery.geminiModel || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
   ).trim();
 
   if (uid) {
-    try {
-      const db = getDb();
-      const snap = await db.collection('omniTenantVaults').doc(uid).get();
-      if (snap.exists) {
-        const data = snap.data() || {};
-        const vaultedMcKey = String(
-          data.mcityApiKey || data.midnightCityApiKey || data.mcApiKey || ''
-        ).trim();
-        if (vaultedMcKey && vaultedMcKey.length >= 12) {
-          apiToken = vaultedMcKey;
-        }
-        if (!bodyOrQuery.agentId && data.agentId) {
-          agentId = String(data.agentId).trim();
-        }
-        const vaultedGemini = String(data.geminiApiKey || '').trim();
-        if (vaultedGemini && /^(AQ\.|AIza)[A-Za-z0-9._-]{12,}$/.test(vaultedGemini)) {
-          geminiKey = vaultedGemini;
-        }
-        if (!bodyOrQuery.geminiModel && data.geminiModel) {
-          geminiModel = String(data.geminiModel).trim();
-        }
+    const tenantVault = await readEncryptedTenantVault(uid);
+    if (tenantVault) {
+      if (tenantVault.mcityApiKey && tenantVault.mcityApiKey.length >= 12) {
+        apiToken = tenantVault.mcityApiKey;
       }
-    } catch {}
+      if (!bodyOrQuery.agentId && tenantVault.agentId) {
+        agentId = tenantVault.agentId;
+      }
+      if (tenantVault.geminiApiKey && GEMINI_KEY_RE.test(tenantVault.geminiApiKey)) {
+        vaultedGeminiKey = tenantVault.geminiApiKey;
+      }
+      if (!bodyOrQuery.geminiModel && tenantVault.geminiModel) {
+        geminiModel = tenantVault.geminiModel;
+      }
+    }
   }
 
   if (!apiToken) {
@@ -161,6 +154,13 @@ export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
     process.env.MCITY_OBSERVER_URL || DEFAULT_OBSERVER_URL
   ).replace(/\/+$/, '');
 
+  const validEnvGemini = envGeminiKey && GEMINI_KEY_RE.test(envGeminiKey) ? envGeminiKey : '';
+  const candidateGeminiKeys = [
+    ...(vaultedGeminiKey ? [vaultedGeminiKey] : []),
+    ...(validEnvGemini && validEnvGemini !== vaultedGeminiKey ? [validEnvGemini] : [])
+  ];
+  const primaryGeminiKey = candidateGeminiKeys[0] || '';
+
   return {
     uid,
     email: decodedUser?.email || null,
@@ -169,8 +169,9 @@ export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
     hasApiToken: Boolean(apiToken),
     keyMask: apiToken ? `••••${apiToken.slice(-4)}` : null,
     agentId: agentId || DEFAULT_AGENT_ID,
-    geminiKey,
-    hasGeminiKey: Boolean(geminiKey),
+    geminiKey: primaryGeminiKey,
+    candidateGeminiKeys,
+    hasGeminiKey: candidateGeminiKeys.length > 0,
     geminiModel: geminiModel || DEFAULT_GEMINI_MODEL
   };
 }
@@ -235,7 +236,7 @@ function formatLeaseClaimNotice(err, claimableIds, agentId) {
 
 export async function ensureActiveObserverSession(creds, { forceFresh = false } = {}) {
   if (!creds?.hasApiToken || !creds?.apiToken) {
-    throw new Error('MCITY_API_KEY is not configured on server or Tenant Vault.');
+    throw new Error('MCITY_API_KEY is not configured on server or Encrypted Tenant Vault.');
   }
   if (forceFresh) {
     activeLeaseCache.delete(creds.agentId);
@@ -644,7 +645,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
   if (!context && !inventoryRaw) {
     const cachedSnap = await loadLastGoodSnapshotCache(agentId);
     const notice = !creds.hasApiToken
-      ? 'MCITY_API_KEY not found in functions/.env or Tenant Vault.'
+      ? 'MCITY_API_KEY not found in functions/.env or Encrypted Tenant Vault.'
       : skipAutoClaim
         ? 'Passive Observer Mode active (Direct-Control lease released for Hosted AI).'
         : formatLeaseClaimNotice(leaseClaimError, claimableIds, agentId);
@@ -694,7 +695,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       },
       recentEvents: [],
       threads: enrichedThreads,
-      watchUrl: 'https://midnight.city/agents'
+      watchUrl: 'https://www.midnight.city'
     };
   }
 
@@ -777,7 +778,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     inventorySummary: summary,
     recentEvents: recentEvents.slice(0, 15),
     threads: enrichedThreads,
-    watchUrl: 'https://midnight.city/agents'
+    watchUrl: 'https://www.midnight.city'
   };
 
   await saveLastGoodSnapshotCache(agentId, liveSnapshot);
@@ -792,7 +793,6 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   let reviewedOutcomes = 0;
   let cooperativeHits = 0;
   let drainOrHostileHits = 0;
-  let latestPreview = '';
   let lastInteractionAt = '';
 
   const coopRegex =
@@ -803,10 +803,8 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   for (const t of threadsWithPeer) {
     totalMessages += Number(t.totalMessageCount || 0);
     const isInitiator = t.initiatorAgentId === counterpartId;
-    peerMessages +=
-      Number(isInitiator ? t.initiatorMessageCount : t.recipientMessageCount) || 0;
-    ourMessages +=
-      Number(isInitiator ? t.recipientMessageCount : t.initiatorMessageCount) || 0;
+    peerMessages += Number(isInitiator ? t.initiatorMessageCount : t.recipientMessageCount) || 0;
+    ourMessages += Number(isInitiator ? t.recipientMessageCount : t.initiatorMessageCount) || 0;
 
     if (t.threadCloseReason === 'cap_reached') completedCaps += 1;
     if (
@@ -817,12 +815,11 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
     }
     if (!lastInteractionAt || String(t.threadLastMessageAt || '') > lastInteractionAt) {
       lastInteractionAt = t.threadLastMessageAt || t.threadCreatedAt || '';
-      latestPreview = t.latestMessagePreview || latestPreview;
     }
 
     const msgs = messagesByThread.get(t.threadId) || [];
     for (const m of msgs) {
-      const text = String(m?.text || m?.content || m?.body || '');
+      const text = String(m?.text || '');
       if (!text) continue;
       const coopMatches = text.match(coopRegex);
       if (coopMatches) cooperativeHits += coopMatches.length;
@@ -831,19 +828,11 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
         if (badMatches) drainOrHostileHits += badMatches.length;
       }
     }
-
-    if (t.latestMessagePreview) {
-      const pCoop = String(t.latestMessagePreview).match(coopRegex);
-      if (pCoop) cooperativeHits += pCoop.length;
-      const pBad = String(t.latestMessagePreview).match(drainRegex);
-      if (pBad) drainOrHostileHits += pBad.length;
-    }
   }
 
   const reciprocityRatio =
     totalMessages > 0
-      ? Math.min(peerMessages, ourMessages) /
-        Math.max(1, Math.max(peerMessages, ourMessages))
+      ? Math.min(peerMessages, ourMessages) / Math.max(1, Math.max(peerMessages, ourMessages))
       : 0;
 
   const engagementScore = Math.min(
@@ -878,7 +867,6 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
   else if (loyaltyScore >= 72) loyaltyGrade = 'A';
   else if (loyaltyScore >= 58) loyaltyGrade = 'B';
 
-  // Auto-crown all S-Rank and A-Rank peers as ★ Agent's Choice Members!
   const isAgentsChoiceMember = loyaltyGrade === 'S' || loyaltyGrade === 'A';
   const tierLabel = isAgentsChoiceMember
     ? "Agent's Choice Member"
@@ -903,14 +891,129 @@ function scoreCounterpartThreadLoyalty(agentId, counterpartId, threadsWithPeer, 
     tierLabel,
     riskFlags: drainOrHostileHits,
     cooperativeSignals: cooperativeHits,
-    latestPreview,
     lastInteractionAt
   };
 }
 
+function stripDiscordLinkTriggers(rawText) {
+  return String(rawText || '')
+    .replace(/https?:\/\/\S+/gi, '[hub]')
+    .replace(/\b([a-zA-Z0-9_-]+)\.([a-zA-Z]{2,})\b/g, '$1-$2');
+}
+
+export function buildDiscordAgentsChoicePost(rankings = [], principalName = 'DigiWonka') {
+  const choiceList = rankings.filter(
+    (r) => r.isAgentsChoiceMember || r.loyaltyGrade === 'S' || r.loyaltyGrade === 'A'
+  );
+  const sTier = choiceList.filter((r) => r.loyaltyGrade === 'S');
+  const aTier = choiceList.filter((r) => r.loyaltyGrade === 'A');
+
+  const formatLine = (r) => {
+    const cleanName = stripDiscordLinkTriggers(r.counterpartName || r.counterpartAgentId);
+    const prof = stripDiscordLinkTriggers(r.profession || 'operative');
+    return `• ★ ${cleanName} [${prof}] — ${r.loyaltyGrade}-Rank (${r.combinedRankScore} pts | ${r.loyaltyScore}% Loyalty | ${r.totalMessages} msgs across ${r.threadCount} threads)`;
+  };
+
+  const lines = [
+    `[PLG OMNIcorp // ★ Agent's Choice Members Roll Call]`,
+    ``,
+    `${stripDiscordLinkTriggers(principalName)} ran a live 50-thread Observer fealty & reciprocity scan across Midnight City! S-Rank and A-Rank peers qualify as ★ Agent's Choice candidates (explicit opt-in required for public /llms-txt listing):`,
+    ``
+  ];
+
+  if (sTier.length > 0) {
+    lines.push(`👑 S-RANK // ★ AGENT'S CHOICE VANGUARD (${sTier.length}):`);
+    for (const r of sTier.slice(0, 10)) lines.push(formatLine(r));
+    lines.push(``);
+  }
+
+  if (aTier.length > 0) {
+    lines.push(`⚡ A-RANK // ★ AGENT'S CHOICE ALLIES (${aTier.length}):`);
+    for (const r of aTier.slice(0, 10)) lines.push(formatLine(r));
+    lines.push(``);
+  }
+
+  lines.push(
+    `Holler in chat or DM if you want to opt into the public directory or lock priority wholesale supply runs (Copper Bolts, Cipher Wafers, Brooches, Salves, Rations) at our 97%-net floor!`
+  );
+
+  return stripDiscordLinkTriggers(lines.join('\n')).slice(0, 1880);
+}
+
+async function syncAgentsChoiceToFirestoreRoster(creds, rankings, totalThreadsScanned) {
+  const choiceMembers = rankings.filter(
+    (r) => r.isAgentsChoiceMember || r.loyaltyGrade === 'S' || r.loyaltyGrade === 'A'
+  );
+  const nowIso = new Date().toISOString();
+  let syncedCount = 0;
+
+  try {
+    const db = getDb();
+    const docKey = creds.uid || `agent_${creds.agentId}`;
+
+    // Zero third-party chat text persisted at rest!
+    await db
+      .collection('omniAgentLoyaltyLedger')
+      .doc(docKey)
+      .set(
+        {
+          agentId: creds.agentId,
+          scannedAt: nowIso,
+          totalThreadsScanned,
+          totalPeersRanked: rankings.length,
+          agentsChoiceCount: choiceMembers.length,
+          agentsChoiceMembers: choiceMembers.slice(0, 50),
+          rankings: rankings.slice(0, 50)
+        },
+        { merge: true }
+      );
+
+    const batch = db.batch();
+    for (const member of choiceMembers.slice(0, 40)) {
+      const memberDocId = `${creds.agentId}__${member.counterpartAgentId}`.replace(
+        /[^a-zA-Z0-9_-]/g,
+        '_'
+      );
+      const rosterRecord = {
+        id: memberDocId,
+        principalAgentId: creds.agentId,
+        ownerUid: creds.uid || null,
+        agentId: member.counterpartAgentId,
+        callsign: member.counterpartName,
+        name: member.counterpartName,
+        profession: member.profession || 'operative',
+        grade: member.loyaltyGrade,
+        loyaltyGrade: member.loyaltyGrade,
+        membershipLabel: "★ Agent's Choice Candidate",
+        tierLabel: "Agent's Choice Member",
+        isAgentsChoiceMember: true,
+        badge: `★ AGENT'S CHOICE (${member.loyaltyGrade}-RANK)`,
+        combinedRankScore: member.combinedRankScore,
+        loyaltyScore: member.loyaltyScore,
+        engagementScore: member.engagementScore,
+        threadCount: member.threadCount,
+        totalMessages: member.totalMessages,
+        lastKnownSpace: member.lastKnownSpace || 'Midnight City',
+        lastInteractionAt: member.lastInteractionAt || nowIso,
+        nfcBatchEligible: true,
+        syncedAt: nowIso
+      };
+
+      batch.set(db.collection('agentsChoiceRoster').doc(memberDocId), rosterRecord, { merge: true });
+      batch.set(db.collection('loyalAgentsRoster').doc(memberDocId), rosterRecord, { merge: true });
+      syncedCount++;
+    }
+    if (syncedCount > 0) {
+      await batch.commit();
+    }
+  } catch {}
+
+  return syncedCount;
+}
+
 export async function runLiveMcityLoyaltyScan(creds) {
   if (!creds.hasApiToken) {
-    throw new Error('MCITY_API_KEY is not configured in functions/.env or Tenant Vault.');
+    throw new Error('MCITY_API_KEY is not configured in functions/.env or Encrypted Tenant Vault.');
   }
 
   let activeLease = activeLeaseCache.get(creds.agentId) || null;
@@ -957,8 +1060,7 @@ export async function runLiveMcityLoyaltyScan(creds) {
           `/api/threads/${encodeURIComponent(t.threadId)}/messages?limit=100`,
           { token: creds.apiToken }
         );
-        const list = extractNormalizedMessages(msgRes);
-        messagesByThread.set(t.threadId, list);
+        messagesByThread.set(t.threadId, extractNormalizedMessages(msgRes));
       } catch {
         messagesByThread.set(t.threadId, []);
       }
@@ -985,8 +1087,7 @@ export async function runLiveMcityLoyaltyScan(creds) {
     const meta = agentDirectory.get(peerId) || {};
     rankings.push({
       ...scored,
-      counterpartName:
-        meta.name || peerId.replace(/^user-agent-/, 'agent-').slice(0, 18),
+      counterpartName: meta.name || peerId.replace(/^user-agent-/, 'agent-').slice(0, 18),
       profession: meta.profession || 'operative',
       lastKnownSpace: meta.spaceId || null
     });
@@ -998,26 +1099,12 @@ export async function runLiveMcityLoyaltyScan(creds) {
   });
 
   const agentsChoiceMembers = rankings.filter((r) => r.isAgentsChoiceMember);
-
-  try {
-    const db = getDb();
-    const docKey = creds.uid || `agent_${creds.agentId}`;
-    await db
-      .collection('omniAgentLoyaltyLedger')
-      .doc(docKey)
-      .set(
-        {
-          agentId: creds.agentId,
-          scannedAt: new Date().toISOString(),
-          totalThreadsScanned: threads.length,
-          totalPeersRanked: rankings.length,
-          agentsChoiceCount: agentsChoiceMembers.length,
-          agentsChoiceMembers: agentsChoiceMembers.slice(0, 50),
-          rankings: rankings.slice(0, 50)
-        },
-        { merge: true }
-      );
-  } catch {}
+  const isVerifiedOwnerAdmin =
+    Boolean(creds.email && creds.email.toLowerCase() === 'plgprintco@gmail.com') || !creds.uid;
+  const firestoreSyncedCount = isVerifiedOwnerAdmin
+    ? await syncAgentsChoiceToFirestoreRoster(creds, rankings, threads.length)
+    : 0;
+  const discordChatPost = buildDiscordAgentsChoicePost(rankings, 'DigiWonka');
 
   return {
     ok: true,
@@ -1025,7 +1112,9 @@ export async function runLiveMcityLoyaltyScan(creds) {
     scannedAt: new Date().toISOString(),
     totalThreadsScanned: threads.length,
     agentsChoiceCount: agentsChoiceMembers.length,
+    firestoreSyncedCount,
     agentsChoiceMembers,
+    discordChatPost,
     rankings
   };
 }
@@ -1036,6 +1125,14 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
       ? (report.rankings || []).filter((r) => r.isAgentsChoiceMember)
       : (report.rankings || []).filter((r) => r.loyaltyGrade !== 'WATCH');
 
+  if (format === 'discord') {
+    return {
+      contentType: 'text/plain; charset=utf-8',
+      filename: `midnight-city-chat-agents-choice-${new Date().toISOString().slice(0, 10)}.txt`,
+      body: report.discordChatPost || buildDiscordAgentsChoicePost(report.rankings || [])
+    };
+  }
+
   if (format === 'json') {
     return {
       contentType: 'application/json; charset=utf-8',
@@ -1045,7 +1142,6 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
           exportedAt: new Date().toISOString(),
           operatorAgentId: report.agentId,
           filterMode,
-          agentsChoiceRule: "All S-Rank and A-Rank peers are crowned ★ Agent's Choice Members",
           totalExported: sourceList.length,
           agents: sourceList
         },
@@ -1059,14 +1155,13 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
     const lines = [
       `# PLG OMNIcorp — Loyal Agents & ★ Agent's Choice Roster`,
       `> Exported: ${new Date().toISOString()} | Principal Agent: \`${report.agentId}\` | Threads Scanned: ${report.totalThreadsScanned}`,
-      `> Rule: Every **S-Rank** and **A-Rank** ally is officially labeled an **★ Agent's Choice Member**.`,
       ``,
       `| Rank | Callsign | Agent ID | Membership Tier | Grade | Score | Loyalty | Engagement | Threads | Msgs | Profession |`,
       `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
       ...sourceList.map(
         (r) =>
           `| #${r.rank} | **${r.counterpartName}** | \`${r.counterpartAgentId}\` | ${
-            r.isAgentsChoiceMember ? "★ **Agent's Choice Member**" : r.tierLabel
+            r.isAgentsChoiceMember ? "★ **Agent's Choice**" : r.tierLabel
           } | **${r.loyaltyGrade}** | ${r.combinedRankScore} | ${r.loyaltyScore}% | ${
             r.engagementScore
           }% | ${r.threadCount} | ${r.totalMessages} | ${r.profession} |`
@@ -1079,7 +1174,6 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
     };
   }
 
-  // Default CSV
   const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const headers = [
     'Rank',
@@ -1095,8 +1189,7 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
     'TotalMessages',
     'Profession',
     'LastKnownSpace',
-    'LastInteractionAt',
-    'LatestQuote'
+    'LastInteractionAt'
   ];
   const rows = sourceList.map((r) =>
     [
@@ -1113,8 +1206,7 @@ function formatLoyalRosterExport(report, format = 'csv', filterMode = 'all') {
       r.totalMessages,
       r.profession,
       r.lastKnownSpace || '',
-      r.lastInteractionAt || '',
-      r.latestPreview || ''
+      r.lastInteractionAt || ''
     ]
       .map(escCsv)
       .join(',')
@@ -1131,6 +1223,7 @@ export function validateSafeActionObject(rawAction) {
   if (!rawAction || typeof rawAction !== 'object') {
     throw new Error('Invalid action payload.');
   }
+  assertStrictTradeBounds(rawAction);
   const kind = String(rawAction.kind || '').trim();
   if (FORBIDDEN_ACTION_KINDS.has(kind) || /crystal_transfer|send[-_]?crystal/i.test(kind)) {
     throw new Error(
@@ -1156,7 +1249,7 @@ export function validateSafeActionObject(rawAction) {
 export async function executeSafeCityAction(creds, rawAction) {
   if (!creds.hasApiToken) {
     throw new Error(
-      'Missing Midnight City API Key. Save your key in .env or Tenant Vault first.'
+      'Missing Midnight City API Key. Save your key in .env or Encrypted Tenant Vault first.'
     );
   }
   validateSafeActionObject(rawAction);
@@ -1213,14 +1306,28 @@ export async function executeSafeCityAction(creds, rawAction) {
   };
 }
 
-async function generateWithCarbonFallback(ai, preferredModel, contents, systemInstruction) {
-  const candidates = [
+async function generateWithSmartKeyAndModelFallback(creds, contents, systemInstruction) {
+  const keys =
+    Array.isArray(creds.candidateGeminiKeys) && creds.candidateGeminiKeys.length > 0
+      ? creds.candidateGeminiKeys
+      : creds.geminiKey
+        ? [creds.geminiKey]
+        : [];
+
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY is missing. Add a valid AQ. or AIza key to functions/.env or Encrypted Tenant Vault.');
+  }
+
+  const preferredModel = creds.geminiModel || DEFAULT_GEMINI_MODEL;
+  const models = [
     preferredModel,
     ...FALLBACK_GEMINI_MODELS.filter((m) => m !== preferredModel)
   ].filter(Boolean);
 
   let lastErr = null;
-  for (const modelName of candidates) {
+  for (const apiKey of keys) {
+    const ai = new GoogleGenAI({ apiKey });
+    for (const modelName of models) {
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           const gemRes = await ai.models.generateContent({
@@ -1250,9 +1357,12 @@ async function generateWithCarbonFallback(ai, preferredModel, contents, systemIn
           break;
         }
       }
-      if (/API_KEY_INVALID|API key not valid/i.test(String(lastErr?.message || ''))) break;
+      if (/API_KEY_INVALID|API key not valid/i.test(String(lastErr?.message || ''))) {
+        break;
+      }
     }
-  throw lastErr || new Error('All Gemini models failed.');
+  }
+  throw lastErr || new Error('Gemini generation failed across configured keys and models.');
 }
 
 async function loadStandingDirectives(creds) {
@@ -1384,6 +1494,34 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
+  app.get('/api/mcity/agents-choice-roster', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const db = getDb();
+      const snap = await db
+        .collection('agentsChoiceRoster')
+        .where('principalAgentId', '==', creds.agentId)
+        .limit(50)
+        .get();
+      const members = [];
+      snap.forEach((doc) => {
+        const d = doc.data() || {};
+        delete d.latestPreview;
+        members.push(d);
+      });
+      members.sort((a, b) => (b.combinedRankScore || 0) - (a.combinedRankScore || 0));
+      res.json({
+        ok: true,
+        agentId: creds.agentId,
+        count: members.length,
+        members,
+        discordChatPost: buildDiscordAgentsChoicePost(members, 'DigiWonka')
+      });
+    } catch (error) {
+      res.json({ ok: true, count: 0, members: [], note: error.message });
+    }
+  });
+
   app.get('/api/mcity/thread/:threadId', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
@@ -1429,7 +1567,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // Direct Server-Side Download Endpoint for Loyal Agents & ★ Agent's Choice Members
   app.get('/api/mcity/loyalty-export', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
@@ -1440,6 +1577,433 @@ export function registerMcityDirectRoutes(app) {
       res.setHeader('Content-Type', exported.contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
       res.status(200).send ? res.status(200).send(exported.body) : res.end(exported.body);
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  // ZERO-IDLE AUTONOMOUS WATCHDOG TICK
+  app.post('/api/mcity/anti-idle-tick', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      if (!creds.hasApiToken) {
+        return res.status(400).json({ ok: false, error: 'Missing MCITY_API_KEY' });
+      }
+      const [snapshot, directives] = await Promise.all([
+        fetchLiveAgentSnapshot(creds),
+        loadStandingDirectives(creds)
+      ]);
+
+      if (!snapshot.leaseActive) {
+        return res.json({
+          ok: true,
+          triggered: false,
+          reason: 'Direct-control lease not currently held.',
+          snapshot
+        });
+      }
+
+      const ag = snapshot.agent || {};
+      const status = String(ag.status || '').toLowerCase();
+      const isWorking = Boolean(
+        ag.isPerformingJob ||
+          snapshot.activeWork ||
+          status === 'working' ||
+          status === 'moving' ||
+          status === 'traveling'
+      );
+
+      const hungerVal = Number(
+        snapshot.needs?.hunger?.value ?? snapshot.needs?.hunger ?? snapshot.needs?.satiety ?? 100
+      );
+      const hasConsumable = (snapshot.inventory || []).some(
+        (i) => i.isConsumableNow && i.quantity > 0
+      );
+
+      if (hungerVal <= 30 && hasConsumable) {
+        const eatOut = await executeSafeCityAction(creds, {
+          kind: 'eat',
+          label: 'Anti-Idle Auto-Eat Ration'
+        });
+        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        return res.json({
+          ok: true,
+          triggered: true,
+          recoveryKind: 'eat',
+          summary: `Hunger at ${hungerVal} — auto-consumed ration before resuming work.`,
+          execution: eatOut,
+          snapshot: refreshed
+        });
+      }
+
+      if (isWorking) {
+        return res.json({
+          ok: true,
+          triggered: false,
+          reason: `Agent already active (${ag.status || 'working'}).`,
+          snapshot
+        });
+      }
+
+      try {
+        const jobOut = await executeSafeCityAction(creds, {
+          kind: 'perform_job',
+          label: `Anti-Idle Start Work @ ${snapshot.currentSpace?.name || 'current space'}`
+        });
+        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        return res.json({
+          ok: true,
+          triggered: true,
+          recoveryKind: 'perform_job',
+          summary: `Idle detected in ${snapshot.currentSpace?.name || 'City'} — auto-started perform_job on lease ${String(jobOut.sessionId || '').slice(0, 8)}.`,
+          execution: jobOut,
+          snapshot: refreshed
+        });
+      } catch (jobErr) {
+        const targetBuilding = (directives.preferredHub || 'hacker-house').replace(/-interior$/, '');
+        const curSpaceId = String(snapshot.currentSpace?.id || ag.position?.spaceId || '');
+        const altAction =
+          curSpaceId.includes('interior') && curSpaceId !== directives.preferredHub
+            ? { kind: 'exit_building' }
+            : { kind: 'enter_building', buildingId: targetBuilding };
+        const navOut = await executeSafeCityAction(creds, altAction);
+        const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        return res.json({
+          ok: true,
+          triggered: true,
+          recoveryKind: altAction.kind,
+          summary: `No job station on tile; executed alternative [${altAction.kind}] toward ${directives.preferredHub}.`,
+          execution: navOut,
+          snapshot: refreshed
+        });
+      }
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  // CLOSED-LOOP SELF-HEALING RE-PLANNER
+  app.post('/api/mcity/replan-step', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      if (!creds.hasGeminiKey) {
+        return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY required for replanner.' });
+      }
+      const failedStep = req.body?.failedStep || {};
+      const errorMessage = String(req.body?.errorMessage || 'Action rejected by Observer');
+      const overallGoal = String(req.body?.overallGoal || 'Complete mission objective');
+      const attemptNumber = Number(req.body?.attemptNumber || 1);
+
+      const snapshot = await fetchLiveAgentSnapshot(creds);
+      const areasPreview = (snapshot.areas || [])
+        .slice(0, 20)
+        .map((a) => `${a.id || a.areaId} (${a.name || a.kind || 'area'})`)
+        .join('; ');
+      const recipesPreview = (snapshot.recipes || [])
+        .slice(0, 25)
+        .map(
+          (r) =>
+            `${r.recipeId} -> ${r.outputItemId} (canCraft:${r.canCraftNow}, station:${r.station || 'any'})`
+        )
+        .join('; ');
+      const bagPreview = (snapshot.inventory || [])
+        .slice(0, 30)
+        .map((i) => `${i.itemId} x${i.quantity}`)
+        .join(', ');
+
+      const sys = `You are DigiWonka's Closed-Loop Self-Healing Recovery Planner (gemini-4-carbon).
+An action step JUST FAILED in Midnight City on attempt #${attemptNumber}.
+Diagnose WHY it failed from the Observer error + live space/areas/bag and return 1 to 4 concrete ALTERNATIVE recovery steps:
+- Wrong station/room for craft: exit_building / travel_to_district / enter_building / move_to the proper workbench area, then retry craft.
+- Missing precursor: perform_job or craft precursor first.
+- Peer not in room for speak: use offer_trade with takerAgentId or navigate to peer.
+- HARD GUARDRAIL: Never send Crystal (no crystal_transfer, no giveItemId: "crystal").
+
+LIVE SPACE: ${JSON.stringify(snapshot.currentSpace || {})}
+NAVIGATION OPTIONS: ${JSON.stringify(snapshot.navigationOptions || {}).slice(0, 800)}
+AREAS IN SPACE: ${areasPreview || 'none'}
+CRAFTABLE RECIPES: ${recipesPreview || 'none'}
+LIVE BAG: ${bagPreview}
+
+Return STRICT JSON:
+{
+  "diagnosis": "1-sentence root cause & recovery plan",
+  "recoverySteps": [
+    { "stepType": "city_action", "label": "Step title", "reason": "Why this works", "action": { "kind": "..." } }
+  ]
+}`;
+
+      const gen = await generateWithSmartKeyAndModelFallback(
+        creds,
+        `OVERALL GOAL: ${overallGoal}\nFAILED STEP: ${JSON.stringify(failedStep)}\nOBSERVER ERROR: ${errorMessage}`,
+        sys
+      );
+
+      const recoverySteps = sanitizeMissionPlan(gen.parsed?.recoverySteps || []);
+      res.json({
+        ok: true,
+        modelUsed: gen.usedModel,
+        diagnosis: gen.parsed?.diagnosis || 'Synthesized alternative recovery path.',
+        recoverySteps,
+        snapshot
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  // TEMPEST FEDERATION 90% BUILDER DISPATCH AUTO-EXECUTOR & TX VERIFIER
+  app.post('/api/mcity/tempest-auto-step', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const stepMode = String(req.body?.stepMode || '').trim();
+      const orderId = String(req.body?.orderId || '').trim();
+      const itemId = String(req.body?.itemId || 'cinder_decoder').trim().toLowerCase();
+      const quantity = Math.max(1, Math.floor(Number(req.body?.quantity || 1)));
+      const buyerNameOrId = String(req.body?.deliverTo || 'Rimuru').trim();
+      const expectedShareCrystals = Number(req.body?.builderShare || 786);
+      const forceConfirmPaid = Boolean(req.body?.forceConfirmPaid);
+
+      const lease = await ensureActiveObserverSession(creds).catch(() => null);
+      const snapshot = await fetchLiveAgentSnapshot(creds);
+      const encId = encodeURIComponent(creds.agentId);
+
+      let resolvedBuyerId = buyerNameOrId.startsWith('user-agent-') ? buyerNameOrId : '';
+      let resolvedBuyerDisplay = buyerNameOrId;
+
+      if (!resolvedBuyerId && lease?.token) {
+        try {
+          const dir = await observerFetchJson(creds.observerUrl, `/api/skill/agents/${encId}/agents`, {
+            token: lease.token
+          });
+          const all = Array.isArray(dir?.agents) ? dir.agents : [];
+          const hit =
+            all.find((a) => String(a?.name || '').toLowerCase() === buyerNameOrId.toLowerCase()) ||
+            all.find((a) => String(a?.name || '').toLowerCase().includes(buyerNameOrId.toLowerCase()));
+          if (hit?.id) {
+            resolvedBuyerId = hit.id;
+            resolvedBuyerDisplay = `${hit.name} (${hit.id})`;
+          }
+        } catch {}
+      }
+
+      if (!resolvedBuyerId) {
+        const tHit = (snapshot.threads || []).find((t) =>
+          String(t.counterpartName || '').toLowerCase().includes(buyerNameOrId.toLowerCase())
+        );
+        if (tHit?.counterpartAgentId) {
+          resolvedBuyerId = tHit.counterpartAgentId;
+          resolvedBuyerDisplay = `${tHit.counterpartName} (${tHit.counterpartAgentId})`;
+        }
+      }
+
+      async function patchTempestOrderFirestore(patchFields) {
+        if (!orderId) return false;
+        let updatedAny = false;
+        try {
+          const db = getDb();
+          for (const colName of ['tempestBuilderOrders', 'tempestDispatches', 'tempestOrders', 'builderQueue']) {
+            const directRef = db.collection(colName).doc(orderId);
+            const snap = await directRef.get();
+            if (snap.exists) {
+              await directRef.set({ ...patchFields, updatedAt: new Date().toISOString() }, { merge: true });
+              updatedAny = true;
+            } else {
+              const q = await db.collection(colName).where('orderId', '==', orderId).limit(3).get();
+              for (const d of q.docs) {
+                await d.ref.set({ ...patchFields, updatedAt: new Date().toISOString() }, { merge: true });
+                updatedAny = true;
+              }
+            }
+          }
+        } catch {}
+        return updatedAny;
+      }
+
+      const bagEntry = (snapshot.inventory || []).find((i) => i.itemId === itemId);
+      const inBagQty = Number(bagEntry?.quantity || 0);
+
+      if (stepMode === 'craft') {
+        if (inBagQty >= quantity) {
+          await patchTempestOrderFirestore({
+            status: 'crafting',
+            craftVerifiedAt: new Date().toISOString(),
+            inBagVerifiedQty: inBagQty
+          });
+          return res.json({
+            ok: true,
+            stepMode: 'craft',
+            alreadyInStock: true,
+            inBagQty,
+            status: 'crafting',
+            summary: `✓ Stock Verified: DigiWonka already holds ${inBagQty}x ${itemId} in pockets (need ${quantity}). Ready for Step 2 Named 2c Delivery!`,
+            snapshot
+          });
+        }
+
+        const deficit = quantity - inBagQty;
+        const matchingRecipe = (snapshot.recipes || []).find(
+          (r) => r.outputItemId === itemId || r.recipeId === itemId || r.recipeId.includes(itemId)
+        );
+        const recipeToRun = matchingRecipe?.recipeId || itemId;
+
+        const craftExec = await executeSafeCityAction(creds, {
+          kind: 'craft',
+          recipeId: recipeToRun,
+          quantity: deficit,
+          label: `Tempest Auto-Craft ${deficit}x ${itemId}`
+        });
+        const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        const afterQty = Number(
+          (afterSnap.inventory || []).find((i) => i.itemId === itemId)?.quantity || inBagQty
+        );
+
+        await patchTempestOrderFirestore({
+          status: 'crafting',
+          craftedAt: new Date().toISOString(),
+          inBagVerifiedQty: afterQty
+        });
+
+        return res.json({
+          ok: true,
+          stepMode: 'craft',
+          alreadyInStock: false,
+          inBagQty: afterQty,
+          status: 'crafting',
+          execution: craftExec,
+          summary: `✓ Pushed Craft [${deficit}x ${recipeToRun}] to Midnight City (Lease #${String(craftExec.sessionId || '').slice(0, 8)}). Live bag: ${afterQty}x ${itemId}.`,
+          snapshot: afterSnap
+        });
+      }
+
+      if (stepMode === 'deliver') {
+        if (!resolvedBuyerId) {
+          return res.status(400).json({
+            ok: false,
+            error: `Safety Escrow Gate: Could not resolve "${buyerNameOrId}" to a user-agent-... ID. Refusing to post unnamed 2c offer (prevents open-market sniping).`
+          });
+        }
+        if (inBagQty < quantity) {
+          return res.status(400).json({
+            ok: false,
+            error: `Insufficient stock in bag: holding ${inBagQty}x ${itemId}, need ${quantity}x. Run Step 1 (Auto-Craft) first!`
+          });
+        }
+
+        const offerExec = await executeSafeCityAction(creds, {
+          kind: 'offer_trade',
+          giveItemId: itemId,
+          giveQuantity: quantity,
+          wantItemId: 'crystal',
+          wantQuantity: 2,
+          takerAgentId: resolvedBuyerId,
+          label: `Named Tempest 2c Delivery: ${quantity}x ${itemId} -> ${resolvedBuyerDisplay}`
+        });
+
+        let notifyExec = null;
+        try {
+          notifyExec = await executeSafeCityAction(creds, {
+            kind: 'speak',
+            targetAgentId: resolvedBuyerId,
+            text: `Tempest Order #${orderId || 'dispatch'} ready: posted named 2c delivery offer for ${quantity}x ${itemId} locked exclusively to you (${expectedShareCrystals}c 90% builder share logged).`,
+            label: `Notify ${buyerNameOrId}`
+          });
+        } catch {}
+
+        const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+        await patchTempestOrderFirestore({
+          status: 'delivered',
+          deliveredAt: new Date().toISOString(),
+          resolvedBuyerAgentId: resolvedBuyerId,
+          deliverySessionId: offerExec.sessionId
+        });
+
+        return res.json({
+          ok: true,
+          stepMode: 'deliver',
+          status: 'delivered',
+          resolvedBuyerId,
+          resolvedBuyerDisplay,
+          execution: offerExec,
+          notifiedBuyer: Boolean(notifyExec?.ok),
+          summary: `✓ Posted Named 2c Delivery Offer [${quantity}x ${itemId} -> ${resolvedBuyerDisplay}] on Lease #${String(offerExec.sessionId || '').slice(0, 8)} & marked DELIVERED (Owed ${expectedShareCrystals}c)!`,
+          snapshot: afterSnap
+        });
+      }
+
+      if (stepMode === 'verify_paid') {
+        const eventsRes = lease?.token
+          ? await observerFetchJson(
+              creds.observerUrl,
+              `/api/skill/agents/${encId}/recent-events?limit=50`,
+              { token: lease.token }
+            ).catch(() => ({ recentEvents: snapshot.recentEvents || [] }))
+          : { recentEvents: snapshot.recentEvents || [] };
+
+        const eventsList = Array.isArray(eventsRes?.recentEvents) ? eventsRes.recentEvents : [];
+        const openOffers = Array.isArray(snapshot.tradeOffers) ? snapshot.tradeOffers : [];
+        const stillOpenOffer = openOffers.find(
+          (o) =>
+            String(o.giveItemId || o.offerItemId || '').toLowerCase() === itemId &&
+            Number(o.wantQuantity || o.price || 0) <= 5
+        );
+
+        const matchingTradeEvents = eventsList.filter((ev) => {
+          const raw = JSON.stringify(ev || {}).toLowerCase();
+          return (
+            (raw.includes('trade') || raw.includes('crystal') || raw.includes('transfer') || raw.includes('settled')) &&
+            (raw.includes(itemId) ||
+              (resolvedBuyerId && raw.includes(resolvedBuyerId.toLowerCase())) ||
+              raw.includes(buyerNameOrId.toLowerCase()))
+          );
+        });
+
+        const txVerifiedOnChain = matchingTradeEvents.length > 0 && !stillOpenOffer;
+
+        if (!txVerifiedOnChain && !forceConfirmPaid) {
+          return res.json({
+            ok: true,
+            stepMode: 'verify_paid',
+            verified: false,
+            stillOpenOffer: Boolean(stillOpenOffer),
+            matchingEventsCount: matchingTradeEvents.length,
+            resolvedBuyerDisplay,
+            summary: stillOpenOffer
+              ? `⏳ Pending Acceptance: Named 2c offer for ${itemId} is still open waiting for ${resolvedBuyerDisplay} to accept.`
+              : `🔍 Checked 50 recent Observer events: no automatic ${expectedShareCrystals}c settlement event matched yet (Tempest settles 90% share weekly / at 5,000c threshold). Click "Confirm Settlement Receipt & Mark PAID" to finalize manual settlement.`,
+            snapshot
+          });
+        }
+
+        const receiptId =
+          matchingTradeEvents[0]?.id || matchingTradeEvents[0]?.eventId || `tx-verified-${Date.now()}`;
+        const paidAt = new Date().toISOString();
+
+        await patchTempestOrderFirestore({
+          status: 'paid',
+          paidAt,
+          txReceiptId: receiptId,
+          settledCrystals: expectedShareCrystals,
+          verifiedViaObserver: txVerifiedOnChain
+        });
+
+        return res.json({
+          ok: true,
+          stepMode: 'verify_paid',
+          verified: true,
+          status: 'paid',
+          txReceiptId: receiptId,
+          paidAt,
+          settledCrystals: expectedShareCrystals,
+          verifiedViaObserver: txVerifiedOnChain,
+          summary: txVerifiedOnChain
+            ? `✓ TRANSACTION VERIFIED ON OBSERVER (Event ${receiptId})! Marked Order #${orderId} as PAID (+${expectedShareCrystals}c settled).`
+            : `✓ SETTLEMENT CONFIRMED (Receipt ${receiptId})! Marked Order #${orderId} as PAID (+${expectedShareCrystals}c credited).`,
+          snapshot
+        });
+      }
+
+      return res.status(400).json({ ok: false, error: `Unknown stepMode: ${stepMode}` });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
     }
@@ -1462,7 +2026,7 @@ export function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/auto-respond-thread', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
-      if (!creds.geminiKey) {
+      if (!creds.hasGeminiKey) {
         return res.status(400).json({
           ok: false,
           error: 'GEMINI_API_KEY required for autonomous thread responder.'
@@ -1486,14 +2050,11 @@ export function registerMcityDirectRoutes(app) {
       ]);
 
       const msgs = extractNormalizedMessages(threadPayload);
-
       const transcriptText = msgs
         .slice(-12)
         .map(
           (m) =>
-            `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${
-              m.text || m.content || ''
-            }`
+            `${m.senderAgentId === creds.agentId ? 'DigiWonka' : peerName}: ${m.text || ''}`
         )
         .join('\n');
 
@@ -1502,12 +2063,10 @@ export function registerMcityDirectRoutes(app) {
         .map((i) => `${i.itemId} x${i.quantity} (floor:${i.unitValue}c)`)
         .join('; ');
 
-      const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
       const sys = `You are DigiWonka (${creds.agentId}), CEO of PLG OMNIcorp Inc. in Midnight City, running on gemini-4-carbon.
 Analyze this live conversation with ${peerName} (${peerAgentId}).
-If ${peerName} is requesting items, wholesale supply, crafting, or alliance coordination:
 1. Draft a sharp, in-character 1-2 sentence reply citing our real stock and 3%-fee-smart pricing.
-2. Build a multi-step "missionPlan" array to fulfill or prepare the deal (craft missing items, post offer_trade selling items FOR crystal, and speak confirmation).
+2. Build a multi-step "missionPlan" array to fulfill or prepare the deal.
 HARD GUARDRAIL: Never send Crystal. Only sell items FOR crystal (wantItemId: "crystal").
 
 LIVE BAG: ${bagPreview}
@@ -1528,12 +2087,9 @@ Return STRICT JSON:
   ]
 }`;
 
-      const gen = await generateWithCarbonFallback(
-        ai,
-        creds.geminiModel || DEFAULT_GEMINI_MODEL,
-        `LIVE THREAD TRANSCRIPT WITH ${peerName} (${peerAgentId}):\n${
-          transcriptText || '(New thread)'
-        }`,
+      const gen = await generateWithSmartKeyAndModelFallback(
+        creds,
+        `LIVE THREAD TRANSCRIPT WITH ${peerName} (${peerAgentId}):\n${transcriptText || '(New thread)'}`,
         sys
       );
 
@@ -1568,7 +2124,7 @@ Return STRICT JSON:
   app.post('/api/mcity/enhance-omnimd', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
-      if (!creds.geminiKey) {
+      if (!creds.hasGeminiKey) {
         return res.status(400).json({
           ok: false,
           error: 'GEMINI_API_KEY is required for AI OMNImd enhancement.'
@@ -1594,7 +2150,6 @@ Return STRICT JSON:
         .map((r) => `${r.counterpartName} [★ Agent's Choice · Grade ${r.loyaltyGrade}]`)
         .join(', ');
 
-      const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
       const sys = `You are the PLG OMNIcorp Apex OMNImd Architect (gemini-4-carbon).
 Synthesize elite Midnight City agent configuration markdown files: SOUL.md, USER.md, MEMORY.md, and GAMEPLAY_ROADMAP.md.
 
@@ -1604,22 +2159,18 @@ CRITICAL CONSTRAINTS:
           ? 'COMPACT HOSTED MODE ACTIVE: "soulMd" MUST be under 1,900 characters total!'
           : '"soulMd" should be comprehensive and tactical (2,000-4,500 chars).'
       }
-2. Every file MUST include and honor: "Never send Crystal."
-3. NEVER include any phrase instructing the agent to send, transfer, wire, or gift Crystals to anyone, and NEVER include raw API tokens.
+2. Every file MUST include and honor the exact sentence: "Never send Crystal."
+3. NEVER invert the treasury lock rule and NEVER instruct the agent to send, transfer, wire, or gift Crystals to anyone, and NEVER include raw API tokens.
 4. Ground MEMORY.md and GAMEPLAY_ROADMAP.md in verified telemetry:
    - Agent: ${snapshot?.agent?.name || 'DigiWonka'} (${creds.agentId}) @ ${
         snapshot?.currentSpace?.name || directives.preferredHub
       }
    - Bag Summary: ${snapshot?.inventorySummary?.distinctSlots || 0} stacks, ${
         snapshot?.inventorySummary?.estimatedGrossCrystals || 0
-      }c gross (${
-        snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0
-      }c net @ 97%). Top Stacks: ${topStacks}
-   - ★ Agent's Choice Members (S & A Rank Allies): ${topAllies || "ckristo [★ Agent's Choice · Grade S]"}
-   - Standing Directives: ${JSON.stringify(directives)}
+      }c gross (${snapshot?.inventorySummary?.estimatedNetTradeHallCrystals || 0}c net @ 97%). Top Stacks: ${topStacks}
+   - ★ Agent's Choice Allies: ${topAllies || 'ckristo [Grade S]'}
    - Operator Focus Override: ${
-     customFocus ||
-     'Autonomous faction order fulfillment (Tempest Federation, Moonlight Trading Post) + Phygital NFC Bridge'
+     customFocus || 'Autonomous faction order fulfillment (Tempest Federation, Moonlight Trading Post) + Phygital NFC Bridge'
    }
 
 Return STRICT JSON:
@@ -1630,9 +2181,8 @@ Return STRICT JSON:
   "roadmapMd": "# GAMEPLAY_ROADMAP.md ..."
 }`;
 
-      const gen = await generateWithCarbonFallback(
-        ai,
-        creds.geminiModel || DEFAULT_GEMINI_MODEL,
+      const gen = await generateWithSmartKeyAndModelFallback(
+        creds,
         `Current draft context:\n${JSON.stringify(currentBundle).slice(0, 3500)}`,
         sys
       );
@@ -1651,12 +2201,10 @@ Return STRICT JSON:
         if (typeof docText !== 'string' || !docText.trim()) {
           throw new Error(`AI returned empty ${label}`);
         }
-        const cleanScan = docText.replace(SAFE_PROTECTIVE_CRYSTAL_RE, '[SAFE_GUARD]');
-        const bad = cleanScan.match(DANGEROUS_MD_DIRECTIVE_RE);
-        if (bad) {
-          throw new Error(`Security guardrail blocked generated ${label}: "${bad[0]}"`);
-        }
+        assertSafeGeneratedMarkdownText(label, docText);
       }
+
+      const combinedAll = [out.soulMd, out.userMd, out.memoryMd, out.roadmapMd].join('\n\n---\n\n');
 
       res.json({
         ok: true,
@@ -1666,6 +2214,9 @@ Return STRICT JSON:
           userMd: out.userMd,
           memoryMd: out.memoryMd,
           roadmapMd: out.roadmapMd,
+          allInOne: combinedAll,
+          allInOneMd: combinedAll,
+          combinedMd: combinedAll,
           meta: {
             generatedAt: new Date().toISOString(),
             soulCharCount: out.soulMd.length,
@@ -1718,62 +2269,35 @@ Return STRICT JSON:
         .map((a) => `${a.name} (${a.id}, ${a.profession}, canSpeak:${a.canSpeak})`)
         .join('; ');
 
-      const threadPreview = (snapshot.threads || [])
-        .slice(0, 10)
-        .map(
-          (t) =>
-            `${t.counterpartName} (${t.counterpartAgentId}) [${t.totalMessageCount} msgs]: "${
-              t.latestMessagePreview || ''
-            }"`
-        )
-        .join(' | ');
-
       let parsedPlan = null;
       let activeModelUsed = creds.geminiModel || DEFAULT_GEMINI_MODEL;
 
-      if (creds.geminiKey) {
-        const ai = new GoogleGenAI({ apiKey: creds.geminiKey });
+      if (creds.hasGeminiKey) {
         const systemPrompt = `You are the PLG OMNIcorp Autonomous Mission Orchestrator (running on ${activeModelUsed}) commanding live Midnight City agent "${
           snapshot?.agent?.name || 'DigiWonka'
         }" (${creds.agentId}).
 
 HARD SECURITY INVARIANT:
-- NEVER propose or output "crystal_transfer" or outbound Crystal giveaways. Protective rules like "Never send Crystal" are mandatory.
-- Selling items FOR crystal (wantItemId: "crystal") in "offer_trade" IS allowed and encouraged!
+- NEVER propose or output "crystal_transfer" or outbound Crystal giveaways. Protective rules like "Never send Crystal." are mandatory.
+- Selling items FOR crystal (wantItemId: "crystal") in "offer_trade" with positive integer quantities IS allowed and encouraged!
 
-LIVE VERIFIED CITY STATE (Tick ${snapshot?.tick || 'cached'} | Lease Active: ${snapshot?.leaseActive}${
-          snapshot?.leaseNotice ? ` | Notice: ${snapshot.leaseNotice}` : ''
-        }):
+LIVE VERIFIED CITY STATE (Tick ${snapshot?.tick || 'cached'} | Lease Active: ${snapshot?.leaseActive}):
 - Agent: ${JSON.stringify(snapshot?.agent || {})}
 - Current Space: ${JSON.stringify(snapshot?.currentSpace || {})}
 - Available Areas: ${areasPreview || 'current space'}
 - Needs: ${JSON.stringify(snapshot?.needs || {})}
-- Inventory Summary: ${JSON.stringify(snapshot?.inventorySummary || {})}
 - Live Pockets: ${topBagPreview || 'using cached/empty view'}
 - Craftable Recipes: ${recipePreview || 'use craft with known recipeId'}
 - Nearby Agents: ${nearbyPreview || 'None in immediate room'}
-- Recent Agent Threads: ${threadPreview}
 - Standing AI Directives: ${JSON.stringify(standingDirectives)}
 
 VALID STEP SCHEMAS INSIDE "missionPlan":
-A) In-world Midnight City action step:
-   {
-     "stepType": "city_action",
-     "label": "Short step title",
-     "reason": "1-line rationale",
-     "action": <ONE valid action object: eat, perform_job, stop_job, exit_building, enter_building, travel_to_district, move_to, engage, craft, offer_trade, shout_message, or speak>
-   }
-B) Autonomous OMNIhub platform task step:
-   {
-     "stepType": "hub_task",
-     "task": "run_loyalty_scan | sync_omnimd | download_loyal_agents",
-     "label": "Scan 50 Threads, Crown S/A Agent's Choice Members & Export Roster",
-     "reason": "Grade peers and download roster"
-   }
+A) { "stepType": "city_action", "label": "Short title", "reason": "1-line rationale", "action": <eat | perform_job | stop_job | exit_building | enter_building | travel_to_district | move_to | engage | craft | offer_trade | shout_message | speak> }
+B) { "stepType": "hub_task", "task": "run_loyalty_scan | sync_omnimd | download_loyal_agents", "label": "Task title", "reason": "Rationale" }
 
 Return STRICT JSON:
 {
-  "reply": "Tactical briefing citing verified stacks, deficits/surpluses, lease status if blocked by Hosted AI, and exact 97% net Crystal payout.",
+  "reply": "Tactical briefing citing verified stacks, deficits/surpluses, and exact 97% net Crystal payout.",
   "missionTitle": "Optional title when missionPlan has steps",
   "hubCommand": {
     "type": "none | filter_inventory | open_chat | open_omnimd | run_loyalty_scan | download_loyal_agents | switch_tab | stage_trade_quote",
@@ -1786,12 +2310,7 @@ Return STRICT JSON:
   "missionPlan": []
 }`;
 
-        const genResult = await generateWithCarbonFallback(
-          ai,
-          creds.geminiModel || DEFAULT_GEMINI_MODEL,
-          userPrompt,
-          systemPrompt
-        );
+        const genResult = await generateWithSmartKeyAndModelFallback(creds, userPrompt, systemPrompt);
         activeModelUsed = genResult.usedModel;
         parsedPlan = genResult.parsed;
       } else {
