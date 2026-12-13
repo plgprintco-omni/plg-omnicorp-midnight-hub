@@ -3456,52 +3456,164 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     Array.isArray(brain.skillSchedule.stages) &&
     brain.skillSchedule.stages.length > 0
   ) {
+    const scheduleMode =
+      String(brain.skillSchedule.mode || 'sequential').toLowerCase() === 'concurrent'
+        ? 'concurrent'
+        : 'sequential';
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
     let curIdx = Math.max(0, Number(brain.skillSchedule.currentStageIndex || 0));
     if (curIdx >= stages.length) curIdx = 0;
 
-    let guard = 0;
-    while (guard < stages.length) {
-      const candidate = stages[curIdx];
-      const liveLvl = liveSkillLevelMap.get(String(candidate.skillId || '').toLowerCase()) ?? candidate.startLevel ?? 1;
-      candidate.currentLevel = liveLvl;
+    // Update all live levels first
+    for (const st of stages) {
+      const sid = String(st.skillId || '').toLowerCase();
+      st.currentLevel = liveSkillLevelMap.get(sid) ?? st.currentLevel ?? st.startLevel ?? 1;
+      if (st.currentLevel >= Number(st.targetLevel || 99)) {
+        if (st.status !== 'completed') {
+          st.status = 'completed';
+          st.completedAt = new Date().toISOString();
+          scheduleRotated = true;
+        }
+      }
+    }
 
-      if (candidate.status !== 'completed' && liveLvl >= Number(candidate.targetLevel || 99)) {
-        candidate.status = 'completed';
-        candidate.completedAt = new Date().toISOString();
-        scheduleRotated = true;
+    const findNextIncompleteStageIndex = (afterIdx) => {
+      for (let offset = 1; offset <= stages.length; offset++) {
+        const idx = (afterIdx + offset) % stages.length;
+        if (stages[idx].status !== 'completed' && stages[idx].currentLevel < Number(stages[idx].targetLevel || 99)) {
+          return idx;
+        }
+      }
+      return -1;
+    };
 
-        const nextIncompleteIdx = stages.findIndex((s, idx) => idx > curIdx && s.status !== 'completed');
-        const wrapIdx = stages.findIndex((s) => s.status !== 'completed');
-        const resolvedNext = nextIncompleteIdx !== -1 ? nextIncompleteIdx : wrapIdx;
+    const currentCandidate = stages[curIdx];
+    const currentFinalTarget = Number(currentCandidate.targetLevel || 99);
+    const currentLiveLvl = currentCandidate.currentLevel;
 
-        if (resolvedNext !== -1) {
-          curIdx = resolvedNext;
-          stages[curIdx].status = 'active';
-          scheduleNotification = {
-            type: 'STAGE_COMPLETED_ADVANCE',
-            title: 'Skill Target Hit: ' + candidate.skillName + ' Lv.' + liveLvl + '!',
-            body: 'Completed ' + candidate.skillName + ' Lv.' + candidate.targetLevel + '. Advancing to ' + stages[curIdx].skillName + ' -> Lv.' + stages[curIdx].targetLevel + '!'
-          };
-          continue;
+    if (scheduleMode === 'concurrent' && stages.length > 1) {
+      // CONCURRENT ROUND-ROBIN MODE:
+      // Each turn trains the active skill until it gains +1 level (`stepGoalLevel`),
+      // then rotates evenly to the next incomplete skill in the ring!
+      let stepGoal = Number(currentCandidate.stepGoalLevel || 0);
+      if (!stepGoal || stepGoal <= Number(currentCandidate.sliceStartLevel || 0)) {
+        currentCandidate.sliceStartLevel = currentLiveLvl;
+        stepGoal = Math.min(currentFinalTarget, currentLiveLvl + 1);
+        currentCandidate.stepGoalLevel = stepGoal;
+      }
+
+      if (currentCandidate.status === 'completed' || currentLiveLvl >= stepGoal) {
+        const finishedFinal = currentLiveLvl >= currentFinalTarget;
+        if (finishedFinal) {
+          currentCandidate.status = 'completed';
+          currentCandidate.completedAt = new Date().toISOString();
         } else {
+          currentCandidate.status = 'pending';
+        }
+
+        const nextIdx = findNextIncompleteStageIndex(curIdx);
+        if (nextIdx === -1) {
+          scheduleRotated = true;
           scheduleNotification = {
             type: 'ALL_STAGES_COMPLETED',
-            title: 'All Highlighted Skill Targets Reached!',
-            body: 'Completed every stage in your custom Focus Schedule!'
+            title: 'All Concurrent Skill Targets Reached!',
+            body: 'Completed every skill milestone in your Concurrent Alternating Schedule!'
           };
+        } else if (nextIdx !== curIdx) {
+          scheduleRotated = true;
+          const prevName = currentCandidate.skillName;
+          curIdx = nextIdx;
+          const nextSt = stages[curIdx];
+          nextSt.status = 'active';
+          nextSt.sliceStartLevel = nextSt.currentLevel;
+          nextSt.stepGoalLevel = Math.min(Number(nextSt.targetLevel || 99), nextSt.currentLevel + 1);
+          activeScheduleStage = nextSt;
+          scheduleNotification = {
+            type: 'CONCURRENT_LEVEL_ROTATE',
+            title: 'Concurrent +1 Lv Hit: ' + prevName + ' Lv.' + currentLiveLvl + '!',
+            body:
+              'Alternating evenly to ' +
+              nextSt.skillName +
+              ' (Lv.' +
+              nextSt.currentLevel +
+              ' -> Lv.' +
+              nextSt.stepGoalLevel +
+              ' / Goal Lv.' +
+              nextSt.targetLevel +
+              ')!'
+          };
+        } else {
+          // Only 1 incomplete skill remains in the ring — advance its slice +1 toward final target!
+          currentCandidate.status = 'active';
+          currentCandidate.sliceStartLevel = currentLiveLvl;
+          currentCandidate.stepGoalLevel = Math.min(currentFinalTarget, currentLiveLvl + 1);
+          activeScheduleStage = currentCandidate;
+          scheduleRotated = true;
+        }
+      } else {
+        for (let i = 0; i < stages.length; i++) {
+          if (stages[i].status !== 'completed') {
+            stages[i].status = i === curIdx ? 'active' : 'pending';
+          }
+        }
+        activeScheduleStage = currentCandidate;
+      }
+    } else {
+      // SEQUENTIAL IN-ORDER MODE:
+      let guard = 0;
+      while (guard < stages.length) {
+        const candidate = stages[curIdx];
+        const liveLvl = candidate.currentLevel;
+
+        if (candidate.status === 'completed' || liveLvl >= Number(candidate.targetLevel || 99)) {
+          if (candidate.status !== 'completed') {
+            candidate.status = 'completed';
+            candidate.completedAt = new Date().toISOString();
+          }
+          scheduleRotated = true;
+          const nextIdx = findNextIncompleteStageIndex(curIdx);
+          if (nextIdx !== -1) {
+            curIdx = nextIdx;
+            stages[curIdx].status = 'active';
+            scheduleNotification = {
+              type: 'STAGE_COMPLETED_ADVANCE',
+              title: 'Skill Target Hit: ' + candidate.skillName + ' Lv.' + liveLvl + '!',
+              body:
+                'Completed ' +
+                candidate.skillName +
+                ' Lv.' +
+                candidate.targetLevel +
+                '. Advancing in order to ' +
+                stages[curIdx].skillName +
+                ' -> Lv.' +
+                stages[curIdx].targetLevel +
+                '!'
+            };
+            activeScheduleStage = stages[curIdx];
+            break;
+          } else {
+            scheduleNotification = {
+              type: 'ALL_STAGES_COMPLETED',
+              title: 'All Highlighted Skill Targets Reached!',
+              body: 'Completed every stage in your Focus Schedule!'
+            };
+            break;
+          }
+        } else {
+          for (let i = 0; i < stages.length; i++) {
+            if (stages[i].status !== 'completed') {
+              stages[i].status = i === curIdx ? 'active' : 'pending';
+            }
+          }
+          activeScheduleStage = candidate;
           break;
         }
-      } else if (candidate.status !== 'completed') {
-        candidate.status = 'active';
-        activeScheduleStage = candidate;
-        break;
       }
-      guard++;
     }
 
     brain.skillSchedule = {
       ...brain.skillSchedule,
+      mode: scheduleMode,
       currentStageIndex: curIdx,
       lastCheckedAt: new Date().toISOString(),
       stages

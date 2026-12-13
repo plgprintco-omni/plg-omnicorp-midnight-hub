@@ -83,7 +83,8 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
   const [brain, setBrain] = useState(null);
   const [loading, setLoading] = useState(false);
   const [catFilter, setCatFilter] = useState('ALL');
-  const [selectedQueue, setSelectedQueue] = useState([]); // [{ skillId, skillName, startLevel, targetLevel }]
+  const [selectedQueue, setSelectedQueue] = useState([]);
+  const [questOrderMode, setQuestOrderMode] = useState('concurrent'); // [{ skillId, skillName, startLevel, targetLevel }]
   const [aiDirectiveInput, setAiDirectiveInput] = useState('');
   const [systemReply, setSystemReply] = useState(
     '[SYSTEM NOTIFICATION]: Welcome, Player DIGIWONKA. Select any skill card below to queue an Autonomous Level-Up Quest, or ask the System AI Architect to optimize your next power spike.'
@@ -213,11 +214,17 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
         };
       });
 
+      const effectiveMode = stages.length > 1 ? questOrderMode : 'sequential';
       const scheduleObj = {
         enabled: true,
+        mode: effectiveMode,
         createdAt: new Date().toISOString(),
         currentStageIndex: 0,
-        stages
+        stages: stages.map((st) => ({
+          ...st,
+          sliceStartLevel: st.startLevel,
+          stepGoalLevel: effectiveMode === 'concurrent' ? Math.min(st.targetLevel, st.startLevel + 1) : st.targetLevel
+        }))
       };
 
       const res = await fetch('/api/mcity/hosted-brain', {
@@ -421,6 +428,32 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
               )}
             </div>
 
+            {selectedQueue.length > 1 && (
+              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setQuestOrderMode('sequential')}
+                  className={`rounded-lg border px-2 py-1 font-extrabold ${
+                    questOrderMode === 'sequential'
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                  }`}
+                >
+                  1️⃣ In Order (#1 → #2)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuestOrderMode('concurrent')}
+                  className={`rounded-lg border px-2 py-1 font-extrabold ${
+                    questOrderMode === 'concurrent'
+                      ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                  }`}
+                >
+                  🔄 Concurrent (+1 Lv Mix)
+                </button>
+              </div>
+            )}
             <button
               type="button"
               disabled={selectedQueue.length === 0 || arming}

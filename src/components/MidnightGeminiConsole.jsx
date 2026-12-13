@@ -299,6 +299,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [autoRespondingThread, setAutoRespondingThread] = useState(false);
   const [chatTargetAgentId, setChatTargetAgentId] = useState('');
   const [chatText, setChatText] = useState('');
+  const [scheduleMode, setScheduleMode] = useState('concurrent');
   const [taskQtyInput, setTaskQtyInput] = useState(100);
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
@@ -2476,7 +2477,46 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
             {/* IDLE-PROOF PROMPTING SCHEDULE BUILDER CONTROLS */}
             <div className="pt-2 border-t border-zinc-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              {/* SCHEDULE_EXECUTION_MODE_TOGGLE: Appears automatically when 2+ skills are highlighted */}
+                  {highlightedSkills.length > 1 && (
+                    <div className="mb-2 rounded-xl border border-cyan-500/35 bg-zinc-950/90 p-2">
+                      <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                        <span className="font-extrabold uppercase tracking-wider text-cyan-300">
+                          Multi-Skill Plan Order ({highlightedSkills.length} Skills)
+                        </span>
+                        <span className="text-emerald-300 font-bold">
+                          {scheduleMode === 'concurrent' ? '🔄 Alternating +1 Lv Evenly' : '1️⃣ Finish Each In Order'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setScheduleMode('sequential')}
+                          className={`rounded-lg border px-2 py-1.5 font-extrabold transition text-left ${
+                            scheduleMode === 'sequential'
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.25)]'
+                              : 'border-zinc-800 bg-zinc-900/90 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <div>1️⃣ In Order (#1 → #2)</div>
+                          <div className="text-[9px] font-normal opacity-80">Finish full goal on #1 first</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScheduleMode('concurrent')}
+                          className={`rounded-lg border px-2 py-1.5 font-extrabold transition text-left ${
+                            scheduleMode === 'concurrent'
+                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                              : 'border-zinc-800 bg-zinc-900/90 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <div>🔄 Concurrent (Even Mix)</div>
+                          <div className="text-[9px] font-normal opacity-80">Alternate skills every +1 Lv</div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold text-cyan-300">TARGET MILESTONE:</span>
                 <select
                   value={scheduleTargetPreset}
