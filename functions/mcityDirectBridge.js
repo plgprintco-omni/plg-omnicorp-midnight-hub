@@ -1700,6 +1700,28 @@ export async function executeSafeCityAction(creds, rawAction, { fromAutonomousLo
     throw new Error('Missing Midnight City API Key.');
   }
   const kind = validateSafeActionObject(rawAction);
+  // SHADOW_PACER_FIREWALL: Block unsolicited (50,50) / (45,45) pacer nudges whenever Shadow Pacer is toggled OFF!
+  if (kind === 'move_to') {
+    const tx = Number(rawAction?.destination?.x ?? rawAction?.x ?? -1);
+    const ty = Number(rawAction?.destination?.y ?? rawAction?.y ?? -1);
+    const isPacerCoord = (tx === 50 && ty === 50) || (tx === 45 && ty === 45);
+    if (isPacerCoord) {
+      const brainCheck = await loadHostedBrainState(creds.agentId);
+      if (!brainCheck.shadowPacerEnabled && !rawAction._forceAllowPacer) {
+        return {
+          ok: true,
+          submitted: false,
+          blockedByPacerToggle: true,
+          movedVerified: false,
+          prerequisiteStepsRun: [],
+          action: { kind: 'blocked_shadow_pacer', x: tx, y: ty },
+          summary: `Blocked (${tx},${ty}) move because Live Shadow Pacer is toggled OFF.`,
+          latestEvents: []
+        };
+      }
+    }
+  }
+
   if (!fromAutonomousLoop && (MOVEMENT_KINDS.has(kind) || kind === 'stop_job')) {
     manualMoveCooldownMap.set(creds.agentId, Date.now() + 35000);
   }
@@ -2014,6 +2036,7 @@ async function loadHostedBrainState(agentId) {
   const defaults = {
     agentId: cleanId,
     serverCronEnabled: true,
+    shadowPacerEnabled: false,
     hostedGoal: 'Execute active multi-skill focus schedule with zero idle downtime. Never send Crystal.',
     temporaryTask: '',
     selectedFocusSkills: ['cooking', 'engineering', 'scavenging'],
@@ -4087,6 +4110,42 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
+    app.get('/api/mcity/shadow-pacer', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const brain = await loadHostedBrainState(creds.agentId);
+      res.json({
+        ok: true,
+        agentId: creds.agentId,
+        shadowPacerEnabled: Boolean(brain.shadowPacerEnabled),
+        updatedAt: brain.updatedAt || null
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/mcity/shadow-pacer', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      const enabled = Boolean(req.body?.enabled);
+      const brain = await saveHostedBrainState(creds.agentId, {
+        shadowPacerEnabled: enabled,
+        lastCronSummary: enabled
+          ? '🏃 Live Shadow Pacer ARMED by operator.'
+          : '🛑 Live Shadow Pacer OFF — blocking unsolicited (50,50)/(45,45) moves.'
+      });
+      res.json({
+        ok: true,
+        agentId: creds.agentId,
+        shadowPacerEnabled: Boolean(brain.shadowPacerEnabled),
+        summary: brain.lastCronSummary
+      });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
   app.get('/api/mcity/hosted-brain', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
@@ -4101,7 +4160,7 @@ export function registerMcityDirectRoutes(app) {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       const patch = {};
-      for (const k of ['serverCronEnabled', 'hostedGoal', 'temporaryTask', 'selectedFocusSkills', 'skillSchedule', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
+      for (const k of ['serverCronEnabled', 'shadowPacerEnabled', 'hostedGoal', 'temporaryTask', 'selectedFocusSkills', 'skillSchedule', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
         if (req.body?.[k] !== undefined) patch[k] = req.body[k];
       }
       const brain = await saveHostedBrainState(creds.agentId, patch);
