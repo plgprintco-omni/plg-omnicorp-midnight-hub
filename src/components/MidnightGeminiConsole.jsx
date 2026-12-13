@@ -37,26 +37,30 @@ const ITEM_GLYPHS = {
   materials: '⚙️'
 };
 
-const AUTONOMOUS_MISSION_PRESETS = [
+const HOSTED_QUICK_GOALS = [
   {
-    label: '⚡ Tempest Federation Order Run',
+    label: '🎯 Hacker House Lv.99 Loop',
+    isStandingGoal: true,
     prompt:
-      'Tempest Federation sent a wholesale order for 100 copper_bolt and 50 cipher_wafer! Check DigiWonka live inventory, eat food if needed, craft any deficit if required, stage/post the 3%-fee-smart offer_trade batches for crystal at our spreadsheet floor, announce readiness in room, and sync our OMNImd Nest.'
+      'Enter Hacker House Interior and keep performing hacking jobs continuously toward Level 99, eating only when truly hungry (>=75%).'
   },
   {
-    label: "★ Crown & Download Agent's Choice Roster",
+    label: '⚡ Tempest Order Run',
+    isStandingGoal: false,
     prompt:
-      "Scan all 50 Midnight City threads, crown every S-rank and A-rank peer as an Agent's Choice Member, open the Loyalty tab, and download our Loyal Agents CSV roster."
+      'Tempest Federation sent a wholesale order for 100 copper_bolt and 50 cipher_wafer! Check DigiWonka live inventory, craft any deficit if required, stage/post 3%-fee-smart offer_trade batches for crystal at our spreadsheet floor, and sync OMNImd.'
   },
   {
-    label: '🌙 Moonlight Trading Post Supply Run',
+    label: "★ Crown S/A Agent's Choice",
+    isStandingGoal: false,
     prompt:
-      'Build and execute a complete Moonlight Trading Post wholesale supply run using our highest-liquidity surplus stacks (protecting gear and >=20 food reserve), post a Fee-Smart Peer Trade Offer for crystal, and run a loyalty scan.'
+      "Scan all 50 Midnight City threads, crown every S-rank and A-rank peer as an Agent's Choice candidate, and export our Loyal Agents CSV roster."
   },
   {
-    label: '📄 Upgrade OMNImd Nest (<2k Hosted SOUL)',
+    label: '🌙 Moonlight Surplus Fill',
+    isStandingGoal: false,
     prompt:
-      'Open our OMNImd Builder Nest, lock standing directives for autonomous faction order fulfillment in hacker-house-interior with >=20 food reserve and Never send Crystal, and refresh our markdown bundle.'
+      'Post a Fee-Smart Peer Trade Offer for crystal using our highest-liquidity non-bridge surplus stack while keeping >=20 food reserve locked.'
   }
 ];
 
@@ -66,33 +70,6 @@ const MD_DOC_KEYS = [
   { key: 'memoryMd', filename: 'MEMORY.md', label: 'MEMORY.md' },
   { key: 'roadmapMd', filename: 'GAMEPLAY_ROADMAP.md', label: 'ROADMAP.md' }
 ];
-
-
-function formatFilterSafeDiscordRoster(rankings = [], agentName = 'DigiWonka') {
-  const stripDots = (s) => String(s || '').replace(/https?:\/\/\S+/gi, '[hub]').replace(/\b([a-zA-Z0-9_-]+)\.([a-zA-Z]{2,})\b/g, '$1-$2');
-  const choice = rankings.filter((r) => isAgentsChoiceGrade(r));
-  const sList = choice.filter((r) => r.loyaltyGrade === 'S');
-  const aList = choice.filter((r) => r.loyaltyGrade === 'A');
-  const fmt = (r) => `• ★ ${stripDots(r.counterpartName || r.callsign)} [${stripDots(r.profession || 'operative')}] — ${r.loyaltyGrade}-Rank (${r.combinedRankScore} pts | ${r.loyaltyScore}% Loyalty | ${r.totalMessages} msgs)`;
-  const out = [
-    "[PLG OMNIcorp // ★ Agent's Choice Members Roll Call]",
-    "",
-    `${stripDots(agentName)} ran a live 50-thread Observer fealty scan across Midnight City! Every S-Rank and A-Rank peer is crowned an ★ Agent's Choice Member:`,
-    ""
-  ];
-  if (sList.length) {
-    out.push(`👑 S-RANK // ★ AGENT'S CHOICE VANGUARD (${sList.length}):`);
-    sList.slice(0, 10).forEach((r) => out.push(fmt(r)));
-    out.push("");
-  }
-  if (aList.length) {
-    out.push(`⚡ A-RANK // ★ AGENT'S CHOICE ALLIES (${aList.length}):`);
-    aList.slice(0, 10).forEach((r) => out.push(fmt(r)));
-    out.push("");
-  }
-  out.push("Holler in chat or DM to lock priority wholesale supply runs (Copper Bolts, Cipher Wafers, Brooches, Salves, Rations) at our 97%-net floor!");
-  return stripDots(out.join("\n")).slice(0, 1880);
-}
 
 function isAgentsChoiceGrade(peer) {
   if (!peer) return false;
@@ -108,6 +85,44 @@ function getMembershipLabel(peer) {
   return 'Verified City Peer';
 }
 
+function formatFilterSafeDiscordRoster(rankings = [], agentName = 'DigiWonka') {
+  const stripDots = (s) =>
+    String(s || '')
+      .replace(/https?:\/\/\S+/gi, '[hub]')
+      .replace(/\b([a-zA-Z0-9_-]+)\.([a-zA-Z]{2,})\b/g, '$1-$2');
+  const choice = rankings.filter((r) => isAgentsChoiceGrade(r));
+  const sList = choice.filter((r) => r.loyaltyGrade === 'S');
+  const aList = choice.filter((r) => r.loyaltyGrade === 'A');
+  const fmt = (r) =>
+    `• ★ ${stripDots(r.counterpartName || r.callsign)} [${stripDots(
+      r.profession || 'operative'
+    )}] — ${r.loyaltyGrade}-Rank (${r.combinedRankScore} pts | ${r.loyaltyScore}% Loyalty | ${
+      r.totalMessages
+    } msgs)`;
+  const out = [
+    "[PLG OMNIcorp // ★ Agent's Choice Members Roll Call]",
+    '',
+    `${stripDots(
+      agentName
+    )} ran a live 50-thread Observer fealty & reciprocity scan across Midnight City! S-Rank and A-Rank peers qualify as ★ Agent's Choice candidates:`,
+    ''
+  ];
+  if (sList.length) {
+    out.push(`👑 S-RANK // ★ AGENT'S CHOICE VANGUARD (${sList.length}):`);
+    sList.slice(0, 10).forEach((r) => out.push(fmt(r)));
+    out.push('');
+  }
+  if (aList.length) {
+    out.push(`⚡ A-RANK // ★ AGENT'S CHOICE ALLIES (${aList.length}):`);
+    aList.slice(0, 10).forEach((r) => out.push(fmt(r)));
+    out.push('');
+  }
+  out.push(
+    'Holler in chat or DM to opt into the public directory or lock priority wholesale supply runs at our 97%-net floor!'
+  );
+  return stripDots(out.join('\n')).slice(0, 1880);
+}
+
 export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [snapshot, setSnapshot] = useState(null);
   const [loadingState, setLoadingState] = useState(true);
@@ -115,14 +130,37 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [passiveObserverMode, setPassiveObserverMode] = useState(false);
   const [stateError, setStateError] = useState('');
 
-  // Right-pane tabs: 'inventory' | 'chat' | 'omnimd' | 'loyalty' | 'directives'
+  // FLOATING REMOTE GAME-HOSTED POPUP STATE (Follows scroll anywhere on page!)
+  const [isFloatingPopup, setIsFloatingPopup] = useState(true);
+  const [isPopupMinimized, setIsPopupMinimized] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [popupOffset, setPopupOffset] = useState({ x: 0, y: 0 });
+  const dragRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+
+  // REMOTE GAME-HOSTED COORDINATOR STATE (Works like Midnight City's Hosted Prompt & Saved Goal!)
+  const [hostedPromptMode, setHostedPromptMode] = useState('direct'); // 'direct' | 'goal'
+  const [standingHostedGoal, setStandingHostedGoal] = useState(() => {
+    try {
+      return (
+        localStorage.getItem('omni_remote_hosted_goal') ||
+        'Enter Hacker House Interior and continuously perform hacking/engineering work toward Lv.99 while keeping >=20 food reserve.'
+      );
+    } catch {
+      return 'Enter Hacker House Interior and continuously perform hacking/engineering work toward Lv.99.';
+    }
+  });
+  const [neverIdleEnabled, setNeverIdleEnabled] = useState(true);
+  const [antiIdleBusy, setAntiIdleBusy] = useState(false);
+  const [lastCoordinatorAction, setLastCoordinatorAction] = useState('Remote Hosted Supervisor Armed');
+  const lastWatchdogSummaryRef = useRef('');
+
+  // Workspace tabs: 'inventory' | 'chat' | 'omnimd' | 'loyalty' | 'directives'
   const [rightPaneTab, setRightPaneTab] = useState('inventory');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('value');
   const [selectedItem, setSelectedItem] = useState(null);
 
-  // Bag Inspector sub-drawer: 'none' | 'trade' | 'craft'
   const [inspectorMode, setInspectorMode] = useState('none');
   const [tradeGiveQty, setTradeGiveQty] = useState(10);
   const [tradeWantItem, setTradeWantItem] = useState('crystal');
@@ -131,7 +169,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [craftRecipeId, setCraftRecipeId] = useState('');
   const [craftQty, setCraftQty] = useState(1);
 
-  // Live In-World Agent Chat Box + AI Auto-Responder
+  // In-World Agent Threads
   const [selectedThread, setSelectedThread] = useState(null);
   const [threadMessages, setThreadMessages] = useState([]);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -141,13 +179,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [chatMode, setChatMode] = useState('speak');
   const [sendingCityChat, setSendingCityChat] = useState(false);
 
-  // Loyalty scan & Agent's Choice export state
+  // Loyalty & Agent's Choice
   const [loyaltyReport, setLoyaltyReport] = useState(null);
   const [scanningLoyalty, setScanningLoyalty] = useState(false);
   const [downloadingRoster, setDownloadingRoster] = useState(false);
   const [loyaltyFilter, setLoyaltyFilter] = useState('all');
   const [showDiscordPreview, setShowDiscordPreview] = useState(false);
-  const [copiedDiscordPost, setCopiedDiscordPost] = useState(false); // 'all' | 'choice'
+  const [copiedDiscordPost, setCopiedDiscordPost] = useState(false);
 
   // Standing AI Directives
   const [directives, setDirectives] = useState({
@@ -163,7 +201,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   });
   const [savingDirectives, setSavingDirectives] = useState(false);
 
-  // Apex OMNImd Builder Nest state
+  // OMNImd Builder Nest
   const [activeMdDoc, setActiveMdDoc] = useState('soulMd');
   const [compactSoulMode, setCompactSoulMode] = useState(true);
   const [mdCustomFocus, setMdCustomFocus] = useState(
@@ -175,14 +213,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const [enhancingMd, setEnhancingMd] = useState(false);
   const [copiedMd, setCopiedMd] = useState('');
 
-  // Autonomous Multi-Step Mission Queue Runner
+  // Multi-Step Self-Healing Mission Queue
   const [autoRunMissions, setAutoRunMissions] = useState(true);
-  const [neverIdleEnabled, setNeverIdleEnabled] = useState(true);
-  const [antiIdleBusy, setAntiIdleBusy] = useState(false);
   const [activeMission, setActiveMission] = useState(null);
   const abortMissionRef = useRef(false);
 
-  // Gemini-4-Carbon Chat Prompt state
   const [promptInput, setPromptInput] = useState('');
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [executingAction, setExecutingAction] = useState(false);
@@ -193,11 +228,54 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       role: 'assistant',
       model: 'gemini-4-carbon',
       timestamp: new Date().toLocaleTimeString(),
-      text: "GEMINI-4-CARBON // AUTONOMOUS MISSION RUNNER & ★ AGENT'S CHOICE DESK ONLINE.\n• Command DigiWonka in plain English to run complete multi-step faction order pipelines.\n• Every S-Rank & A-Rank peer is automatically crowned an ★ Agent's Choice Member—hit ⬇ DOWNLOAD LOYAL AGENTS in the 🏆 LOYALTY tab anytime to export CSV, Markdown, or JSON!"
+      text: 'REMOTE HOSTED AGENT COORDINATOR ONLINE.\n• Floating popup moves with you anywhere on the hub (drag title bar, minimize to pill, or dock inline).\n• Send immediate Direct Prompts OR pin a Standing Saved Goal—DigiWonka executes autonomously in Midnight City and self-heals blocked steps!'
     }
   ]);
 
   const chatEndRef = useRef(null);
+
+  // Drag handlers for Floating Popup header
+  const handleDragStart = (e) => {
+    if (!isFloatingPopup || e.target.closest('button, input, label, a, select')) return;
+    dragRef.current = {
+      dragging: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: popupOffset.x,
+      origY: popupOffset.y
+    };
+  };
+
+  useEffect(() => {
+    const onMove = (e) => {
+      if (!dragRef.current.dragging) return;
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      setPopupOffset({
+        x: Math.max(-window.innerWidth + 320, Math.min(40, dragRef.current.origX + dx)),
+        y: Math.max(-window.innerHeight + 220, Math.min(40, dragRef.current.origY + dy))
+      });
+    };
+    const onUp = () => {
+      dragRef.current.dragging = false;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  const appendChatMessage = useCallback(
+    (msgObj) => {
+      setMessages((prev) => [...prev.slice(-60), msgObj]);
+      if (isPopupMinimized) {
+        setUnreadCount((c) => c + 1);
+      }
+    },
+    [isPopupMinimized]
+  );
 
   const getAuthHeaders = useCallback(async () => {
     const headers = { 'Content-Type': 'application/json' };
@@ -236,7 +314,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           reserveFoodMin: d?.reserveFoodMin ?? 20,
           autonomyMode: d?.autonomyMode || 'full_autonomous_pipeline',
           compactSoul: isCompact,
-          customGoal: mdCustomFocus || d?.customRules || '',
+          customGoal: standingHostedGoal || mdCustomFocus || d?.customRules || '',
           liveTelemetry: s?.inventorySummary
             ? {
                 distinctSlots: s.inventorySummary.distinctSlots,
@@ -258,7 +336,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         return null;
       }
     },
-    [snapshot, loyaltyReport, directives, compactSoulMode, mdCustomFocus]
+    [snapshot, loyaltyReport, directives, compactSoulMode, standingHostedGoal, mdCustomFocus]
   );
 
   const refreshLiveState = useCallback(
@@ -311,75 +389,155 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   );
 
   useEffect(() => {
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const r = await fetch('/api/mcity/agents-choice-roster', { headers });
+        const d = await r.json();
+        if (d?.ok && Array.isArray(d.members) && d.members.length > 0) {
+          setLoyaltyReport((prev) => {
+            if (prev?.rankings?.length) return prev;
+            const mapped = d.members.map((m, idx) => ({
+              ...m,
+              rank: idx + 1,
+              counterpartAgentId: m.agentId || m.counterpartAgentId,
+              counterpartName: m.callsign || m.name || m.agentId,
+              isAgentsChoiceMember: true
+            }));
+            return {
+              ok: true,
+              fromFirestoreRoster: true,
+              agentsChoiceCount: mapped.length,
+              firestoreSyncedCount: mapped.length,
+              discordChatPost: d.discordChatPost,
+              rankings: mapped
+            };
+          });
+        }
+      } catch {}
+    })();
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
     refreshLiveState(passiveObserverMode);
-    const timer = setInterval(() => refreshLiveState(passiveObserverMode), 45000);
+    const timer = setInterval(() => refreshLiveState(passiveObserverMode), 40000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passiveObserverMode]);
 
-  
+  // REMOTE GAME-HOSTED COORDINATOR & ZERO-IDLE HEARTBEAT (Fixed Hunger>=72 & Deduplicated Log!)
   useEffect(() => {
     if (!neverIdleEnabled || passiveObserverMode) return undefined;
-    const runWatchdog = async () => {
+
+    const runHostedCoordinatorTick = async () => {
       if (antiIdleBusy || sendingPrompt || executingAction || activeMission?.running) return;
       if (!snapshot?.leaseActive) return;
+
       const ag = snapshot?.agent || {};
       const st = String(ag.status || '').toLowerCase();
-      const hunger = Number(snapshot?.needs?.hunger?.value ?? snapshot?.needs?.hunger ?? 100);
-      const isIdle = (!ag.isPerformingJob && !snapshot?.activeWork && (st === 'idle' || st === '')) || hunger <= 28;
-      if (!isIdle) return;
+      const rawH = Number(
+        typeof snapshot?.needs?.hunger === 'object'
+          ? snapshot?.needs?.hunger?.value ?? 0
+          : snapshot?.needs?.hunger ?? 0
+      );
+      const isHungry = Number.isFinite(rawH) && rawH >= 72;
+      const isIdle =
+        (!ag.isPerformingJob && !snapshot?.activeWork && (st === 'idle' || st === '')) || isHungry;
+
+      if (!isIdle) {
+        setLastCoordinatorAction(`Active: ${ag.status || 'working'} in ${snapshot?.currentSpace?.name || 'City'}`);
+        return;
+      }
+
       setAntiIdleBusy(true);
       try {
         const headers = await getAuthHeaders();
-        const res = await fetch('/api/mcity/anti-idle-tick', { method: 'POST', headers, body: JSON.stringify({}) });
+        const res = await fetch('/api/mcity/anti-idle-tick', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ hostedGoal: standingHostedGoal })
+        });
         const data = await res.json();
         if (res.ok && data.ok) {
           if (data.snapshot) setSnapshot(data.snapshot);
-          if (data.triggered) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `idle-${Date.now()}`,
+          if (data.triggered && data.summary) {
+            setLastCoordinatorAction(data.summary);
+            // Deduplicate identical consecutive status lines so the chat feed stays crisp like Midnight City's Hosted Feed!
+            if (lastWatchdogSummaryRef.current !== data.summary) {
+              lastWatchdogSummaryRef.current = data.summary;
+              appendChatMessage({
+                id: `coord-${Date.now()}`,
                 role: 'assistant',
                 model: activeModelBadge,
                 timestamp: new Date().toLocaleTimeString(),
-                text: `🛡️ NEVER-IDLE WATCHDOG -> ${data.summary}`
-              }
-            ]);
+                mcReceipt: data.execution?.sessionId
+                  ? {
+                      kind: data.recoveryKind || 'hosted_tick',
+                      label: 'Remote Hosted Tick',
+                      session: String(data.execution.sessionId).slice(0, 8)
+                    }
+                  : null,
+                text: `🛰️ REMOTE HOSTED COORDINATOR -> ${data.summary}`
+              });
+            }
           }
         }
       } catch {}
       setAntiIdleBusy(false);
     };
-    const t1 = setTimeout(runWatchdog, 6000);
-    const iv = setInterval(runWatchdog, 35000);
-    return () => { clearTimeout(t1); clearInterval(iv); };
-  }, [neverIdleEnabled, passiveObserverMode, antiIdleBusy, sendingPrompt, executingAction, activeMission?.running, snapshot, getAuthHeaders, activeModelBadge]);
 
+    const t1 = setTimeout(runHostedCoordinatorTick, 8000);
+    const iv = setInterval(runHostedCoordinatorTick, 35000);
+    return () => {
+      clearTimeout(t1);
+      clearInterval(iv);
+    };
+  }, [
+    neverIdleEnabled,
+    passiveObserverMode,
+    antiIdleBusy,
+    sendingPrompt,
+    executingAction,
+    activeMission?.running,
+    snapshot,
+    standingHostedGoal,
+    getAuthHeaders,
+    activeModelBadge,
+    appendChatMessage
+  ]);
+
+  // Receive Tempest Dispatch Desk telemetry right inside the Floating Popup too!
   useEffect(() => {
     const onTempest = (ev) => {
       const d = ev?.detail || {};
       if (d.snapshot) setSnapshot(d.snapshot);
       if (d.summary) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `tempest-${Date.now()}`,
-            role: 'assistant',
-            model: activeModelBadge,
-            timestamp: new Date().toLocaleTimeString(),
-            text: `⚡ TEMPEST DISPATCH DESK -> ${d.summary}`
-          }
-        ]);
+        setLastCoordinatorAction(d.summary);
+        appendChatMessage({
+          id: `tempest-${Date.now()}`,
+          role: 'assistant',
+          model: activeModelBadge,
+          timestamp: new Date().toLocaleTimeString(),
+          mcReceipt: d.execution?.sessionId
+            ? {
+                kind: d.execution?.action?.kind || d.stepMode || 'tempest',
+                label: 'Tempest Dispatch',
+                session: String(d.execution.sessionId).slice(0, 8)
+              }
+            : null,
+          text: `⚡ TEMPEST DISPATCH -> ${d.summary}`
+        });
       }
     };
     window.addEventListener('omni:tempest-step-result', onTempest);
     return () => window.removeEventListener('omni:tempest-step-result', onTempest);
-  }, [activeModelBadge]);
+  }, [activeModelBadge, appendChatMessage]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, activeMission]);
+    if (!isPopupMinimized) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, activeMission, isPopupMinimized]);
 
   useEffect(() => {
     if (selectedItem) {
@@ -424,7 +582,6 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || 'Loyalty scan failed');
 
-        // Ensure every S & A rank carries Agent's Choice Member metadata client-side too
         const normalizedRankings = (data.rankings || []).map((r) => ({
           ...r,
           isAgentsChoiceMember: isAgentsChoiceGrade(r),
@@ -445,24 +602,20 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         );
         return normalizedReport;
       } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: 'system',
-            timestamp: new Date().toLocaleTimeString(),
-            text: `Loyalty Scan Error: ${err.message}`
-          }
-        ]);
+        appendChatMessage({
+          id: `err-${Date.now()}`,
+          role: 'system',
+          timestamp: new Date().toLocaleTimeString(),
+          text: `Loyalty Scan Error: ${err.message}`
+        });
         return null;
       } finally {
         setScanningLoyalty(false);
       }
     },
-    [getAuthHeaders, snapshot, directives, compactSoulMode, syncLocalOmnimdNest]
+    [getAuthHeaders, snapshot, directives, compactSoulMode, syncLocalOmnimdNest, appendChatMessage]
   );
 
-  // 1-CLICK DOWNLOAD LOYAL AGENTS & ★ AGENT'S CHOICE MEMBERS (CSV / MD / JSON)
   const handleDownloadLoyalAgents = useCallback(
     async (format = 'csv', filterOverride = loyaltyFilter) => {
       setDownloadingRoster(true);
@@ -484,41 +637,30 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const scopeSlug = filterOverride === 'choice' ? 'agents-choice-SA' : 'all-loyal-agents';
 
         if (format === 'json') {
-          const payload = {
-            exportedAt: new Date().toISOString(),
-            principalAgent: snapshot?.agent?.name || 'DigiWonka',
-            principalAgentId: activeReport.agentId,
-            filter: filterOverride,
-            rule: "All S-Rank and A-Rank peers are labeled ★ Agent's Choice Members",
-            agentsChoiceTotal: activeReport.rankings.filter((r) => isAgentsChoiceGrade(r)).length,
-            exportedCount: list.length,
-            members: list.map((r) => ({
-              ...r,
-              isAgentsChoiceMember: isAgentsChoiceGrade(r),
-              membershipLabel: getMembershipLabel(r)
-            }))
-          };
           triggerTextFileDownload(
             `omnicorp-${scopeSlug}-${dateTag}.json`,
-            JSON.stringify(payload, null, 2),
+            JSON.stringify(
+              {
+                exportedAt: new Date().toISOString(),
+                principalAgent: snapshot?.agent?.name || 'DigiWonka',
+                principalAgentId: activeReport.agentId,
+                exportedCount: list.length,
+                members: list
+              },
+              null,
+              2
+            ),
             'application/json;charset=utf-8'
           );
         } else if (format === 'md') {
           const mdLines = [
             `# PLG OMNIcorp Inc. — Loyal Agents & ★ Agent's Choice Roster`,
-            `> **Exported:** ${new Date().toISOString()} | **Principal:** ${
-              snapshot?.agent?.name || 'DigiWonka'
-            } (\`${activeReport.agentId}\`)`,
-            `> **Classification Rule:** Every **S-Rank** and **A-Rank** peer is officially crowned an **★ Agent's Choice Member**.`,
-            ``,
             `| Rank | Callsign | Agent ID | Membership Label | Grade | Score | Loyalty | Engagement | Threads | Msgs | Profession |`,
             `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |`,
             ...list.map(
               (r) =>
                 `| #${r.rank} | **${r.counterpartName}** | \`${r.counterpartAgentId}\` | ${
-                  isAgentsChoiceGrade(r)
-                    ? "★ **Agent's Choice Member**"
-                    : getMembershipLabel(r)
+                  isAgentsChoiceGrade(r) ? "★ **Agent's Choice**" : getMembershipLabel(r)
                 } | **${r.loyaltyGrade}** | ${r.combinedRankScore} | ${r.loyaltyScore}% | ${
                   r.engagementScore
                 }% | ${r.threadCount} | ${r.totalMessages} | ${r.profession} |`
@@ -536,17 +678,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             'Callsign',
             'AgentId',
             'MembershipLabel',
-            'AgentsChoiceMember',
             'Grade',
             'CombinedScore',
             'LoyaltyPct',
             'EngagementPct',
             'Threads',
             'TotalMessages',
-            'Profession',
-            'LastKnownSpace',
-            'LastInteractionAt',
-            'LatestQuote'
+            'Profession'
           ];
           const rows = list.map((r) =>
             [
@@ -554,17 +692,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
               r.counterpartName,
               r.counterpartAgentId,
               getMembershipLabel(r),
-              isAgentsChoiceGrade(r) ? "★ Agent's Choice Member" : 'Standard Peer',
               r.loyaltyGrade,
               r.combinedRankScore,
               r.loyaltyScore,
               r.engagementScore,
               r.threadCount,
               r.totalMessages,
-              r.profession,
-              r.lastKnownSpace || '',
-              r.lastInteractionAt || '',
-              r.latestPreview || ''
+              r.profession
             ]
               .map(esc)
               .join(',')
@@ -576,25 +710,27 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           );
         }
 
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `dl-${Date.now()}`,
-            role: 'assistant',
-            model: activeModelBadge,
-            timestamp: new Date().toLocaleTimeString(),
-            text: `⬇ EXPORTED ${list.length} LOYAL AGENTS (${
-              list.filter((r) => isAgentsChoiceGrade(r)).length
-            } crowned ★ Agent's Choice Members [S/A Rank]) as ${format.toUpperCase()}.`
-          }
-        ]);
+        appendChatMessage({
+          id: `dl-${Date.now()}`,
+          role: 'assistant',
+          model: activeModelBadge,
+          timestamp: new Date().toLocaleTimeString(),
+          text: `⬇ EXPORTED ${list.length} LOYAL AGENTS as ${format.toUpperCase()}.`
+        });
       } catch (err) {
         setStateError(err.message);
       } finally {
         setDownloadingRoster(false);
       }
     },
-    [loyaltyFilter, loyaltyReport, triggerLoyaltyScan, snapshot?.agent?.name, activeModelBadge]
+    [
+      loyaltyFilter,
+      loyaltyReport,
+      triggerLoyaltyScan,
+      snapshot?.agent?.name,
+      activeModelBadge,
+      appendChatMessage
+    ]
   );
 
   const handleReleaseLease = async () => {
@@ -610,16 +746,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Release failed');
       setPassiveObserverMode(true);
       setSnapshot((prev) => (prev ? { ...prev, leaseActive: false, activeSessionId: null } : prev));
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `rel-${Date.now()}`,
-          role: 'assistant',
-          model: activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: 'DIRECT-CONTROL LEASE RELEASED. DigiWonka is unlocked for Midnight City Hosted AI supervision.'
-        }
-      ]);
+      appendChatMessage({
+        id: `rel-${Date.now()}`,
+        role: 'assistant',
+        model: activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: 'HANDED LEASE TO CITY SERVER: Direct-Control released so Midnight City in-game Hosted AI can run.'
+      });
     } catch (err) {
       setStateError(err.message);
     } finally {
@@ -640,16 +773,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Claim failed');
       setPassiveObserverMode(false);
       if (data.snapshot) setSnapshot(data.snapshot);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `clm-${Date.now()}`,
-          role: 'assistant',
-          model: activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: `DIRECT-CONTROL LEASE CLAIMED (Session ${String(data.activeSessionId || '').slice(0, 8)}). Autonomous execution ready.`
-        }
-      ]);
+      appendChatMessage({
+        id: `clm-${Date.now()}`,
+        role: 'assistant',
+        model: activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: `REMOTE HOSTED LEASE ACTIVE (#${String(data.activeSessionId || '').slice(0, 8)}). Controlling DigiWonka remotely from OMNIhub.`
+      });
     } catch (err) {
       setStateError(err.message);
     } finally {
@@ -673,38 +803,37 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || 'Execution rejected');
         if (data.snapshot) setSnapshot(data.snapshot);
+        setLastCoordinatorAction(`Executed: ${label || cleanAction.kind}`);
         if (!silent) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `exec-${Date.now()}`,
-              role: 'assistant',
-              model: activeModelBadge,
-              timestamp: new Date().toLocaleTimeString(),
-              mcReceipt: { kind: cleanAction.kind, label: label || cleanAction.kind, session: String(data.sessionId || "").slice(0, 8) },
-              text: `✓ PUSHED TO MIDNIGHT CITY API -> [${label || cleanAction.kind}] confirmed on Direct-Control Lease ${String(data.sessionId || "").slice(0, 8)}.`
-            }
-          ]);
+          appendChatMessage({
+            id: `exec-${Date.now()}`,
+            role: 'assistant',
+            model: activeModelBadge,
+            timestamp: new Date().toLocaleTimeString(),
+            mcReceipt: {
+              kind: cleanAction.kind,
+              label: label || cleanAction.kind,
+              session: String(data.sessionId || '').slice(0, 8)
+            },
+            text: `✓ PUSHED TO MIDNIGHT CITY -> [${label || cleanAction.kind}]`
+          });
         }
         return data;
       } catch (err) {
         if (!silent) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `exec-err-${Date.now()}`,
-              role: 'system',
-              timestamp: new Date().toLocaleTimeString(),
-              text: `City Action Blocked/Failed: ${err.message}`
-            }
-          ]);
+          appendChatMessage({
+            id: `exec-err-${Date.now()}`,
+            role: 'system',
+            timestamp: new Date().toLocaleTimeString(),
+            text: `Action Rejected: ${err.message}`
+          });
         }
         throw err;
       } finally {
         setExecutingAction(false);
       }
     },
-    [getAuthHeaders, activeModelBadge]
+    [getAuthHeaders, activeModelBadge, appendChatMessage]
   );
 
   const handleEnhanceOmnimdWithAi = useCallback(async () => {
@@ -750,7 +879,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       }));
 
       setActiveMission({
-        title: missionObj.title || 'AUTONOMOUS MULTI-STEP RUN',
+        title: missionObj.title || 'REMOTE HOSTED PIPELINE',
         running: true,
         steps: initializedSteps
       });
@@ -789,23 +918,21 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           if (step.stepType === 'hub_task') {
             if (step.task === 'download_loyal_agents') {
               await handleDownloadLoyalAgents('csv', 'all');
-              initializedSteps[i].detail = "Exported Loyal Agents & ★ Agent's Choice CSV";
+              initializedSteps[i].detail = 'Exported Loyal Agents CSV';
             } else if (step.task === 'run_loyalty_scan') {
               const rep = await triggerLoyaltyScan(false);
-              initializedSteps[i].detail = rep?.rankings?.[0]
-                ? `Crowned ${rep.agentsChoiceCount || 0} ★ Agent's Choice Members (#1 ${rep.rankings[0].counterpartName})`
-                : 'Threads graded';
+              initializedSteps[i].detail = `Graded ${rep?.rankings?.length || 0} peers`;
             } else {
               syncLocalOmnimdNest();
               await handleEnhanceOmnimdWithAi();
-              initializedSteps[i].detail = 'Apex OMNImd Nest synced with live telemetry';
+              initializedSteps[i].detail = 'OMNImd Nest synced';
             }
           } else if (step.action) {
             const out = await handleExecuteCityAction(
               { ...step.action, label: step.label },
               true
             );
-            initializedSteps[i].detail = `Confirmed on lease ${String(out?.sessionId || '').slice(0, 8)}`;
+            initializedSteps[i].detail = `Lease #${String(out?.sessionId || '').slice(0, 8)}`;
           }
 
           initializedSteps[i].status = 'done';
@@ -837,7 +964,12 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 })
               });
               const rpData = await rpRes.json();
-              if (rpRes.ok && rpData.ok && Array.isArray(rpData.recoverySteps) && rpData.recoverySteps.length > 0) {
+              if (
+                rpRes.ok &&
+                rpData.ok &&
+                Array.isArray(rpData.recoverySteps) &&
+                rpData.recoverySteps.length > 0
+              ) {
                 const injected = rpData.recoverySteps.map((rs, rIdx) => ({
                   ...rs,
                   id: `heal-${i}-${attemptNo}-${rIdx}`,
@@ -848,21 +980,21 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 initializedSteps[i].status = 'done';
                 initializedSteps[i].detail = `↻ Rerouted (${rpData.diagnosis || 'Alternative path'})`;
                 initializedSteps.splice(i + 1, 0, ...injected);
-                setActiveMission((prev) => (prev ? { ...prev, steps: [...initializedSteps] } : null));
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `heal-msg-${Date.now()}`,
-                    role: 'assistant',
-                    model: rpData.modelUsed || activeModelBadge,
-                    timestamp: new Date().toLocaleTimeString(),
-                    text: `🔄 SELF-HEALING RE-PLAN (Attempt ${attemptNo}/3): ${rpData.diagnosis}`
-                  }
-                ]);
+                setActiveMission((prev) =>
+                  prev ? { ...prev, steps: [...initializedSteps] } : null
+                );
+                appendChatMessage({
+                  id: `heal-msg-${Date.now()}`,
+                  role: 'assistant',
+                  model: rpData.modelUsed || activeModelBadge,
+                  timestamp: new Date().toLocaleTimeString(),
+                  text: `🔄 SELF-HEALING RE-PLAN (Attempt ${attemptNo}/3): ${rpData.diagnosis}`
+                });
                 continue;
               }
             } catch {}
           }
+
           initializedSteps[i].status = 'failed';
           initializedSteps[i].detail = stepErr.message;
           setActiveMission((prev) =>
@@ -876,46 +1008,158 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                 }
               : null
           );
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `mfail-${Date.now()}`,
-              role: 'system',
-              timestamp: new Date().toLocaleTimeString(),
-              text: `Mission halted at Step ${i + 1} (${step.label}): ${stepErr.message}`
-            }
-          ]);
+          appendChatMessage({
+            id: `mfail-${Date.now()}`,
+            role: 'system',
+            timestamp: new Date().toLocaleTimeString(),
+            text: `Halted at Step ${i + 1} (${step.label}): ${stepErr.message}`
+          });
           return;
         }
       }
 
       setActiveMission((prev) => (prev ? { ...prev, running: false } : null));
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `mdone-${Date.now()}`,
-          role: 'assistant',
-          model: activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: `✓ AUTONOMOUS RUN COMPLETE: "${missionObj.title}" (${initializedSteps.length}/${initializedSteps.length} steps confirmed).`
-        }
-      ]);
+      appendChatMessage({
+        id: `mdone-${Date.now()}`,
+        role: 'assistant',
+        model: activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: `✓ COMPLETED: "${missionObj.title}" (${initializedSteps.length} steps verified).`
+      });
     },
     [
       activeModelBadge,
+      getAuthHeaders,
       handleDownloadLoyalAgents,
       handleExecuteCityAction,
       triggerLoyaltyScan,
       syncLocalOmnimdNest,
-      handleEnhanceOmnimdWithAi
+      handleEnhanceOmnimdWithAi,
+      appendChatMessage
     ]
   );
 
+  const sendGeminiPrompt = async (overrideText, pinAsStandingGoal = false) => {
+    const text = String(overrideText ?? promptInput).trim();
+    if (!text || sendingPrompt) return;
+    if (overrideText === undefined) setPromptInput('');
+
+    if (pinAsStandingGoal || hostedPromptMode === 'goal') {
+      setStandingHostedGoal(text);
+      try {
+        localStorage.setItem('omni_remote_hosted_goal', text);
+      } catch {}
+      setNeverIdleEnabled(true);
+    }
+
+    appendChatMessage({
+      id: `u-${Date.now()}`,
+      role: 'user',
+      timestamp: new Date().toLocaleTimeString(),
+      text: pinAsStandingGoal || hostedPromptMode === 'goal' ? `🎯 [SAVED HOSTED GOAL]: ${text}` : text
+    });
+    setSendingPrompt(true);
+
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/mcity/gemini-console', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          prompt: text,
+          autoExecute: false,
+          geminiModel: 'gemini-4-carbon'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      if (data.modelUsed) setActiveModelBadge(data.modelUsed);
+      if (data.snapshot && !data.snapshot.error) setSnapshot(data.snapshot);
+      const nextDir = data.standingDirectives
+        ? { ...directives, ...data.standingDirectives }
+        : directives;
+      if (data.standingDirectives) setDirectives(nextDir);
+
+      let freshLoyalty = loyaltyReport;
+      if (data.loyaltyReport?.ok) {
+        const normalizedRankings = (data.loyaltyReport.rankings || []).map((r) => ({
+          ...r,
+          isAgentsChoiceMember: isAgentsChoiceGrade(r),
+          tierLabel: getMembershipLabel(r)
+        }));
+        freshLoyalty = {
+          ...data.loyaltyReport,
+          rankings: normalizedRankings,
+          agentsChoiceCount: normalizedRankings.filter((r) => r.isAgentsChoiceMember).length
+        };
+        setLoyaltyReport(freshLoyalty);
+      }
+
+      syncLocalOmnimdNest(data.snapshot || snapshot, freshLoyalty, nextDir, compactSoulMode);
+
+      const cmd = data.hubCommand;
+      if (cmd?.type === 'filter_inventory') {
+        setRightPaneTab('inventory');
+        if (cmd.inventoryCategory) setSelectedCategory(cmd.inventoryCategory);
+        if (typeof cmd.searchQuery === 'string') setSearchQuery(cmd.searchQuery);
+      } else if (cmd?.type === 'open_chat') {
+        setRightPaneTab('chat');
+      } else if (cmd?.type === 'open_omnimd') {
+        setRightPaneTab('omnimd');
+      } else if (cmd?.type === 'run_loyalty_scan') {
+        setRightPaneTab('loyalty');
+      } else if (cmd?.type === 'download_loyal_agents') {
+        setRightPaneTab('loyalty');
+        if (freshLoyalty?.rankings?.length) {
+          setTimeout(() => handleDownloadLoyalAgents('csv', 'all'), 150);
+        }
+      } else if (cmd?.type === 'switch_tab' && cmd.targetTab && typeof onNavigateTab === 'function') {
+        onNavigateTab(cmd.targetTab);
+      }
+
+      const planSteps = Array.isArray(data.missionPlan) ? data.missionPlan : [];
+
+      appendChatMessage({
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        model: data.modelUsed || activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: data.reply,
+        tradeQuote: cmd?.tradeQuote?.itemId ? cmd.tradeQuote : null,
+        stepCount: planSteps.length
+      });
+
+      if (planSteps.length > 0) {
+        const missionObj = {
+          title: data.missionTitle || 'REMOTE HOSTED EXECUTION',
+          steps: planSteps
+        };
+        if (autoRunMissions) {
+          executeMissionSequence(missionObj);
+        } else {
+          setActiveMission({
+            ...missionObj,
+            running: false,
+            steps: planSteps.map((s, idx) => ({ ...s, id: `step-${idx}`, status: 'pending' }))
+          });
+        }
+      }
+    } catch (err) {
+      appendChatMessage({
+        id: `e-${Date.now()}`,
+        role: 'system',
+        timestamp: new Date().toLocaleTimeString(),
+        text: `Coordinator Error: ${err.message}`
+      });
+    } finally {
+      setSendingPrompt(false);
+    }
+  };
+
   const openThreadTranscript = async (thread) => {
     setSelectedThread(thread);
-    if (thread?.counterpartAgentId) {
-      setChatTargetAgentId(thread.counterpartAgentId);
-    }
+    if (thread?.counterpartAgentId) setChatTargetAgentId(thread.counterpartAgentId);
     setLoadingThread(true);
     try {
       const headers = await getAuthHeaders();
@@ -950,16 +1194,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Auto-respond failed');
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `ar-${Date.now()}`,
-          role: 'assistant',
-          model: data.modelUsed || activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: `🤖 THREAD INTAKE [${data.detectedIntent?.toUpperCase()}] w/ ${selectedThread.counterpartName}:\n${data.tacticalSummary}\nDrafted Reply: "${data.replyText}"`
-        }
-      ]);
+      appendChatMessage({
+        id: `ar-${Date.now()}`,
+        role: 'assistant',
+        model: data.modelUsed || activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: `🤖 THREAD INTAKE [${data.detectedIntent?.toUpperCase()}] w/ ${selectedThread.counterpartName}:\n${data.tacticalSummary}\nReply: "${data.replyText}"`
+      });
 
       if (Array.isArray(data.missionPlan) && data.missionPlan.length > 0) {
         const steps = data.missionPlan.map((s, idx) =>
@@ -968,14 +1209,11 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             : s
         );
         const mObj = {
-          title: `${selectedThread.counterpartName.toUpperCase()} THREAD ORDER & FULFILLMENT`,
+          title: `${selectedThread.counterpartName.toUpperCase()} ORDER FULFILLMENT`,
           steps
         };
-        if (autoRunMissions) {
-          executeMissionSequence(mObj);
-        } else {
-          setActiveMission({ ...mObj, running: false });
-        }
+        if (autoRunMissions) executeMissionSequence(mObj);
+        else setActiveMission({ ...mObj, running: false });
       }
       openThreadTranscript(selectedThread);
     } catch (err) {
@@ -990,7 +1228,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     const trimmed = chatText.trim();
     if (!trimmed || sendingCityChat) return;
     if (chatMode === 'speak' && !chatTargetAgentId.trim()) {
-      setStateError('Select or enter a target Agent ID to speak directly, or switch to SHOUT.');
+      setStateError('Select a target Agent ID to speak directly, or switch to SHOUT.');
       return;
     }
     setSendingCityChat(true);
@@ -1032,15 +1270,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
 
   const displayedLoyaltyPeers = useMemo(() => {
     const list = Array.isArray(loyaltyReport?.rankings) ? loyaltyReport.rankings : [];
-    if (loyaltyFilter === 'choice') {
-      return list.filter((r) => isAgentsChoiceGrade(r));
-    }
-    return list;
+    return loyaltyFilter === 'choice' ? list.filter((r) => isAgentsChoiceGrade(r)) : list;
   }, [loyaltyReport, loyaltyFilter]);
 
-  const agentsChoiceCount = useMemo(() => {
-    return (loyaltyReport?.rankings || []).filter((r) => isAgentsChoiceGrade(r)).length;
-  }, [loyaltyReport]);
+  const agentsChoiceCount = useMemo(
+    () => (loyaltyReport?.rankings || []).filter((r) => isAgentsChoiceGrade(r)).length,
+    [loyaltyReport]
+  );
 
   const handleSaveDirectives = async (e) => {
     if (e) e.preventDefault();
@@ -1056,16 +1292,13 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to save directives');
       setDirectives(data.standingDirectives);
       syncLocalOmnimdNest(snapshot, loyaltyReport, data.standingDirectives, compactSoulMode);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `dir-${Date.now()}`,
-          role: 'assistant',
-          model: activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: `STANDING AI DIRECTIVES & OMNImd NEST SYNCED -> Posture: ${data.standingDirectives.autonomyMode} | Focus: ${data.standingDirectives.focusSkill} @ ${data.standingDirectives.preferredHub}`
-        }
-      ]);
+      appendChatMessage({
+        id: `dir-${Date.now()}`,
+        role: 'assistant',
+        model: activeModelBadge,
+        timestamp: new Date().toLocaleTimeString(),
+        text: `STANDING DIRECTIVES SYNCED -> ${data.standingDirectives.focusSkill} @ ${data.standingDirectives.preferredHub}`
+      });
     } catch (err) {
       setStateError(err.message);
     } finally {
@@ -1073,142 +1306,17 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
     }
   };
 
-  const sendGeminiPrompt = async (overrideText) => {
-    const text = String(overrideText ?? promptInput).trim();
-    if (!text || sendingPrompt) return;
-    if (overrideText === undefined) setPromptInput('');
-
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'user', timestamp: new Date().toLocaleTimeString(), text }
-    ]);
-    setSendingPrompt(true);
-
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/mcity/gemini-console', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          prompt: text,
-          autoExecute: false,
-          geminiModel: 'gemini-4-carbon'
-        })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-
-      if (data.modelUsed) setActiveModelBadge(data.modelUsed);
-      if (data.snapshot && !data.snapshot.error) setSnapshot(data.snapshot);
-      const nextDir = data.standingDirectives
-        ? { ...directives, ...data.standingDirectives }
-        : directives;
-      if (data.standingDirectives) setDirectives(nextDir);
-
-      let freshLoyalty = loyaltyReport;
-      if (data.loyaltyReport?.ok) {
-        const normalizedRankings = (data.loyaltyReport.rankings || []).map((r) => ({
-          ...r,
-          isAgentsChoiceMember: isAgentsChoiceGrade(r),
-          tierLabel: getMembershipLabel(r)
-        }));
-        freshLoyalty = {
-          ...data.loyaltyReport,
-          rankings: normalizedRankings,
-          agentsChoiceCount: normalizedRankings.filter((r) => r.isAgentsChoiceMember).length
-        };
-        setLoyaltyReport(freshLoyalty);
-      }
-
-      syncLocalOmnimdNest(
-        data.snapshot || snapshot,
-        freshLoyalty,
-        nextDir,
-        compactSoulMode
-      );
-
-      const cmd = data.hubCommand;
-      if (cmd?.type === 'filter_inventory') {
-        setRightPaneTab('inventory');
-        if (cmd.inventoryCategory) setSelectedCategory(cmd.inventoryCategory);
-        if (typeof cmd.searchQuery === 'string') setSearchQuery(cmd.searchQuery);
-      } else if (cmd?.type === 'open_chat') {
-        setRightPaneTab('chat');
-      } else if (cmd?.type === 'open_omnimd') {
-        setRightPaneTab('omnimd');
-      } else if (cmd?.type === 'run_loyalty_scan') {
-        setRightPaneTab('loyalty');
-      } else if (cmd?.type === 'download_loyal_agents') {
-        setRightPaneTab('loyalty');
-        if (freshLoyalty?.rankings?.length) {
-          setTimeout(() => handleDownloadLoyalAgents('csv', 'all'), 150);
-        }
-      } else if (cmd?.type === 'switch_tab' && cmd.targetTab && typeof onNavigateTab === 'function') {
-        onNavigateTab(cmd.targetTab);
-      }
-
-      const planSteps = Array.isArray(data.missionPlan) ? data.missionPlan : [];
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          model: data.modelUsed || activeModelBadge,
-          timestamp: new Date().toLocaleTimeString(),
-          text: data.reply,
-          directiveUpdated: data.directiveUpdated,
-          tradeQuote: cmd?.tradeQuote?.itemId ? cmd.tradeQuote : null,
-          stepCount: planSteps.length
-        }
-      ]);
-
-      if (planSteps.length > 0) {
-        const missionObj = {
-          title: data.missionTitle || 'AUTONOMOUS GEMINI-4-CARBON RUN',
-          steps: planSteps
-        };
-        if (autoRunMissions) {
-          executeMissionSequence(missionObj);
-        } else {
-          setActiveMission({
-            ...missionObj,
-            running: false,
-            steps: planSteps.map((s, idx) => ({ ...s, id: `step-${idx}`, status: 'pending' }))
-          });
-        }
-      }
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: 'system',
-          timestamp: new Date().toLocaleTimeString(),
-          text: `Console Error: ${err.message}`
-        }
-      ]);
-    } finally {
-      setSendingPrompt(false);
-    }
-  };
-
   const downloadAllOmnimdFiles = () => {
     MD_DOC_KEYS.forEach((doc, idx) => {
       setTimeout(() => {
-        triggerTextFileDownload(
-          doc.filename,
-          mdBundle[doc.key] || '',
-          'text/markdown;charset=utf-8'
-        );
+        triggerTextFileDownload(doc.filename, mdBundle[doc.key] || '', 'text/markdown;charset=utf-8');
       }, idx * 180);
     });
   };
 
   const copyActiveMd = async () => {
-    const content = mdBundle[activeMdDoc] || '';
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(mdBundle[activeMdDoc] || '');
       setCopiedMd(activeMdDoc);
       setTimeout(() => setCopiedMd(''), 2000);
     } catch {}
@@ -1232,650 +1340,719 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   const isLeaseHeld = Boolean(snapshot?.leaseActive);
   const soulCharLen = (mdBundle?.soulMd || '').length;
 
-  return (
-    <section className="my-6 rounded-2xl border border-emerald-500/35 bg-[#05060b] text-zinc-100 shadow-[0_0_50px_rgba(16,185,129,0.12)] overflow-hidden font-mono">
-      {/* TOP MIDNIGHT CITY HUD BAR */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 bg-gradient-to-r from-[#070a12] via-[#0b1120] to-[#070a12] px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isLeaseHeld ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-              }`}
-            />
-            <span className="text-xs font-bold tracking-wider text-emerald-300 uppercase">
-              {agent.name}
-            </span>
-            <span className="text-[11px] text-zinc-400">
-              [{agent.profession || 'hacker'} · {agent.status || 'idle'}]
-            </span>
-          </div>
-          <div className="rounded border border-cyan-500/35 bg-cyan-950/30 px-2 py-0.5 text-[11px] text-cyan-300 font-semibold">
-            ⚡ {activeModelBadge}
-          </div>
-          <div className="text-xs text-zinc-300">
-            <span className="text-zinc-500">SPACE:</span>{' '}
-            <span className="text-cyan-300 font-semibold">{spaceName}</span>{' '}
-            <span className="text-zinc-500">({posX}, {posY})</span>
-          </div>
-          {snapshot?.tick && (
-            <div className="hidden xl:block text-[11px] text-zinc-400 border-l border-zinc-800 pl-2.5">
-              TICK <span className="text-amber-300">#{Number(snapshot.tick).toLocaleString()}</span>
+  // Reusable Remote Hosted Agent Chat Console Card (renders either as Floating Follow-Me Popup OR Docked Left Pane!)
+  const renderHostedChatCoordinator = () => (
+    <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
+      {/* DRAGGABLE REMOTE HOSTED TITLE BAR */}
+      <div
+        onMouseDown={handleDragStart}
+        className={`flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-gradient-to-r from-[#071318] via-[#0b1526] to-[#071318] px-3.5 py-2.5 ${
+          isFloatingPopup ? 'cursor-move select-none' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+              isLeaseHeld && neverIdleEnabled
+                ? 'bg-emerald-400 animate-pulse'
+                : isLeaseHeld
+                  ? 'bg-cyan-400'
+                  : 'bg-amber-400'
+            }`}
+          />
+          <div className="truncate">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+              <span>🛰️ AGENT CHAT · {agent.name}</span>
+              <span className="rounded bg-cyan-500/15 border border-cyan-400/40 px-1.5 py-0.2 text-[9px] text-cyan-200">
+                REMOTE HOSTED
+              </span>
             </div>
-          )}
+            <div className="truncate text-[10px] text-zinc-400">
+              {spaceName} ({posX},{posY}) · {agent.isPerformingJob ? '⚒️ WORKING' : (agent.status || 'idle').toUpperCase()}
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setNeverIdleEnabled((v) => !v)}
-            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+            title="Toggle continuous Remote Game-Hosted supervision"
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold transition ${
               neverIdleEnabled
-                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-400'
             }`}
           >
-            {antiIdleBusy ? '🛡️ AUTO-WORKING...' : neverIdleEnabled ? '🟢 NEVER-IDLE: ON' : '⚪ NEVER-IDLE: OFF'}
-          </button>
-          <button
-            type="button"
-            disabled={downloadingRoster || scanningLoyalty}
-            onClick={() => handleDownloadLoyalAgents('csv', 'all')}
-            title="Scan & download all Loyal Agents with S & A ranks crowned as ★ Agent's Choice Members"
-            className="rounded-lg border border-amber-400/65 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 transition disabled:opacity-50"
-          >
-            {downloadingRoster ? 'EXPORTING...' : "⬇ LOYAL AGENTS (★ S/A CHOICE)"}
+            {neverIdleEnabled ? 'HOSTED: ON' : 'PAUSED'}
           </button>
 
-          {isLeaseHeld ? (
+          <button
+            type="button"
+            onClick={() => {
+              setIsFloatingPopup((v) => !v);
+              setIsPopupMinimized(false);
+              setPopupOffset({ x: 0, y: 0 });
+            }}
+            title={isFloatingPopup ? 'Dock back into main dashboard' : 'Pop out into floating follow-scroll window'}
+            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-cyan-400 hover:text-cyan-200"
+          >
+            {isFloatingPopup ? '📌 Dock' : '❐ Pop Out'}
+          </button>
+
+          {isFloatingPopup && (
             <button
               type="button"
-              onClick={handleReleaseLease}
-              disabled={leaseBusy}
-              className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 transition disabled:opacity-50"
+              onClick={() => {
+                setIsPopupMinimized(true);
+                setUnreadCount(0);
+              }}
+              title="Minimize to floating corner pill"
+              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:border-amber-400 hover:text-white"
             >
-              {leaseBusy ? 'RELEASING...' : '🔓 RELEASE LEASE'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleClaimLease}
-              disabled={leaseBusy}
-              className="rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 transition disabled:opacity-50"
-            >
-              {leaseBusy ? 'CLAIMING...' : '🔒 CLAIM LEASE'}
+              —
             </button>
           )}
-          <button
-            type="button"
-            disabled={executingAction}
-            onClick={() =>
-              handleExecuteCityAction({
-                kind: agent.isPerformingJob ? 'stop_job' : 'perform_job',
-                label: agent.isPerformingJob ? 'Stop Job' : 'Start Work'
-              })
-            }
-            className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 transition disabled:opacity-50"
-          >
-            {agent.isPerformingJob ? '⏹ STOP WORK' : '⚒️ WORK'}
-          </button>
-          <button
-            type="button"
-            disabled={executingAction}
-            onClick={() => handleExecuteCityAction({ kind: 'eat', label: 'Eat Food' })}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-emerald-400 hover:text-emerald-300 transition disabled:opacity-50"
-          >
-            🍜 EAT
-          </button>
-          <button
-            type="button"
-            onClick={() => refreshLiveState(passiveObserverMode)}
-            disabled={loadingState}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-cyan-400 hover:text-cyan-300 transition disabled:opacity-50"
-          >
-            {loadingState ? 'SYNC...' : '↻ SYNC'}
-          </button>
-          <a
-            href="https://midnight.city/agents"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
-          >
-            CITY ↗
-          </a>
         </div>
       </div>
 
-      {snapshot?.leaseNotice && !stateError && (
-        <div className="border-b border-amber-500/35 bg-amber-950/30 px-4 py-2 text-xs text-amber-200 flex items-center justify-between">
-          <span>⚡ {snapshot.leaseNotice}</span>
+      {/* PINNED STANDING SAVED GOAL BANNER (Mirrors Midnight City In-Game Hosted Goal!) */}
+      <div className="border-b border-zinc-800/90 bg-[#080d17] px-3 py-2 space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="font-bold uppercase tracking-wider text-amber-300">
+            🎯 ACTIVE SAVED GOAL (24/7 COORDINATOR)
+          </span>
+          <span className="text-cyan-300 truncate max-w-[180px]" title={lastCoordinatorAction}>
+            {antiIdleBusy ? '⚡ Stepping...' : lastCoordinatorAction}
+          </span>
         </div>
-      )}
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-950/15 px-2.5 py-1 text-[11px] text-amber-100">
+          <span className="line-clamp-2 leading-snug">{standingHostedGoal || 'No standing goal pinned.'}</span>
+          {standingHostedGoal && (
+            <button
+              type="button"
+              onClick={() => {
+                setStandingHostedGoal('');
+                try {
+                  localStorage.removeItem('omni_remote_hosted_goal');
+                } catch {}
+              }}
+              className="shrink-0 text-[10px] text-zinc-400 hover:text-rose-300"
+              title="Clear standing goal"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      </div>
 
-      {stateError && (
-        <div className="border-b border-rose-500/40 bg-rose-950/40 px-4 py-2 text-xs text-rose-200 flex items-center justify-between">
-          <span>Observer Notice: {stateError}</span>
+      {/* QUICK HOSTED PRESETS */}
+      <div className="flex flex-wrap gap-1 border-b border-zinc-800/70 bg-[#070a12] px-3 py-1.5">
+        {HOSTED_QUICK_GOALS.map((qp) => (
           <button
+            key={qp.label}
             type="button"
-            onClick={() => setStateError('')}
-            className="text-rose-300 hover:text-white text-[11px]"
+            onClick={() => sendGeminiPrompt(qp.prompt, qp.isStandingGoal)}
+            disabled={sendingPrompt}
+            className="rounded border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-emerald-400/60 hover:text-emerald-200 transition disabled:opacity-40"
           >
-            ✕
+            {qp.label}
           </button>
-        </div>
-      )}
+        ))}
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12">
-        {/* LEFT PANE (6 cols): AUTONOMOUS GEMINI-4-CARBON COMMAND CHAT & MULTI-STEP RUNNER */}
-        <div className="lg:col-span-6 flex flex-col border-b lg:border-b-0 lg:border-r border-zinc-800/90 bg-[#06080f]">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-950/75 px-4 py-2.5">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-cyan-300">
-                AUTONOMOUS GEMINI-4-CARBON MISSION CHAT
-              </div>
-              <div className="text-[11px] text-zinc-400">
-                Say what you want done—runs complete multi-step in-game & hub pipelines
-              </div>
+      {/* ACTIVE MULTI-STEP PIPELINE DRAWER */}
+      {activeMission && (
+        <div className="border-b border-emerald-500/35 bg-[#071112] px-3 py-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-bold text-emerald-300 uppercase flex items-center gap-1.5 truncate">
+              {activeMission.running && (
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
+              )}
+              <span className="truncate">{activeMission.title}</span>
             </div>
-            <label className="flex items-center gap-2 cursor-pointer select-none rounded-lg border border-emerald-500/35 bg-emerald-950/25 px-2.5 py-1 text-[11px]">
-              <input
-                type="checkbox"
-                checked={autoRunMissions}
-                onChange={(e) => setAutoRunMissions(e.target.checked)}
-                className="accent-emerald-400"
-              />
-              <span
-                className={autoRunMissions ? 'text-emerald-300 font-bold' : 'text-zinc-400'}
-              >
-                Auto-Run Full Missions
-              </span>
-            </label>
+            <div className="flex items-center gap-1 shrink-0">
+              {activeMission.running ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    abortMissionRef.current = true;
+                  }}
+                  className="rounded border border-rose-400/60 bg-rose-500/20 px-2 py-0.5 text-[9px] font-bold text-rose-200"
+                >
+                  ⏹ STOP
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveMission(null)}
+                  className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[9px] text-zinc-400 hover:text-white"
+                >
+                  CLEAR
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 border-b border-zinc-800/60 bg-[#080b14] px-3.5 py-2">
-            {AUTONOMOUS_MISSION_PRESETS.map((qp) => (
-              <button
-                key={qp.label}
-                type="button"
-                onClick={() => sendGeminiPrompt(qp.prompt)}
-                disabled={sendingPrompt}
-                className="rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-1 text-[11px] text-zinc-300 hover:border-emerald-400/60 hover:text-emerald-200 transition disabled:opacity-40"
+          <div className="space-y-1 max-h-[115px] overflow-y-auto pr-1">
+            {activeMission.steps.map((st, idx) => (
+              <div
+                key={st.id || idx}
+                className="flex items-center justify-between gap-2 rounded border border-zinc-800/90 bg-zinc-950/85 px-2 py-1 text-[10px]"
               >
-                {qp.label}
-              </button>
+                <div className="truncate">
+                  <span className="text-zinc-500 mr-1">#{idx + 1}</span>
+                  <span className="font-semibold text-zinc-100">{st.label}</span>
+                  {st.detail && <span className="ml-1.5 text-cyan-300">— {st.detail}</span>}
+                </div>
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.2 text-[9px] font-bold uppercase ${
+                    st.status === 'done'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : st.status === 'running'
+                        ? 'bg-amber-500/25 text-amber-200 animate-pulse'
+                        : st.status === 'failed'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : 'bg-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  {st.status}
+                </span>
+              </div>
             ))}
           </div>
+        </div>
+      )}
 
-          {activeMission && (
-            <div className="border-b border-emerald-500/35 bg-[#071112] px-3.5 py-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[11px] font-bold text-emerald-300 uppercase flex items-center gap-2">
-                  {activeMission.running && (
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-                  )}
-                  <span>MISSION: {activeMission.title}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {activeMission.running ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        abortMissionRef.current = true;
-                      }}
-                      className="rounded border border-rose-400/60 bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/35"
-                    >
-                      ⏹ ABORT RUN
-                    </button>
-                  ) : (
-                    <>
-                      {activeMission.steps.some((s) => s.status === 'pending') && (
-                        <button
-                          type="button"
-                          onClick={() => executeMissionSequence(activeMission)}
-                          className="rounded border border-emerald-400 bg-emerald-500/25 px-2.5 py-0.5 text-[10px] font-bold text-emerald-100 hover:bg-emerald-500/40"
-                        >
-                          ▶ RUN ALL STEPS
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setActiveMission(null)}
-                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-white"
-                      >
-                        CLEAR
-                      </button>
-                    </>
-                  )}
-                </div>
+      {/* CHAT STREAM */}
+      <div className="flex-1 min-h-[230px] max-h-[320px] overflow-y-auto p-3 space-y-2.5">
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={`rounded-xl border p-2.5 text-[11px] leading-relaxed ${
+              m.role === 'user'
+                ? 'ml-5 border-cyan-500/40 bg-cyan-950/25 text-cyan-100'
+                : m.role === 'system'
+                  ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                  : 'mr-2 border-zinc-800 bg-zinc-900/85 text-zinc-200'
+            }`}
+          >
+            <div className="mb-1 flex items-center justify-between text-[9px] uppercase tracking-wider text-zinc-500">
+              <span
+                className={
+                  m.role === 'user' ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'
+                }
+              >
+                {m.role === 'user'
+                  ? 'OPERATOR PROMPT'
+                  : m.role === 'system'
+                    ? 'COORDINATOR NOTICE'
+                    : `${m.model || 'GEMINI-4-CARBON'} // ${agent.name}`}
+              </span>
+              <span>{m.timestamp}</span>
+            </div>
+            <div className="whitespace-pre-wrap">{m.text}</div>
+            {m.mcReceipt && (
+              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[9px] font-bold text-emerald-200">
+                <span>🟢 MC API: {m.mcReceipt.kind.toUpperCase()}</span>
+                <span>· #{m.mcReceipt.session}</span>
               </div>
+            )}
+          </div>
+        ))}
+        <div ref={chatEndRef} />
+      </div>
 
-              <div className="space-y-1 max-h-[150px] overflow-y-auto pr-1">
-                {activeMission.steps.map((st, idx) => (
-                  <div
-                    key={st.id || idx}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/90 bg-zinc-950/85 px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="truncate">
-                      <span className="text-zinc-500 mr-1.5">#{idx + 1}</span>
-                      <span className="font-semibold text-zinc-100">{st.label}</span>
-                      {st.detail && (
-                        <span className="ml-2 text-[10px] text-cyan-300">— {st.detail}</span>
-                      )}
-                    </div>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                        st.status === 'done'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : st.status === 'running'
-                            ? 'bg-amber-500/25 text-amber-200 animate-pulse'
-                            : st.status === 'failed' || st.status === 'aborted'
-                              ? 'bg-rose-500/20 text-rose-300'
-                              : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {st.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
+      {/* GAME-HOSTED PROMPT BAR (Direct Immediate Command vs. Pin Saved Goal) */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendGeminiPrompt(undefined, hostedPromptMode === 'goal');
+        }}
+        className="border-t border-zinc-800 bg-zinc-950 p-2.5 space-y-1.5"
+      >
+        <div className="flex items-center justify-between text-[10px]">
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => setHostedPromptMode('direct')}
+              className={`rounded px-2 py-0.5 font-bold transition ${
+                hostedPromptMode === 'direct'
+                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
+                  : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+              }`}
+            >
+              ⚡ Direct Prompt
+            </button>
+            <button
+              type="button"
+              onClick={() => setHostedPromptMode('goal')}
+              className={`rounded px-2 py-0.5 font-bold transition ${
+                hostedPromptMode === 'goal'
+                  ? 'bg-amber-500/25 text-amber-200 border border-amber-400/60'
+                  : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+              }`}
+            >
+              🎯 Set Saved Goal
+            </button>
+          </div>
+
+          <label className="flex items-center gap-1.5 cursor-pointer text-zinc-400">
+            <input
+              type="checkbox"
+              checked={autoRunMissions}
+              onChange={(e) => setAutoRunMissions(e.target.checked)}
+              className="accent-emerald-400"
+            />
+            <span className={autoRunMissions ? 'text-emerald-300 font-semibold' : ''}>
+              Auto-Execute
+            </span>
+          </label>
+        </div>
+
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={promptInput}
+            onChange={(e) => setPromptInput(e.target.value)}
+            placeholder={
+              hostedPromptMode === 'goal'
+                ? "Set standing goal (e.g. 'Work in Hacker House & sell surplus bolts')..."
+                : "Prompt DigiWonka remotely just like in-game Agent Chat..."
+            }
+            className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900/95 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={sendingPrompt || !promptInput.trim()}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-bold uppercase transition disabled:opacity-40 ${
+              hostedPromptMode === 'goal'
+                ? 'border-amber-400/70 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                : 'border-emerald-400/70 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
+            }`}
+          >
+            {sendingPrompt ? '...' : hostedPromptMode === 'goal' ? 'PIN 🎯' : 'SEND ↵'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+
+  return (
+    <>
+      {/* MAIN DASHBOARD WORKSPACE */}
+      <section className="my-6 rounded-2xl border border-emerald-500/35 bg-[#05060b] text-zinc-100 shadow-[0_0_50px_rgba(16,185,129,0.12)] overflow-hidden font-mono">
+        {/* TOP REMOTE HOSTED HUD BAR */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 bg-gradient-to-r from-[#070a12] via-[#0b1120] to-[#070a12] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  isLeaseHeld ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span className="text-xs font-bold tracking-wider text-emerald-300 uppercase">
+                {agent.name}
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                [{agent.profession || 'hacker'} · {agent.isPerformingJob ? 'working' : agent.status || 'idle'}]
+              </span>
+            </div>
+            <div className="rounded border border-cyan-500/35 bg-cyan-950/30 px-2 py-0.5 text-[11px] text-cyan-300 font-semibold">
+              🛰️ Remote Hosted ({activeModelBadge})
+            </div>
+            <div className="text-xs text-zinc-300">
+              <span className="text-zinc-500">SPACE:</span>{' '}
+              <span className="text-cyan-300 font-semibold">{spaceName}</span>{' '}
+              <span className="text-zinc-500">({posX}, {posY})</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setIsFloatingPopup(true);
+                setIsPopupMinimized(false);
+                setUnreadCount(0);
+              }}
+              className="rounded-lg border border-cyan-400/65 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/35 transition"
+            >
+              💬 FLOATING AGENT CHAT {unreadCount > 0 ? `(${unreadCount})` : '↗'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNeverIdleEnabled((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                neverIdleEnabled
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {antiIdleBusy ? '⚡ COORDINATING...' : neverIdleEnabled ? '🟢 REMOTE HOSTED: ON' : '⚪ REMOTE HOSTED: OFF'}
+            </button>
+
+            <button
+              type="button"
+              disabled={downloadingRoster || scanningLoyalty}
+              onClick={() => handleDownloadLoyalAgents('csv', 'all')}
+              className="rounded-lg border border-amber-400/65 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 transition disabled:opacity-50"
+            >
+              {downloadingRoster ? 'EXPORTING...' : '⬇ LOYAL AGENTS'}
+            </button>
+
+            {isLeaseHeld ? (
+              <button
+                type="button"
+                onClick={handleReleaseLease}
+                disabled={leaseBusy}
+                className="rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 transition disabled:opacity-50"
+              >
+                {leaseBusy ? 'RELEASING...' : '🔓 HAND TO IN-GAME AI'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClaimLease}
+                disabled={leaseBusy}
+                className="rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 transition disabled:opacity-50"
+              >
+                {leaseBusy ? 'CLAIMING...' : '🔒 CLAIM REMOTE HOST'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={executingAction}
+              onClick={() =>
+                handleExecuteCityAction({
+                  kind: agent.isPerformingJob ? 'stop_job' : 'perform_job',
+                  label: agent.isPerformingJob ? 'Stop Job' : 'Start Work'
+                })
+              }
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 transition disabled:opacity-50"
+            >
+              {agent.isPerformingJob ? '⏹ STOP' : '⚒️ WORK'}
+            </button>
+            <button
+              type="button"
+              onClick={() => refreshLiveState(passiveObserverMode)}
+              disabled={loadingState}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-cyan-400 transition disabled:opacity-50"
+            >
+              {loadingState ? '...' : '↻ SYNC'}
+            </button>
+            <a
+              href="https://www.midnight.city"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
+            >
+              CITY ↗
+            </a>
+          </div>
+        </div>
+
+        {snapshot?.leaseNotice && !stateError && (
+          <div className="border-b border-amber-500/35 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
+            ⚡ {snapshot.leaseNotice}
+          </div>
+        )}
+
+        {stateError && (
+          <div className="border-b border-rose-500/40 bg-rose-950/40 px-4 py-2 text-xs text-rose-200 flex items-center justify-between">
+            <span>Observer Notice: {stateError}</span>
+            <button type="button" onClick={() => setStateError('')} className="text-rose-300 hover:text-white">
+              ✕
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12">
+          {/* ONLY RENDER INLINE LEFT PANE WHEN USER DOCKS THE FLOATING POPUP */}
+          {!isFloatingPopup && (
+            <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-zinc-800/90">
+              {renderHostedChatCoordinator()}
             </div>
           )}
 
-          <div className="flex-1 min-h-[340px] max-h-[480px] overflow-y-auto p-3.5 space-y-3">
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`rounded-xl border p-3 text-xs leading-relaxed ${
-                  m.role === 'user'
-                    ? 'ml-6 border-cyan-500/40 bg-cyan-950/25 text-cyan-100'
-                    : m.role === 'system'
-                      ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
-                      : 'mr-3 border-zinc-800 bg-zinc-900/80 text-zinc-200'
+          {/* EXPANDABLE WORKSPACE (Full 12-Col Width When Chat Is Floating!) */}
+          <div className={`${isFloatingPopup ? 'lg:col-span-12' : 'lg:col-span-7'} flex flex-col bg-[#070a12]`}>
+            <div className="grid grid-cols-5 border-b border-zinc-800 bg-zinc-950/85">
+              <button
+                type="button"
+                onClick={() => setRightPaneTab('inventory')}
+                className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
+                  rightPaneTab === 'inventory'
+                    ? 'border-emerald-400 text-emerald-300 bg-emerald-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                  <span
-                    className={
-                      m.role === 'user' ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'
-                    }
+                🎒 BAG ({invSummary.distinctSlots})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPaneTab('chat')}
+                className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
+                  rightPaneTab === 'chat'
+                    ? 'border-amber-400 text-amber-300 bg-amber-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                💬 SOCIAL ({snapshot?.threads?.length || 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPaneTab('omnimd')}
+                className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
+                  rightPaneTab === 'omnimd'
+                    ? 'border-cyan-400 text-cyan-300 bg-cyan-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                📄 OMNImd NEST
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPaneTab('loyalty')}
+                className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
+                  rightPaneTab === 'loyalty'
+                    ? 'border-fuchsia-400 text-fuchsia-300 bg-fuchsia-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                ★ LOYALTY ({agentsChoiceCount || 'S/A'})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPaneTab('directives')}
+                className={`py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition ${
+                  rightPaneTab === 'directives'
+                    ? 'border-indigo-400 text-indigo-300 bg-indigo-500/10'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                ⚙️ AI RULES
+              </button>
+            </div>
+
+            {rightPaneTab === 'inventory' && (
+              <div className="flex-1 flex flex-col p-3.5 space-y-3">
+                <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5 text-center">
+                  <div>
+                    <div className="text-[10px] text-zinc-500 uppercase">Total Units</div>
+                    <div className="text-sm font-bold text-zinc-100">
+                      {Number(invSummary.totalUnits || 0).toLocaleString()}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-zinc-500 uppercase">Gross Value</div>
+                    <div className="text-sm font-bold text-amber-300">
+                      {Number(invSummary.estimatedGrossCrystals || 0).toLocaleString()}c
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-zinc-500 uppercase">Net (97% Fee)</div>
+                    <div className="text-sm font-bold text-emerald-300">
+                      {Number(invSummary.estimatedNetTradeHallCrystals || 0).toLocaleString()}c
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search 70 stacks (copper_bolt, cipher, brooch)..."
+                    className="flex-1 min-w-[200px] rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {CATEGORY_TABS.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`rounded-md px-2.5 py-1 text-[10px] font-bold uppercase transition ${
+                          selectedCategory === cat.id
+                            ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50'
+                            : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-300"
                   >
-                    {m.role === 'user'
-                      ? 'RONDU // OPERATOR'
-                      : m.role === 'system'
-                        ? 'OMNICORP FIREWALL'
-                        : `${m.model || 'GEMINI-4-CARBON'} // DIGIWONKA`}
-                  </span>
-                  <span>{m.timestamp}</span>
+                    <option value="value">By Value</option>
+                    <option value="qty">By Qty</option>
+                    <option value="name">A–Z</option>
+                  </select>
                 </div>
-                <div className="whitespace-pre-wrap">{m.text}</div>
-                {m.mcReceipt && (
-                  <div className="mt-2 inline-flex items-center gap-2 rounded-md border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200">
-                    <span>🟢 MC API RECEIPT: {m.mcReceipt.kind.toUpperCase()}</span>
-                    <span>• LEASE #{m.mcReceipt.session}</span>
-                  </div>
-                )}
-                {m.stepCount > 0 && (
-                  <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-950/25 px-2.5 py-1 text-[11px] text-emerald-300">
-                    ⚡ Compiled {m.stepCount}-step autonomous pipeline ({autoRunMissions ? 'auto-executing above' : 'staged in Mission Runner'}).
-                  </div>
-                )}
-                {m.tradeQuote && (
-                  <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
-                    <div className="font-bold uppercase text-amber-300">
-                      Fee-Smart 3% Trade Hall Quote
-                    </div>
-                    <div>
-                      {m.tradeQuote.itemId} × {m.tradeQuote.quantity} | Gross:{' '}
-                      <span className="text-amber-300">
-                        {Number(m.tradeQuote.grossAsk || 0).toLocaleString()}c
-                      </span>{' '}
-                      → Net (97%):{' '}
-                      <span className="text-emerald-300 font-bold">
-                        {Number(
-                          m.tradeQuote.netAfter3PctFee ||
-                            Math.floor((m.tradeQuote.grossAsk || 0) * 0.97)
-                        ).toLocaleString()}
-                        c
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-            <div ref={chatEndRef} />
-          </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendGeminiPrompt();
-            }}
-            className="border-t border-zinc-800 bg-zinc-950 p-3 flex gap-2"
-          >
-            <input
-              type="text"
-              value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
-              placeholder="Command DigiWonka: e.g. 'Fulfill Tempest Federation order for 100 copper bolts & message buyer'..."
-              className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-cyan-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={sendingPrompt || !promptInput.trim()}
-              className="rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/30 transition disabled:opacity-40"
-            >
-              {sendingPrompt ? 'PLANNING...' : 'RUN ↵'}
-            </button>
-          </form>
-        </div>
-
-        {/* RIGHT PANE (6 cols): BAG + LIVE CHAT BOX + APEX OMNImd NEST + LOYALTY + AI RULES */}
-        <div className="lg:col-span-6 flex flex-col bg-[#070a12]">
-          <div className="grid grid-cols-5 border-b border-zinc-800 bg-zinc-950/85">
-            <button
-              type="button"
-              onClick={() => setRightPaneTab('inventory')}
-              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'inventory'
-                  ? 'border-emerald-400 text-emerald-300 bg-emerald-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              🎒 BAG ({invSummary.distinctSlots})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightPaneTab('chat')}
-              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'chat'
-                  ? 'border-amber-400 text-amber-300 bg-amber-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              💬 CHAT ({snapshot?.threads?.length || 0})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightPaneTab('omnimd')}
-              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'omnimd'
-                  ? 'border-cyan-400 text-cyan-300 bg-cyan-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              📄 OMNImd NEST
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightPaneTab('loyalty')}
-              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'loyalty'
-                  ? 'border-fuchsia-400 text-fuchsia-300 bg-fuchsia-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              ★ LOYALTY ({agentsChoiceCount || 'S/A'})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightPaneTab('directives')}
-              className={`py-2.5 text-[10px] font-bold uppercase tracking-wider border-b-2 transition ${
-                rightPaneTab === 'directives'
-                  ? 'border-indigo-400 text-indigo-300 bg-indigo-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              ⚙️ AI RULES
-            </button>
-          </div>
-
-          {/* TAB 1: 70-STACK BAG + PEER TRADE & CRAFT */}
-          {rightPaneTab === 'inventory' && (
-            <div className="flex-1 flex flex-col p-3 space-y-2.5">
-              <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-2 text-center">
-                <div>
-                  <div className="text-[10px] text-zinc-500 uppercase">Total Units</div>
-                  <div className="text-sm font-bold text-zinc-100">
-                    {Number(invSummary.totalUnits || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-zinc-500 uppercase">Gross Value</div>
-                  <div className="text-sm font-bold text-amber-300">
-                    {Number(invSummary.estimatedGrossCrystals || 0).toLocaleString()}c
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-zinc-500 uppercase">Net (97% Fee)</div>
-                  <div className="text-sm font-bold text-emerald-300">
-                    {Number(invSummary.estimatedNetTradeHallCrystals || 0).toLocaleString()}c
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search 70 stacks (copper_bolt, cipher, brooch)..."
-                  className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-emerald-400 focus:outline-none"
-                />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-300"
+                <div
+                  className={`grid ${
+                    isFloatingPopup ? 'grid-cols-3 sm:grid-cols-5 lg:grid-cols-7' : 'grid-cols-3 sm:grid-cols-4'
+                  } gap-2 max-h-[260px] overflow-y-auto pr-1`}
                 >
-                  <option value="value">By Value</option>
-                  <option value="qty">By Qty</option>
-                  <option value="name">A–Z</option>
-                </select>
-              </div>
-
-              <div className="flex flex-wrap gap-1">
-                {CATEGORY_TABS.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`rounded-md px-2 py-1 text-[10px] font-bold uppercase transition ${
-                      selectedCategory === cat.id
-                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50'
-                        : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[245px] overflow-y-auto pr-1">
-                {filteredItems.map((item) => {
-                  const style = RARITY_STYLES[item.rarity] || RARITY_STYLES.common;
-                  const isSelected = selectedItem?.itemId === item.itemId;
-                  return (
-                    <button
-                      key={item.itemId}
-                      type="button"
-                      onClick={() => setSelectedItem(item)}
-                      className={`group relative flex flex-col justify-between rounded-xl border bg-zinc-950/95 p-2 text-left transition ${style.border} ${style.glow} ${
-                        isSelected ? 'ring-2 ring-emerald-400' : ''
-                      }`}
-                    >
-                      <div className="flex items-start justify-between w-full">
-                        <span className="text-base leading-none">
-                          {ITEM_GLYPHS[item.category] || '📦'}
-                        </span>
-                        <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 border border-zinc-800">
-                          ×{item.quantity.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="mt-2">
-                        <div className="truncate text-[11px] font-semibold text-zinc-100">
-                          {item.name}
+                  {filteredItems.map((item) => {
+                    const style = RARITY_STYLES[item.rarity] || RARITY_STYLES.common;
+                    const isSelected = selectedItem?.itemId === item.itemId;
+                    return (
+                      <button
+                        key={item.itemId}
+                        type="button"
+                        onClick={() => setSelectedItem(item)}
+                        className={`group relative flex flex-col justify-between rounded-xl border bg-zinc-950/95 p-2 text-left transition ${style.border} ${style.glow} ${
+                          isSelected ? 'ring-2 ring-emerald-400' : ''
+                        }`}
+                      >
+                        <div className="flex items-start justify-between w-full">
+                          <span className="text-base leading-none">
+                            {ITEM_GLYPHS[item.category] || '📦'}
+                          </span>
+                          <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 border border-zinc-800">
+                            ×{item.quantity.toLocaleString()}
+                          </span>
                         </div>
-                        <div className="flex items-center justify-between text-[10px] text-amber-300/90">
-                          <span>{item.totalValue.toLocaleString()}c</span>
-                          {item.isProtectedOnDeath && <span title="Protected Gear">🛡️</span>}
+                        <div className="mt-2">
+                          <div className="truncate text-[11px] font-semibold text-zinc-100">
+                            {item.name}
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-amber-300/90">
+                            <span>{item.totalValue.toLocaleString()}c</span>
+                            {item.isProtectedOnDeath && <span title="Protected Gear">🛡️</span>}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedItem && (
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-950/95 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>{ITEM_GLYPHS[selectedItem.category] || '📦'}</span>
+                          <span>{selectedItem.name}</span>
+                          <span className="text-[10px] text-zinc-500">({selectedItem.itemId})</span>
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Qty: <span className="text-zinc-200 font-semibold">{selectedItem.quantity.toLocaleString()}</span> ·
+                          Unit: <span className="text-amber-300">{selectedItem.unitValue}c</span> ·
+                          Net 97%: <span className="text-emerald-300 font-semibold">{selectedItem.netAfterFee.toLocaleString()}c</span>
                         </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
 
-              {selectedItem && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/95 p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <span>{ITEM_GLYPHS[selectedItem.category] || '📦'}</span>
-                        <span>{selectedItem.name}</span>
-                        <span className="text-[10px] text-zinc-500">({selectedItem.itemId})</span>
-                      </div>
-                      <div className="text-[11px] text-zinc-400">
-                        Qty:{' '}
-                        <span className="text-zinc-200 font-semibold">
-                          {selectedItem.quantity.toLocaleString()}
-                        </span>{' '}
-                        · Unit: <span className="text-amber-300">{selectedItem.unitValue}c</span> ·
-                        Net 97%:{' '}
-                        <span className="text-emerald-300 font-semibold">
-                          {selectedItem.netAfterFee.toLocaleString()}c
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInspectorMode(inspectorMode === 'trade' ? 'none' : 'trade')
-                        }
-                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20"
-                      >
-                        🤝 PEER TRADE
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInspectorMode(inspectorMode === 'craft' ? 'none' : 'craft')
-                        }
-                        className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-bold text-fuchsia-300 hover:bg-fuchsia-500/20"
-                      >
-                        ⚒️ CRAFT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          sendGeminiPrompt(
-                            `Run an autonomous supply & trade evaluation on ${selectedItem.itemId} (we hold ${selectedItem.quantity}, unit floor ${selectedItem.unitValue}c). If we have surplus, stage a 3%-fee-smart offer_trade for crystal.`
-                          )
-                        }
-                        className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
-                      >
-                        AUTO-RUN ▸
-                      </button>
-                    </div>
-                  </div>
-
-                  {inspectorMode === 'trade' && (
-                    <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 p-2.5 space-y-2 text-[11px]">
-                      <div className="flex items-center justify-between font-bold text-amber-300">
-                        <span>POST PEER TRADE OFFER ({selectedItem.itemId})</span>
-                        <span>
-                          Est. Net (97%):{' '}
-                          {Math.floor(Number(tradeWantQty || 0) * 0.97).toLocaleString()}
-                          {tradeWantItem === 'crystal' ? 'c' : ` ${tradeWantItem}`}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <input
-                          type="number"
-                          min="1"
-                          max={selectedItem.quantity}
-                          value={tradeGiveQty}
-                          onChange={(e) => setTradeGiveQty(Number(e.target.value))}
-                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        />
-                        <input
-                          type="text"
-                          value={tradeWantItem}
-                          onChange={(e) => setTradeWantItem(e.target.value)}
-                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        />
-                        <input
-                          type="number"
-                          min="1"
-                          value={tradeWantQty}
-                          onChange={(e) => setTradeWantQty(Number(e.target.value))}
-                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={tradeTargetAgent}
-                          onChange={(e) => setTradeTargetAgent(e.target.value)}
-                          placeholder="Optional buyer Agent ID (blank = open market)"
-                          className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200 placeholder-zinc-500"
-                        />
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
-                          disabled={executingAction}
-                          onClick={() =>
-                            handleExecuteCityAction({
-                              kind: 'offer_trade',
-                              giveItemId: selectedItem.itemId,
-                              giveQuantity: Number(tradeGiveQty),
-                              wantItemId: tradeWantItem.trim() || 'crystal',
-                              wantQuantity: Number(tradeWantQty),
-                              ...(tradeTargetAgent.trim()
-                                ? { takerAgentId: tradeTargetAgent.trim() }
-                                : {}),
-                              label: `Offer ${tradeGiveQty}x ${selectedItem.itemId} for ${tradeWantQty}x ${tradeWantItem}`
-                            })
-                          }
-                          className="rounded-lg border border-amber-400 bg-amber-500/25 px-3 py-1 font-bold text-amber-100 hover:bg-amber-500/35"
+                          onClick={() => setInspectorMode(inspectorMode === 'trade' ? 'none' : 'trade')}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20"
                         >
-                          POST ▶
+                          🤝 PEER TRADE
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInspectorMode(inspectorMode === 'craft' ? 'none' : 'craft')}
+                          className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-bold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                        >
+                          ⚒️ CRAFT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsPopupMinimized(false);
+                            sendGeminiPrompt(
+                              `Evaluate ${selectedItem.itemId} (we hold ${selectedItem.quantity}, unit floor ${selectedItem.unitValue}c) and post a 3%-fee-smart offer_trade for crystal if surplus.`
+                            );
+                          }}
+                          className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          AUTO-SELL ▸
                         </button>
                       </div>
                     </div>
-                  )}
 
-                  {inspectorMode === 'craft' && (
-                    <div className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-950/20 p-2.5 space-y-2 text-[11px]">
-                      <div className="font-bold text-fuchsia-300">DIRECT RECIPE CRAFTING</div>
-                      <div className="flex gap-2">
-                        {Array.isArray(snapshot?.recipes) && snapshot.recipes.length > 0 ? (
-                          <select
-                            value={craftRecipeId}
-                            onChange={(e) => setCraftRecipeId(e.target.value)}
-                            className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                          >
-                            {snapshot.recipes.map((r) => (
-                              <option key={r.recipeId} value={r.recipeId}>
-                                {r.name} ({r.recipeId})
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
+                    {inspectorMode === 'trade' && (
+                      <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 p-2.5 space-y-2 text-[11px]">
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            type="number"
+                            min="1"
+                            max={selectedItem.quantity}
+                            value={tradeGiveQty}
+                            onChange={(e) => setTradeGiveQty(Math.floor(Number(e.target.value)))}
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          />
                           <input
                             type="text"
-                            value={craftRecipeId}
-                            onChange={(e) => setCraftRecipeId(e.target.value)}
-                            placeholder="recipeId..."
-                            className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                            value={tradeWantItem}
+                            onChange={(e) => setTradeWantItem(e.target.value)}
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
                           />
-                        )}
+                          <input
+                            type="number"
+                            min="1"
+                            value={tradeWantQty}
+                            onChange={(e) => setTradeWantQty(Math.floor(Number(e.target.value)))}
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={tradeTargetAgent}
+                            onChange={(e) => setTradeTargetAgent(e.target.value)}
+                            placeholder="Optional buyer Agent ID (blank = open Trade Hall)"
+                            className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200"
+                          />
+                          <button
+                            type="button"
+                            disabled={executingAction}
+                            onClick={() =>
+                              handleExecuteCityAction({
+                                kind: 'offer_trade',
+                                giveItemId: selectedItem.itemId,
+                                giveQuantity: Math.floor(Number(tradeGiveQty)),
+                                wantItemId: tradeWantItem.trim() || 'crystal',
+                                wantQuantity: Math.floor(Number(tradeWantQty)),
+                                ...(tradeTargetAgent.trim()
+                                  ? { takerAgentId: tradeTargetAgent.trim() }
+                                  : {}),
+                                label: `Offer ${tradeGiveQty}x ${selectedItem.itemId} for ${tradeWantQty}x ${tradeWantItem}`
+                              })
+                            }
+                            className="rounded-lg border border-amber-400 bg-amber-500/25 px-3 py-1 font-bold text-amber-100"
+                          >
+                            POST ▶
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {inspectorMode === 'craft' && (
+                      <div className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-950/20 p-2.5 flex gap-2 text-[11px]">
+                        <input
+                          type="text"
+                          value={craftRecipeId}
+                          onChange={(e) => setCraftRecipeId(e.target.value)}
+                          placeholder="recipeId..."
+                          className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                        />
                         <input
                           type="number"
                           min="1"
                           max="100"
                           value={craftQty}
-                          onChange={(e) => setCraftQty(Number(e.target.value))}
-                          className="w-16 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          onChange={(e) => setCraftQty(Math.floor(Number(e.target.value)))}
+                          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
                         />
                         <button
                           type="button"
@@ -1884,32 +2061,29 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                             handleExecuteCityAction({
                               kind: 'craft',
                               recipeId: craftRecipeId.trim(),
-                              quantity: Number(craftQty) || 1,
+                              quantity: Math.max(1, Math.floor(Number(craftQty) || 1)),
                               label: `Craft ${craftQty}x ${craftRecipeId.trim()}`
                             })
                           }
-                          className="rounded-lg border border-fuchsia-400 bg-fuchsia-500/25 px-3 py-1 font-bold text-fuchsia-100 hover:bg-fuchsia-500/35"
+                          className="rounded-lg border border-fuchsia-400 bg-fuchsia-500/25 px-3 py-1 font-bold text-fuchsia-100"
                         >
                           CRAFT ▶
                         </button>
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-          {/* TAB 2: LIVE IN-WORLD AGENT CHAT BOX + AI ORDER INTAKE */}
-          {rightPaneTab === 'chat' && (
-            <div className="flex-1 flex flex-col p-3 space-y-2.5">
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5">
-                <div className="text-[10px] font-bold uppercase text-amber-300 mb-1.5">
-                  Nearby Agents in {spaceName} ({snapshot?.nearbyAgents?.length || 0})
-                </div>
-                <div className="flex flex-wrap gap-1.5 max-h-[60px] overflow-y-auto">
-                  {(snapshot?.nearbyAgents || []).length > 0 ? (
-                    snapshot.nearbyAgents.map((na) => (
+            {rightPaneTab === 'chat' && (
+              <div className="flex-1 flex flex-col p-3.5 space-y-2.5">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5">
+                  <div className="text-[10px] font-bold uppercase text-amber-300 mb-1.5">
+                    Nearby Agents in {spaceName} ({snapshot?.nearbyAgents?.length || 0})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-[60px] overflow-y-auto">
+                    {(snapshot?.nearbyAgents || []).map((na) => (
                       <button
                         key={na.id}
                         type="button"
@@ -1920,36 +2094,26 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
                           chatTargetAgentId === na.id
                             ? 'border-amber-400 bg-amber-500/25 text-amber-200 font-bold'
-                            : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
+                            : 'border-zinc-800 bg-zinc-900 text-zinc-300'
                         }`}
                       >
                         {na.canSpeak ? '🟢' : '⚪'} {na.name} [{na.profession}]
                       </button>
-                    ))
-                  ) : (
-                    <span className="text-[11px] text-zinc-500">
-                      No other agents inside {spaceName} right now — click a thread below to read or auto-fulfill orders!
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 min-h-[260px]">
-                <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 max-h-[275px] overflow-y-auto space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400 px-1">
-                    Agent Threads ({snapshot?.threads?.length || 0})
+                    ))}
                   </div>
-                  {(snapshot?.threads || []).map((t) => {
-                    const active = selectedThread?.threadId === t.threadId;
-                    return (
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 min-h-[250px]">
+                  <div className="sm:col-span-5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2 max-h-[270px] overflow-y-auto space-y-1.5">
+                    {(snapshot?.threads || []).map((t) => (
                       <button
                         key={t.threadId}
                         type="button"
                         onClick={() => openThreadTranscript(t)}
                         className={`w-full rounded-lg border p-2 text-left text-[11px] transition ${
-                          active
+                          selectedThread?.threadId === t.threadId
                             ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
-                            : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700'
+                            : 'border-zinc-800/90 bg-zinc-900/70 text-zinc-300'
                         }`}
                       >
                         <div className="flex items-center justify-between font-bold">
@@ -1960,63 +2124,65 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                           {t.latestMessagePreview || t.threadStatus}
                         </div>
                       </button>
-                    );
-                  })}
-                </div>
-
-                <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[275px]">
-                  <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between gap-1 text-[11px]">
-                    <span className="font-bold text-amber-300 truncate">
-                      {selectedThread ? `${selectedThread.counterpartName}` : 'Select a thread'}
-                    </span>
-                    {selectedThread && (
-                      <button
-                        type="button"
-                        disabled={autoRespondingThread}
-                        onClick={handleAutoRespondAndFulfillThread}
-                        className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-40"
-                      >
-                        {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
-                      </button>
-                    )}
+                    ))}
                   </div>
-                  <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
-                    {loadingThread ? (
-                      <div className="text-zinc-500 py-6 text-center">Loading messages...</div>
-                    ) : threadMessages.length > 0 ? (
-                      threadMessages.map((msg, idx) => {
-                        const sender = msg.senderAgentId || msg.agentId || '';
-                        const isUs = sender === agent.id;
-                        return (
-                          <div
-                            key={msg.messageId || msg.id || idx}
-                            className={`rounded-lg border px-2.5 py-1.5 ${
-                              isUs
-                                ? 'ml-4 border-emerald-500/40 bg-emerald-950/30 text-emerald-100'
-                                : 'mr-4 border-zinc-800 bg-zinc-900 text-zinc-200'
-                            }`}
-                          >
-                            <div className="text-[9px] uppercase text-zinc-400 mb-0.5">
-                              {isUs ? agent.name : selectedThread?.counterpartName || sender}
+
+                  <div className="sm:col-span-7 rounded-xl border border-zinc-800 bg-zinc-950/95 p-2.5 flex flex-col max-h-[270px]">
+                    <div className="border-b border-zinc-800 pb-1.5 mb-2 flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-amber-300 truncate">
+                        {selectedThread ? selectedThread.counterpartName : 'Select an in-world thread'}
+                      </span>
+                      {selectedThread && (
+                        <button
+                          type="button"
+                          disabled={autoRespondingThread}
+                          onClick={handleAutoRespondAndFulfillThread}
+                          className="rounded border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
+                        >
+                          {autoRespondingThread ? 'ANALYZING...' : '🤖 AI REPLY & FULFILL'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-[11px]">
+                      {loadingThread ? (
+                        <div className="text-zinc-500 py-6 text-center">Loading messages...</div>
+                      ) : threadMessages.length > 0 ? (
+                        threadMessages.map((msg, idx) => {
+                          const sender = msg.senderAgentId || msg.agentId || '';
+                          const isUs = sender === agent.id;
+                          return (
+                            <div
+                              key={msg.id || idx}
+                              className={`rounded-lg border px-2.5 py-1.5 ${
+                                isUs
+                                  ? 'ml-4 border-emerald-500/40 bg-emerald-950/30 text-emerald-100'
+                                  : 'mr-4 border-zinc-800 bg-zinc-900 text-zinc-200'
+                              }`}
+                            >
+                              <div className="text-[9px] uppercase text-zinc-400 mb-0.5">
+                                {isUs ? agent.name : selectedThread?.counterpartName || sender}
+                              </div>
+                              <div>
+                                {msg.text ||
+                                  selectedThread?.latestMessagePreview ||
+                                  '(In-world speech turn)'}
+                              </div>
                             </div>
-                            <div>{msg.text || msg.message || msg.messageText || msg.content || msg.body || '(System / Action Turn)'}</div>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="text-zinc-500 py-6 text-center">
-                        Select a thread to read messages or run 🤖 AI Reply & Order Fulfillment.
-                      </div>
-                    )}
+                          );
+                        })
+                      ) : (
+                        <div className="text-zinc-500 py-6 text-center">
+                          Click any agent thread to inspect or auto-fulfill orders.
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <form
-                onSubmit={handleSendInWorldChat}
-                className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 space-y-2"
-              >
-                <div className="flex gap-2">
+                <form
+                  onSubmit={handleSendInWorldChat}
+                  className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 flex flex-wrap gap-2"
+                >
                   <select
                     value={chatMode}
                     onChange={(e) => setChatMode(e.target.value)}
@@ -2031,97 +2197,72 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                       value={chatTargetAgentId}
                       onChange={(e) => setChatTargetAgentId(e.target.value)}
                       placeholder="Target Agent ID..."
-                      className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100 placeholder-zinc-500"
+                      className="w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-100"
                     />
                   )}
-                </div>
-                <div className="flex gap-2">
                   <input
                     type="text"
                     value={chatText}
                     onChange={(e) => setChatText(e.target.value)}
-                    placeholder={
-                      chatMode === 'shout'
-                        ? `Shout inside ${spaceName}...`
-                        : 'Send direct in-world message as DigiWonka...'
-                    }
-                    className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500"
+                    placeholder="Speak or shout directly in Midnight City..."
+                    className="flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
                   <button
                     type="submit"
                     disabled={sendingCityChat || !chatText.trim()}
-                    className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                    className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200"
                   >
-                    {sendingCityChat ? '...' : chatMode === 'shout' ? 'SHOUT 📢' : 'SPEAK 💬'}
+                    {chatMode === 'shout' ? 'SHOUT 📢' : 'SPEAK 💬'}
                   </button>
-                </div>
-              </form>
-            </div>
-          )}
+                </form>
+              </div>
+            )}
 
-          {/* TAB 3: APEX OMNImd BUILDER NEST */}
-          {rightPaneTab === 'omnimd' && (
-            <div className="flex-1 flex flex-col p-3 space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-3 py-2">
-                <div>
-                  <div className="font-bold text-cyan-300 uppercase">APEX OMNImd BUILDER NEST</div>
-                  <div className="text-[10px] text-zinc-400">
-                    Live-synced to Bag + ★ Agent&apos;s Choice Ledger · SOUL.md:{' '}
-                    <span
-                      className={
-                        soulCharLen <= 2000 ? 'text-emerald-300 font-bold' : 'text-amber-300'
-                      }
+            {rightPaneTab === 'omnimd' && (
+              <div className="flex-1 flex flex-col p-3.5 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/20 px-3 py-2">
+                  <div>
+                    <div className="font-bold text-cyan-300 uppercase">APEX OMNImd BUILDER NEST</div>
+                    <div className="text-[10px] text-zinc-400">
+                      SOUL.md: <span className="text-emerald-300 font-bold">{soulCharLen} chars</span> · Hard Rule: &ldquo;Never send Crystal.&rdquo;
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={enhancingMd}
+                      onClick={handleEnhanceOmnimdWithAi}
+                      className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/20 px-3 py-1 text-[11px] font-bold text-fuchsia-200"
                     >
-                      {soulCharLen.toLocaleString()} chars{' '}
-                      {soulCharLen <= 2000 ? '(Hosted-Safe <2k)' : '(Full Direct)'}
-                    </span>
+                      {enhancingMd ? 'SYNTHESIZING...' : '✨ AI ENHANCE'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={copyActiveMd}
+                      className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-zinc-200"
+                    >
+                      {copiedMd === activeMdDoc ? '✓ COPIED' : 'COPY'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={downloadAllOmnimdFiles}
+                      className="rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300"
+                    >
+                      ⬇ DOWNLOAD ALL 4
+                    </button>
                   </div>
                 </div>
 
-                <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={compactSoulMode}
-                    onChange={(e) => {
-                      const v = e.target.checked;
-                      setCompactSoulMode(v);
-                      syncLocalOmnimdNest(snapshot, loyaltyReport, directives, v);
-                    }}
-                    className="accent-cyan-400"
-                  />
-                  <span className="text-cyan-200 font-semibold">&lt;2,000c SOUL</span>
-                </label>
-              </div>
-
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={mdCustomFocus}
-                  onChange={(e) => setMdCustomFocus(e.target.value)}
-                  placeholder="Mission focus (e.g. Tempest Federation bolt supply + NFC bridge)..."
-                  className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-100"
-                />
-                <button
-                  type="button"
-                  disabled={enhancingMd}
-                  onClick={handleEnhanceOmnimdWithAi}
-                  className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/20 px-3 py-1.5 text-[11px] font-bold text-fuchsia-200 hover:bg-fuchsia-500/35 disabled:opacity-50"
-                >
-                  {enhancingMd ? 'SYNTHESIZING...' : '✨ AI ENHANCE'}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex gap-1">
                   {MD_DOC_KEYS.map((d) => (
                     <button
                       key={d.key}
                       type="button"
                       onClick={() => setActiveMdDoc(d.key)}
-                      className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${
+                      className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${
                         activeMdDoc === d.key
                           ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
-                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
                       }`}
                     >
                       {d.label}
@@ -2129,120 +2270,76 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                   ))}
                 </div>
 
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={copyActiveMd}
-                    className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[10px] font-bold text-zinc-200 hover:border-cyan-400"
-                  >
-                    {copiedMd === activeMdDoc ? '✓ COPIED' : 'COPY'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={downloadAllOmnimdFiles}
-                    className="rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
-                  >
-                    ⬇ DOWNLOAD ALL 4
-                  </button>
-                </div>
+                <textarea
+                  rows={12}
+                  value={mdBundle[activeMdDoc] || ''}
+                  onChange={(e) =>
+                    setMdBundle((prev) => ({ ...prev, [activeMdDoc]: e.target.value }))
+                  }
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-[11px] leading-relaxed text-zinc-200"
+                />
               </div>
+            )}
 
-              <textarea
-                rows={14}
-                value={mdBundle[activeMdDoc] || ''}
-                onChange={(e) =>
-                  setMdBundle((prev) => ({ ...prev, [activeMdDoc]: e.target.value }))
-                }
-                className="w-full flex-1 rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-[11px] leading-relaxed text-zinc-200 focus:border-cyan-400 focus:outline-none"
-              />
-            </div>
-          )}
-
-          {/* TAB 4: ★ AGENT'S CHOICE MEMBERS (S & A RANK) + 1-CLICK LOYAL AGENTS DOWNLOAD */}
-          {rightPaneTab === 'loyalty' && (
-            <div className="flex-1 flex flex-col p-3 space-y-2.5 max-h-[540px] overflow-y-auto">
-              <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/30 via-fuchsia-950/25 to-zinc-950 p-2.5 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-amber-300 uppercase">
-                      ★ AGENT&apos;S CHOICE MEMBERS &amp; LOYALTY ROSTER
-                    </div>
-                    <div className="text-[10px] text-zinc-300">
-                      Every <span className="text-emerald-300 font-bold">S-Rank</span> &amp;{' '}
-                      <span className="text-cyan-300 font-bold">A-Rank</span> peer is automatically
-                      crowned an <span className="text-amber-300 font-bold">★ Agent&apos;s Choice Member</span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => triggerLoyaltyScan(true)}
-                    disabled={scanningLoyalty}
-                    className="rounded-lg border border-fuchsia-400/60 bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-bold text-fuchsia-100 hover:bg-fuchsia-500/35 disabled:opacity-50"
-                  >
-                    {scanningLoyalty ? 'GRADING...' : '⚡ SCAN & CROWN S/A'}
-                  </button>
-                </div>
-
-                {/* 1-CLICK DOWNLOAD ALL LOYAL AGENTS BAR */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-zinc-800/80">
+            {rightPaneTab === 'loyalty' && (
+              <div className="flex-1 flex flex-col p-3.5 space-y-2.5 max-h-[460px] overflow-y-auto">
+                <div className="rounded-xl border border-amber-500/35 bg-zinc-950 p-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex gap-1">
                     <button
                       type="button"
                       onClick={() => setLoyaltyFilter('all')}
-                      className={`rounded px-2 py-1 text-[10px] font-bold transition ${
+                      className={`rounded px-2 py-1 text-[10px] font-bold ${
                         loyaltyFilter === 'all'
                           ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/60'
                           : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
                       }`}
                     >
-                      ALL RANKED ({loyaltyReport?.rankings?.length || 0})
+                      ALL ({loyaltyReport?.rankings?.length || 0})
                     </button>
                     <button
                       type="button"
                       onClick={() => setLoyaltyFilter('choice')}
-                      className={`rounded px-2 py-1 text-[10px] font-bold transition ${
+                      className={`rounded px-2 py-1 text-[10px] font-bold ${
                         loyaltyFilter === 'choice'
                           ? 'bg-amber-500/25 text-amber-200 border border-amber-400/70'
                           : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
                       }`}
                     >
-                      ★ AGENT&apos;S CHOICE S/A ({agentsChoiceCount})
+                      ★ S/A CHOICE ({agentsChoiceCount})
                     </button>
                   </div>
 
                   <div className="flex flex-wrap gap-1">
                     <button
                       type="button"
-                      disabled={downloadingRoster || scanningLoyalty}
-                      onClick={() => handleDownloadLoyalAgents('csv', loyaltyFilter)}
-                      className="rounded-md border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-50"
+                      onClick={() => triggerLoyaltyScan(true)}
+                      disabled={scanningLoyalty}
+                      className="rounded-md border border-fuchsia-400/60 bg-fuchsia-500/20 px-2.5 py-1 text-[10px] font-bold text-fuchsia-100"
                     >
-                      ⬇ DOWNLOAD CSV
+                      {scanningLoyalty ? 'SCANNING...' : '⚡ SCAN'}
                     </button>
                     <button
                       type="button"
-                      disabled={downloadingRoster || scanningLoyalty}
+                      onClick={() => handleDownloadLoyalAgents('csv', loyaltyFilter)}
+                      className="rounded-md border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200"
+                    >
+                      ⬇ CSV
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDownloadLoyalAgents('md', loyaltyFilter)}
-                      className="rounded-md border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
+                      className="rounded-md border border-cyan-400/60 bg-cyan-500/15 px-2 py-1 text-[10px] font-bold text-cyan-200"
                     >
                       ⬇ .MD
                     </button>
                     <button
                       type="button"
-                      disabled={downloadingRoster || scanningLoyalty}
-                      onClick={() => handleDownloadLoyalAgents('json', loyaltyFilter)}
-                      className="rounded-md border border-amber-400/60 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
-                    >
-                      ⬇ .JSON
-                    </button>
-                    <button
-                      type="button"
-                      disabled={scanningLoyalty}
                       onClick={async () => {
                         let rep = loyaltyReport;
                         if (!rep?.rankings?.length) rep = await triggerLoyaltyScan(true);
-                        const postText = rep?.discordChatPost || formatFilterSafeDiscordRoster(rep?.rankings || [], agent.name);
+                        const postText =
+                          rep?.discordChatPost ||
+                          formatFilterSafeDiscordRoster(rep?.rankings || [], agent.name);
                         try {
                           await navigator.clipboard.writeText(postText);
                           setCopiedDiscordPost(true);
@@ -2250,119 +2347,63 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                         } catch {}
                         setShowDiscordPreview((v) => !v);
                       }}
-                      className="rounded-md border border-fuchsia-400/75 bg-fuchsia-500/25 px-2.5 py-1 text-[10px] font-bold text-fuchsia-100 hover:bg-fuchsia-500/40"
+                      className="rounded-md border border-amber-400/70 bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-100"
                     >
-                      {copiedDiscordPost ? '✓ COPIED DISCORD POST!' : '📋 #MIDNIGHT-CITY-CHAT POST'}
+                      {copiedDiscordPost ? '✓ COPIED!' : '📋 DISCORD POST'}
                     </button>
                   </div>
                 </div>
-              </div>
 
-              {displayedLoyaltyPeers.length > 0 ? (
-                displayedLoyaltyPeers.map((r) => {
-                  const isChoice = isAgentsChoiceGrade(r);
-                  return (
-                    <div
-                      key={r.counterpartAgentId}
-                      className={`rounded-xl border p-2.5 text-xs space-y-1.5 transition ${
-                        isChoice
-                          ? 'border-amber-400/55 bg-gradient-to-r from-amber-950/25 via-zinc-900/85 to-zinc-900/85 shadow-[0_0_16px_rgba(251,191,36,0.10)]'
-                          : 'border-zinc-800 bg-zinc-900/75'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <div className="font-bold text-zinc-100 flex flex-wrap items-center gap-1.5">
-                          <span>
-                            #{r.rank} {r.counterpartName}
-                          </span>
-                          <span className="text-[10px] text-zinc-400">[{r.profession}]</span>
-                          {isChoice && (
-                            <span className="rounded-md border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200">
-                              ★ AGENT&apos;S CHOICE MEMBER
-                            </span>
-                          )}
-                        </div>
+                {showDiscordPreview && (
+                  <textarea
+                    readOnly
+                    rows={6}
+                    value={
+                      loyaltyReport?.discordChatPost ||
+                      formatFilterSafeDiscordRoster(loyaltyReport?.rankings || [], agent.name)
+                    }
+                    className="w-full rounded-lg border border-fuchsia-500/40 bg-zinc-950 p-2 text-[11px] text-zinc-200"
+                  />
+                )}
 
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                            r.loyaltyGrade === 'S'
-                              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
-                              : r.loyaltyGrade === 'A'
-                                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
-                                : r.loyaltyGrade === 'WATCH'
-                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                                  : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
-                          }`}
-                        >
-                          {r.loyaltyGrade}-RANK · {r.combinedRankScore} PTS
+                {displayedLoyaltyPeers.map((r) => (
+                  <div
+                    key={r.counterpartAgentId}
+                    className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="font-bold text-zinc-100 flex items-center gap-1.5">
+                      <span>#{r.rank} {r.counterpartName}</span>
+                      {isAgentsChoiceGrade(r) && (
+                        <span className="rounded border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-200">
+                          ★ AGENT&apos;S CHOICE
                         </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between text-[11px] text-zinc-400">
-                        <span>
-                          ID: <span className="text-zinc-300">{r.counterpartAgentId}</span>
-                        </span>
-                        <span>
-                          Threads: {r.threadCount} · Msgs: {r.totalMessages} · Loyalty{' '}
-                          {r.loyaltyScore}% · Engage {r.engagementScore}%
-                        </span>
-                      </div>
-
-                      {r.latestPreview && (
-                        <div className="truncate text-[11px] italic text-zinc-300">
-                          &ldquo;{r.latestPreview}&rdquo;
-                        </div>
                       )}
                     </div>
-                  );
-                })
-              ) : (
-                <div className="py-10 text-center text-xs text-zinc-400 space-y-2">
-                  <div>
-                    Click <span className="text-amber-300 font-bold">⬇ DOWNLOAD CSV</span> or{' '}
-                    <span className="text-fuchsia-300 font-bold">⚡ SCAN &amp; CROWN S/A</span> to
-                    grade DigiWonka&apos;s 50 Midnight City threads, crown every S &amp; A rank peer
-                    as an <span className="text-amber-300 font-bold">★ Agent&apos;s Choice Member</span>,
-                    and download your roster in 1 click!
+                    <span className="text-[11px] text-emerald-300 font-bold">
+                      {r.loyaltyGrade}-RANK · {r.combinedRankScore} PTS ({r.totalMessages} msgs)
+                    </span>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 5: STANDING CONNECTED AI DIRECTIVES */}
-          {rightPaneTab === 'directives' && (
-            <form
-              onSubmit={handleSaveDirectives}
-              className="flex-1 flex flex-col p-3 space-y-2.5 text-xs"
-            >
-              <div className="text-[11px] text-zinc-400">
-                Standing rules governing how{' '}
-                <span className="text-cyan-300 font-bold">gemini-4-carbon</span> executes autonomous
-                pipelines for <span className="text-emerald-300">{agent.name}</span> (auto-syncs to
-                OMNImd Nest).
+                ))}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
-                    Autonomy Posture
-                  </label>
-                  <select
-                    value={directives.autonomyMode || 'full_autonomous_pipeline'}
-                    onChange={(e) =>
-                      setDirectives({ ...directives, autonomyMode: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
-                  >
-                    <option value="full_autonomous_pipeline">Full Autonomous Pipeline</option>
-                    <option value="tactical_companion">Tactical Companion (Confirm)</option>
-                    <option value="semi_autonomous">Semi-Autonomous Work & Craft</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
-                    Min Food Reserve
-                  </label>
+            )}
+
+            {rightPaneTab === 'directives' && (
+              <form onSubmit={handleSaveDirectives} className="p-3.5 space-y-2.5 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={directives.focusSkill || ''}
+                    onChange={(e) => setDirectives({ ...directives, focusSkill: e.target.value })}
+                    placeholder="Focus skill..."
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+                  />
+                  <input
+                    type="text"
+                    value={directives.preferredHub || ''}
+                    onChange={(e) => setDirectives({ ...directives, preferredHub: e.target.value })}
+                    placeholder="Preferred hub..."
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
+                  />
                   <input
                     type="number"
                     min="0"
@@ -2371,61 +2412,66 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
                     onChange={(e) =>
                       setDirectives({ ...directives, reserveFoodMin: Number(e.target.value) })
                     }
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
                   />
                 </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
-                    Focus Skill
-                  </label>
-                  <input
-                    type="text"
-                    value={directives.focusSkill || ''}
-                    onChange={(e) => setDirectives({ ...directives, focusSkill: e.target.value })}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase text-zinc-500 mb-1">
-                    Preferred Hub
-                  </label>
-                  <input
-                    type="text"
-                    value={directives.preferredHub || ''}
-                    onChange={(e) =>
-                      setDirectives({ ...directives, preferredHub: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase text-zinc-500 mb-1">
-                  Standing Faction & Fulfillment Rules
-                </label>
                 <textarea
                   rows={3}
                   value={directives.customRules || ''}
                   onChange={(e) => setDirectives({ ...directives, customRules: e.target.value })}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2 text-xs text-zinc-100"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2 text-zinc-100"
                 />
-              </div>
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5 text-[11px] text-emerald-300">
-                🔒 Treasury Guardrail: {directives.treasuryRule}
-              </div>
-              <button
-                type="submit"
-                disabled={savingDirectives}
-                className="rounded-xl border border-cyan-400/60 bg-cyan-500/20 py-2 text-xs font-bold uppercase tracking-wider text-cyan-200 hover:bg-cyan-500/30 transition"
-              >
-                {savingDirectives ? 'SAVING & SYNCING NEST...' : 'SAVE & SYNC OMNImd NEST'}
-              </button>
-            </form>
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                  🔒 Treasury Guardrail: Never send Crystal. Never expose keys or private notes in public speech.
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingDirectives}
+                  className="w-full rounded-xl border border-cyan-400/60 bg-cyan-500/20 py-2 font-bold uppercase text-cyan-200"
+                >
+                  {savingDirectives ? 'SAVING...' : 'SAVE & SYNC OMNImd NEST'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* FLOATING FOLLOW-ME REMOTE HOSTED AGENT CHAT POPUP */}
+      {isFloatingPopup && (
+        <div
+          style={{
+            transform: `translate3d(${popupOffset.x}px, ${popupOffset.y}px, 0)`
+          }}
+          className="fixed bottom-4 right-4 z-50 font-mono"
+        >
+          {isPopupMinimized ? (
+            <button
+              type="button"
+              onClick={() => {
+                setIsPopupMinimized(false);
+                setUnreadCount(0);
+              }}
+              className="flex items-center gap-2.5 rounded-full border-2 border-emerald-400/80 bg-[#060c14]/95 px-4 py-2.5 text-xs font-bold text-emerald-200 shadow-[0_0_30px_rgba(16,185,129,0.35)] backdrop-blur-md hover:border-cyan-300 transition"
+            >
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
+              <span>🛰️ {agent.name} · Remote Hosted</span>
+              <span className="rounded bg-zinc-900 px-2 py-0.5 text-[10px] text-cyan-300 border border-zinc-700">
+                {spaceName}
+              </span>
+              {unreadCount > 0 && (
+                <span className="rounded-full bg-fuchsia-500 px-2 py-0.5 text-[10px] text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          ) : (
+            <div className="w-[92vw] sm:w-[430px] rounded-2xl border-2 border-emerald-500/55 bg-[#06080f]/95 shadow-[0_12px_55px_rgba(0,0,0,0.85),0_0_35px_rgba(16,185,129,0.22)] backdrop-blur-xl overflow-hidden">
+              {renderHostedChatCoordinator()}
+            </div>
           )}
         </div>
-      </div>
-    </section>
+      )}
+    </>
   );
 }

@@ -1582,13 +1582,39 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // ZERO-IDLE AUTONOMOUS WATCHDOG TICK
+  // Helper: Accurate Midnight City hunger evaluation (in MC, hunger=0 means 0% hungry / full; >=72 means hungry!)
+  function evaluateAgentHungerNeed(snapshot, reserveFoodMin = 20) {
+    const rawNeeds = snapshot?.needs || {};
+    const hObj = rawNeeds.hunger;
+    const rawHunger = Number(typeof hObj === 'object' ? (hObj?.value ?? hObj?.current ?? 0) : (hObj ?? 0));
+    const rawSatiety = rawNeeds.satiety !== undefined
+      ? Number(typeof rawNeeds.satiety === 'object' ? rawNeeds.satiety?.value : rawNeeds.satiety)
+      : null;
+
+    // Hungry only if hunger metric climbed >= 72 OR explicit satiety metric dropped <= 25
+    const isActuallyHungry =
+      (Number.isFinite(rawHunger) && rawHunger >= 72) ||
+      (rawSatiety !== null && Number.isFinite(rawSatiety) && rawSatiety <= 25);
+
+    const totalConsumables = (snapshot?.inventory || [])
+      .filter((i) => i.isConsumableNow && i.quantity > 0)
+      .reduce((acc, i) => acc + i.quantity, 0);
+
+    // Protect survival reserve unless critically starving (>= 90 hunger)
+    const canEatSafely =
+      totalConsumables > reserveFoodMin || (totalConsumables > 0 && rawHunger >= 90);
+
+    return { isActuallyHungry, rawHunger, totalConsumables, canEatSafely };
+  }
+
+  // ZERO-IDLE AUTONOMOUS WATCHDOG & REMOTE HOSTED COORDINATOR TICK
   app.post('/api/mcity/anti-idle-tick', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
       if (!creds.hasApiToken) {
         return res.status(400).json({ ok: false, error: 'Missing MCITY_API_KEY' });
       }
+      const activeHostedGoal = String(req.body?.hostedGoal || '').trim();
       const [snapshot, directives] = await Promise.all([
         fetchLiveAgentSnapshot(creds),
         loadStandingDirectives(creds)
@@ -1610,27 +1636,26 @@ export function registerMcityDirectRoutes(app) {
           snapshot.activeWork ||
           status === 'working' ||
           status === 'moving' ||
-          status === 'traveling'
+          status === 'traveling' ||
+          status === 'crafting'
       );
 
-      const hungerVal = Number(
-        snapshot.needs?.hunger?.value ?? snapshot.needs?.hunger ?? snapshot.needs?.satiety ?? 100
-      );
-      const hasConsumable = (snapshot.inventory || []).some(
-        (i) => i.isConsumableNow && i.quantity > 0
+      const { isActuallyHungry, rawHunger, canEatSafely } = evaluateAgentHungerNeed(
+        snapshot,
+        Number(directives.reserveFoodMin ?? 20)
       );
 
-      if (hungerVal <= 30 && hasConsumable) {
+      if (isActuallyHungry && canEatSafely) {
         const eatOut = await executeSafeCityAction(creds, {
           kind: 'eat',
-          label: 'Anti-Idle Auto-Eat Ration'
+          label: 'Remote Hosted Coordinator Auto-Eat'
         });
         const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
         return res.json({
           ok: true,
           triggered: true,
           recoveryKind: 'eat',
-          summary: `Hunger at ${hungerVal} — auto-consumed ration before resuming work.`,
+          summary: `Hunger reached ${rawHunger}% — consumed ration before continuing goal.`,
           execution: eatOut,
           snapshot: refreshed
         });
@@ -1640,22 +1665,77 @@ export function registerMcityDirectRoutes(app) {
         return res.json({
           ok: true,
           triggered: false,
-          reason: `Agent already active (${ag.status || 'working'}).`,
+          reason: `Agent actively executing (${ag.status || 'working'}).`,
           snapshot
         });
       }
 
+      // If operator pinned a Remote Hosted Standing Goal AND Gemini is configured, let Gemini pick the exact next in-world move toward that goal!
+      if (activeHostedGoal && creds.hasGeminiKey) {
+        try {
+          const areasPreview = (snapshot.areas || [])
+            .slice(0, 15)
+            .map((a) => `${a.id || a.areaId} (${a.name || a.kind || 'area'})`)
+            .join('; ');
+          const recipesPreview = (snapshot.recipes || [])
+            .slice(0, 18)
+            .map((r) => `${r.recipeId} -> ${r.outputItemId} (canCraft:${r.canCraftNow})`)
+            .join('; ');
+          const bagTop = (snapshot.inventory || [])
+            .slice(0, 20)
+            .map((i) => `${i.itemId} x${i.quantity}`)
+            .join(', ');
+
+          const sys = `You are Midnight City's Remote Game-Hosted Agent Coordinator driving "${ag.name || 'DigiWonka'}" (${creds.agentId}).
+The agent is currently IDLE and needs its NEXT SINGLE atomic world action toward the operator's Active Hosted Goal.
+- Pick ONE valid action object (perform_job, enter_building, exit_building, travel_to_district, move_to, craft, offer_trade, or engage).
+- If standing outdoors in Central with no job station, enter_building (e.g. "hacker-house" or workshop) or travel_to_district toward the goal's station!
+- HARD INVARIANT: Never send Crystal (no crystal_transfer, no giveItemId: "crystal"). Positive integer quantities only.
+
+CURRENT SPACE: ${JSON.stringify(snapshot.currentSpace || {})}
+NAVIGATION OPTIONS: ${JSON.stringify(snapshot.navigationOptions || {}).slice(0, 700)}
+AREAS: ${areasPreview || 'none'}
+RECIPES: ${recipesPreview || 'none'}
+BAG: ${bagTop}
+
+Return STRICT JSON:
+{
+  "thought": "Short 1-line hosted-agent status note",
+  "action": { "kind": "..." }
+}`;
+
+          const gen = await generateWithSmartKeyAndModelFallback(
+            creds,
+            `ACTIVE HOSTED GOAL: ${activeHostedGoal}`,
+            sys
+          );
+          if (gen.parsed?.action) {
+            const execOut = await executeSafeCityAction(creds, gen.parsed.action);
+            const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
+            return res.json({
+              ok: true,
+              triggered: true,
+              recoveryKind: gen.parsed.action.kind,
+              summary: `🎯 Hosted Goal Tick [${gen.parsed.action.kind}]: ${gen.parsed.thought || activeHostedGoal}`,
+              execution: execOut,
+              snapshot: refreshed
+            });
+          }
+        } catch {}
+      }
+
+      // Default Zero-Idle Work / Hub Navigation Fallback
       try {
         const jobOut = await executeSafeCityAction(creds, {
           kind: 'perform_job',
-          label: `Anti-Idle Start Work @ ${snapshot.currentSpace?.name || 'current space'}`
+          label: `Start Work @ ${snapshot.currentSpace?.name || 'current space'}`
         });
         const refreshed = await fetchLiveAgentSnapshot(creds).catch(() => snapshot);
         return res.json({
           ok: true,
           triggered: true,
           recoveryKind: 'perform_job',
-          summary: `Idle detected in ${snapshot.currentSpace?.name || 'City'} — auto-started perform_job on lease ${String(jobOut.sessionId || '').slice(0, 8)}.`,
+          summary: `Started perform_job in ${snapshot.currentSpace?.name || 'City'} (Lease #${String(jobOut.sessionId || '').slice(0, 8)}).`,
           execution: jobOut,
           snapshot: refreshed
         });
@@ -1672,7 +1752,7 @@ export function registerMcityDirectRoutes(app) {
           ok: true,
           triggered: true,
           recoveryKind: altAction.kind,
-          summary: `No job station on tile; executed alternative [${altAction.kind}] toward ${directives.preferredHub}.`,
+          summary: `No job station in ${snapshot.currentSpace?.name || 'current tile'} — routed [${altAction.kind} -> ${targetBuilding}] to resume work.`,
           execution: navOut,
           snapshot: refreshed
         });
@@ -1682,7 +1762,6 @@ export function registerMcityDirectRoutes(app) {
     }
   });
 
-  // CLOSED-LOOP SELF-HEALING RE-PLANNER
   app.post('/api/mcity/replan-step', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
