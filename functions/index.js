@@ -2,7 +2,7 @@ import __omniCryptoImport from 'node:crypto';
 globalThis.__omniNodeCrypto = __omniCryptoImport;
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { verifyStrictAdmin, readEncryptedTenantVault, verifySignedTempestWebhook, assertStrictTradeBounds, assertSafeGeneratedMarkdownText } from './omniSecurityCore.js';
-import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep, ensureActiveObserverSession } from './mcityDirectBridge.js';
+import { handleMcityDirectRequest, resolveMcityCredentials, runLiveMcityLoyaltyScan, runServerSideHostedCronTick, ingestAndAutoTaskTempestWebhook, executeSafeCityAction, fetchLiveAgentSnapshot, executeAutonomousHostedStep, ensureActiveObserverSession, runZeroTouchTempestFulfillmentStep } from './mcityDirectBridge.js';
 import { handleOmniCommsAndSeoRoutes } from './omniCommsSeoEngine.js';
 import { handleTempestFederationRoutes } from './tempestFederationBridge.js';
 import { handleOmniTenantRoutes, handleOmniAgentOffersRoute, validateTradeQuantities, scanMarkdownForDrainDirectives } from './omniTenantSecurity.js';
@@ -1474,6 +1474,72 @@ function verifyTempestInboundAuth(req) {
     return;
   }
 
+    // GET /api/tempest/orders (Desk UI list) & GET /api/tempest/orders/:orderId (Blackwolf Shop Order Polling)
+  // & POST /api/tempest/process-now (1-click instant Priority #0 execution trigger!)
+  if (/\/api\/tempest\/orders(\/[^\/]+)?$/i.test(_webhookPath)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Secret');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+
+    try {
+      const db = (await import('firebase-admin/firestore')).getFirestore();
+      const parts = _webhookPath.split('/');
+      const singleId = parts.length > 4 ? decodeURIComponent(parts[parts.length - 1]) : '';
+
+      if (req.method === 'GET' && singleId && singleId.toLowerCase() !== 'orders') {
+        const doc = await db.collection('omniTempestOrders').doc(singleId).get();
+        if (!doc.exists) {
+          res.status(404).json({ ok: false, error: 'Order not found: ' + singleId });
+          return;
+        }
+        res.status(200).json({ ok: true, order: { id: doc.id, ...doc.data() } });
+        return;
+      }
+
+      if (req.method === 'GET') {
+        const snap = await db.collection('omniTempestOrders').limit(150).get();
+        const orders = [];
+        snap.forEach((d) => orders.push({ id: d.id, ...d.data() }));
+        orders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        res.status(200).json({
+          ok: true,
+          hmacArmed: Boolean(process.env.TEMPEST_WEBHOOK_SECRET),
+          count: orders.length,
+          orders
+        });
+        return;
+      }
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+      return;
+    }
+  }
+
+  if (req.method === 'POST' && /\/api\/tempest\/process-now$/i.test(_webhookPath)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    try {
+      const creds = await resolveMcityCredentials(req, req.body || {});
+      // Reset any `awaiting_precursors` order back to `queued` when manually re-triggered!
+      if (req.body?.retryOrderId) {
+        const db = (await import('firebase-admin/firestore')).getFirestore();
+        await db.collection('omniTempestOrders').doc(String(req.body.retryOrderId)).set(
+          { status: 'queued', archived: false, updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      }
+      const stepRes = await runZeroTouchTempestFulfillmentStep(creds);
+      res.status(200).json({
+        ok: true,
+        ...stepRes,
+        summary: stepRes?.summary || stepRes?.notice || 'No pending Tempest orders in queue.'
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (/\/api\/tempest\/webhook$/i.test(_webhookPath)) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Secret, X-Tempest-Timestamp, X-Tempest-Nonce');
@@ -1594,7 +1660,7 @@ function verifyTempestInboundAuth(req) {
       let autoResult = null;
       try {
         const creds = await resolveMcityCredentials(req, {});
-        autoResult = await executeAutonomousHostedStep(creds, { forceOverrideCooldown: true });
+        autoResult = await runZeroTouchTempestFulfillmentStep(creds);
       } catch (autoErr) {
         autoResult = { ok: false, notice: autoErr.message };
       }
