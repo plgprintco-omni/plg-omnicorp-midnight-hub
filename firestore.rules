@@ -1,76 +1,25 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
-    }
+    function isSignedIn() { return request.auth != null; }
     function isSuperAdmin() {
       return isSignedIn() &&
         request.auth.token.email == 'plgprintco@gmail.com' &&
         request.auth.token.email_verified == true;
     }
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
 
-    // SERVER-ONLY ENCRYPTED API KEY VAULT — ZERO CLIENT READ/WRITE EVER!
-    match /omniUserKeyVault/{uid} {
-      allow read, write: if false;
-    }
-
-    // SERVER-ONLY SECURITY AUDIT LOG — SUPER ADMIN READ ONLY
-    match /omniAdminAuditLog/{logId} {
-      allow read: if isSuperAdmin();
-      allow write: if false;
-    }
-
-    // SAAS TENANT PROFILES (user can read own profile; role/status mutations are server/admin only)
-    match /omniSaasTenants/{uid} {
-      allow read: if isOwner(uid) || isSuperAdmin();
-      allow write: if isSuperAdmin();
-    }
-
-    // CO-OP INVITE CODES — SUPER ADMIN ONLY
-    match /omniSaasInvites/{code} {
-      allow read, write: if isSuperAdmin();
-    }
-
-    // OMNIVERSE THEME MODS & CO-OP OMNIQUESTS — READABLE BY SIGNED-IN OPERATIVES, EDITABLE BY SUPER ADMIN
-    match /omniThemeMods/{modId} {
-      allow read: if isSignedIn();
-      allow write: if isSuperAdmin();
-    }
-
-    // PER-USER ISOLATED WORKSPACE COLLECTIONS
-    match /users/{uid}/{document=**} {
-      allow read, write: if isOwner(uid) || isSuperAdmin();
-    }
-
-    // FOUNDER & PERMANENT LEDGERS (READABLE BY SUPER ADMIN, WRITTEN BY ADMIN SDK)
-    match /omniTempestOrders/{docId} {
-      allow read: if isSuperAdmin();
-      allow write: if isSuperAdmin();
-    }
-    match /omniTempestLedgerEvents/{docId} {
-      allow read: if isSuperAdmin();
-      allow write: if false;
-    }
-    match /omniTempestVault/{docId} {
-      allow read: if isSuperAdmin();
-      allow write: if false;
-    }
-    match /omniAgentChatHistory/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isSuperAdmin();
-    }
-    match /omniGrowthSnapshots/{docId} {
-      allow read: if isSignedIn();
-      allow write: if false;
-    }
-
-    // DEFAULT DENY EVERYTHING ELSE FROM UNTRUSTED CLIENTS
-    match /{document=**} {
-      allow read, write: if isSuperAdmin();
-    }
+    match /omniUserKeyVault/{uid} { allow read, write: if false; }
+    match /omniAdminAuditLog/{logId} { allow read: if isSuperAdmin(); allow write: if false; }
+    match /omniSaasTenants/{uid} { allow read: if isOwner(uid) || isSuperAdmin(); allow write: if isSuperAdmin(); }
+    match /omniSaasInvites/{code} { allow read, write: if isSuperAdmin(); }
+    match /omniThemeMods/{modId} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /users/{uid}/{document=**} { allow read, write: if isOwner(uid) || isSuperAdmin(); }
+    match /omniTempestOrders/{docId} { allow read, write: if isSuperAdmin(); }
+    match /omniTempestLedgerEvents/{docId} { allow read: if isSuperAdmin(); allow write: if false; }
+    match /omniTempestVault/{docId} { allow read: if true; allow write: if false; }
+    match /omniAgentChatHistory/{docId} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /omniGrowthSnapshots/{docId} { allow read: if true; allow write: if false; }
+    match /{document=**} { allow read, write: if isSuperAdmin(); }
   }
 }

@@ -43,6 +43,28 @@ export default function OmniAgentMiniBriefPopup({
   onToggleOpen,
   onJumpToWorkspace
 }) {
+  const [activeNfcTask, setActiveNfcTask] = React.useState(null);
+  React.useEffect(() => {
+    let alive = true;
+    const syncActiveOv = () => {
+      fetch('/api/mcity/nfc-active-check')
+        .then((r) => r.json())
+        .then((d) => {
+          if (!alive) return;
+          const ov = d && d.activeNfcOverride;
+          if (ov && ov.status === 'in_progress' && Number(ov.completionPct || 0) < 100) {
+            setActiveNfcTask((prev) => ({ ...(prev || {}), ...ov }));
+          } else if (d && d.ok && !ov) {
+            setActiveNfcTask(null);
+          }
+        })
+        .catch(() => {});
+    };
+    syncActiveOv();
+    const iv = setInterval(syncActiveOv, 12000);
+    return () => { alive = false; clearInterval(iv); };
+  }, []);
+
   const [snapshot, setSnapshot] = useState(null);
   const [brain, setBrain] = useState(null);
   const [tempestOrders, setTempestOrders] = useState([]);
@@ -182,14 +204,14 @@ export default function OmniAgentMiniBriefPopup({
       goalTitle = `Supply ${restockJob.forSkillId?.toUpperCase()} with 100+ Raw Precursors`;
       howItFits =
         `Your active ${restockJob.forSkillId} recipe ran out of raw ingredients. Gathering a full ${restockJob.targetQty}+ batch first prevents wasteful 1-by-1 walking back and forth before resuming ${restockJob.forSkillId}!`;
-    } else if (activeStage) {
+    } else if (activeStage) {activeNfcTask ? (`📲 NFC SCAN TASK (${Number(activeNfcTask.completedUnits || 0)}/${Number(activeNfcTask.repeatQty || 25)} • ${Math.min(99, Number(activeNfcTask.completionPct || 0))}%)`) : {
       const sid = String(activeStage.skillId || '').toLowerCase();
       trackedSkillObj = (snapshot?.skills || []).find((s) => String(s.id || '').toLowerCase() === sid) || null;
       const prog = calcSkillProgress(trackedSkillObj);
       headlineIcon = sid === 'farming' ? 'mushroom' : sid === 'cooking' ? 'cooked_fish' : sid === 'hacking' ? 'cipher_wafer' : 'cinder_decoder';
       modeBadge =
         stages.length > 1 && schedMode === 'concurrent'
-          ? `🔄 CONCURRENT (+1 LV MIX • STAGE ${curIdx + 1}/${stages.length})`
+          ? `🔄 CONCURRENT (+1 LV MIX • STAGE ${curIdx + 1}}}/${stages.length})`
           : `1️⃣ SCHEDULE STAGE ${curIdx + 1}/${stages.length}`;
       const stepNext =
         stages.length > 1 && schedMode === 'concurrent'
@@ -298,16 +320,148 @@ export default function OmniAgentMiniBriefPopup({
             <button
               type="button"
               onClick={onToggleOpen}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-black text-zinc-200 hover:border-cyan-400 hover:text-white"
-            >
-              Minimize (Alt+B) ▾
-            </button>
-          </div>
-          </div>
-        </div>
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-black text-zinc-200 hov{/* OMNI_ADAPTIVE_NFC_SECTIONS_1_AND_2 */}
+          {activeNfcTask ? (() => {
+            const _nfcSkillId = String(activeNfcTask.focusSkill || activeNfcTask.skill || "hacking").toLowerCase();
+            const _nfcSkillTitle = _nfcSkillId.charAt(0).toUpperCase() + _nfcSkillId.slice(1).replace(/_/g, " ");
+            const _nfcLiveSkill = null;
+            const _nfcSkillLv = _nfcLiveSkill ? Number(_nfcLiveSkill.level || 1) : null;
+            const _nfcXpInto = _nfcLiveSkill ? Number(_nfcLiveSkill.xpIntoLevel || 0) : 0;
+            const _nfcBracket = _nfcLiveSkill ? Math.max(1, Number(_nfcLiveSkill.nextLevelXp || 1) - Number(_nfcLiveSkill.levelFloorXp || 0)) : 1;
+            const _nfcSkillPct = _nfcLiveSkill ? (typeof _nfcLiveSkill.progressPct === "number" && _nfcLiveSkill.progressPct > 0 ? _nfcLiveSkill.progressPct.toFixed(1) : ((_nfcXpInto / _nfcBracket) * 100).toFixed(1)) : null;
+            const _nfcDone = Math.max(0, Number(activeNfcTask.completedUnits || 0));
+            const _nfcQty = Math.max(1, Number(activeNfcTask.repeatQty || activeNfcTask.qty || 25));
+            const _nfcRem = Math.max(0, _nfcQty - _nfcDone);
+            const _nfcPct = Math.min(99, Math.max(0, Number(activeNfcTask.completionPct || Math.round((_nfcDone / _nfcQty) * 100))));
+            const _nfcProd = activeNfcTask.productName || activeNfcTask.product || "Phygital NFC Tag";
+            const _nfcTag = activeNfcTask.tagId || "NFC-TAG";
+            const _nfcItem = activeNfcTask.targetItem || activeNfcTask.item || "meme_coin";
+            const _nfcResume = activeNfcTask.resumeTaskLabel || (activeNfcTask.previousTaskState && activeNfcTask.previousTas{/* OMNI_ADAPTIVE_NFC_SECTIONS_1_AND_2 */}
+          {activeNfcTask ? (() => {
+            const _nfcSkillId = String(activeNfcTask.focusSkill || activeNfcTask.skill || "hacking").toLowerCase();
+            const _nfcSkillTitle = _nfcSkillId.charAt(0).toUpperCase() + _nfcSkillId.slice(1).replace(/_/g, " ");
+            const _nfcLiveSkill = null;
+            const _nfcSkillLv = _nfcLiveSkill ? Number(_nfcLiveSkill.level || 1) : null;
+            const _nfcXpInto = _nfcLiveSkill ? Number(_nfcLiveSkill.xpIntoLevel || 0) : 0;
+            const _nfcBracket = _nfcLiveSkill ? Math.max(1, Number(_nfcLiveSkill.nextLevelXp || 1) - Number(_nfcLiveSkill.levelFloorXp || 0)) : 1;
+            const _nfcSkillPct = _nfcLiveSkill ? (typeof _nfcLiveSkill.progressPct === "number" && _nfcLiveSkill.progressPct > 0 ? _nfcLiveSkill.progressPct.toFixed(1) : ((_nfcXpInto / _nfcBracket) * 100).toFixed(1)) : null;
+            const _nfcDone = Math.max(0, Number(activeNfcTask.completedUnits || 0));
+            const _nfcQty = Math.max(1, Number(activeNfcTask.repeatQty || activeNfcTask.qty || 25));
+            const _nfcRem = Math.max(0, _nfcQty - _nfcDone);
+            const _nfcPct = Math.min(99, Math.max(0, Number(activeNfcTask.completionPct || Math.round((_nfcDone / _nfcQty) * 100))));
+            const _nfcProd = activeNfcTask.productName || activeNfcTask.product || "Phygital NFC Tag";
+            const _nfcTag = activeNfcTask.tagId || "NFC-TAG";
+            const _nfcItem = activeNfcTask.targetItem || activeNfcTask.item || "meme_coin";
+            const _nfcResume = activeNfcTask.resumeTaskLabel || (activeNfcTask.previousTaskState && activeNfcTask.previousTaskState.label) || "Paused OMNI Leveling Schedule";
+            const _nfcLocStr = "Midnight City";
+            return (
+              <>
+                {/* ADAPTED SECTION 1: LIVE NFC SCAN EXECUTION */}
+                <div className="rounded-2xl border border-fuchsia-400/50 bg-gradient-to-r from-[#120b24] via-[#0c1428] to-[#081526] p-3.5 shadow-[0_0_24px_rgba(217,70,239,0.15)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider">
+                    <span className="text-fuchsia-300">⚡ 1. WHAT DIGIWONKA IS DOING RIGHT NOW • 📲 NFC SCAN ACTIVE</span>
+                    <span className="text-cyan-300">⚡ 1. WHAT DIGIWONKA IS DOING RIGHT NOW • 📲 NFC SCAN ACTIVE</span>
+                    <span className="text-cyan-300">{_nfcLocStr}{_nfcHungerStr}</span>
+                  </div>
+                  <div className="mt-2.5 flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-fuchsia-400/60 bg-fuchsia-500/20 text-lg shadow-[0_0_14px_rgba(217,70,239,0.3)]">
+                      📲
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-black text-white">
+                        NFC Task: {_nfcProd} — Training {_nfcSkillTitle}{_nfcSkillLv ? ` (Lv.${_nfcSkillLv}${_nfcSkillPct ? " • " + _nfcSkillPct + "%" : ""})` : ""} @ {_nfcLocStr}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-300">
+                        Only <strong className="text-white">{_nfcRem} cycle{_nfcRem === 1 ? "" : "s"}</strong> left ({_nfcDone}/{_nfcQty} • {_nfcPct}%) on scanned tag <span className="text-cyan-200">[{_nfcTag}]</span>. Your previous task (<strong className="text-amber-200">{_nfcResume}</strong>) is paused safely and will automatically resume the moment {_nfcQty}/{_nfcQty} finishes.
+                      </div>
+                      <div className="mt-1 text-[10.5px] text-fuchsia-200">
+                        Tag <span className="font-bold text-cyan-200">[{_nfcTag}]</span> &rarr; <strong className="text-emerald-300">{_nfcItem} &times;{_nfcQty}</strong> ({_nfcDone}/{_nfcQty} completed)
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-        {/* BODY */}
-        <div className="p-4 sm:p-5 space-y-3.5 text-xs">
+                {/* ADAPTED SECTION 2: HOW THIS NFC SCAN FITS YOUR ACTIVE GOAL & AUTO-RESUME */}
+                <div className="rounded-2xl border border-cyan-400/45 bg-gradient-to-r from-[#081326] via-[#0b132b] to-[#130b24] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider">
+                    <span className="text-cyan-300">🎯 2. HOW THIS FITS YOUR ACTIVE GOAL (NFC FOREFRONT OVERRIDE)</span>
+                    <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-black text-amber-200">
+                      🔄 AUTO-RESUME ARMED
+                    </span>
+                  </div>
+                  <div className="mt-2 text-xs font-black text-emerald-300">
+                    Active NFC Goal: Complete {_nfcProd} ({_nfcSkillTitle.toUpperCase()} &rarr; {_nfcItem} &times;{_nfcQty}), then auto-resume {_nfcResume}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
+                    Only <strong className="text-white">{_nfcRem} cycle{_nfcRem === 1 ? "" : "s"}</strong> left ({_nfcDone}/{_nfcQty} • {_nfcPct}%) on scanned tag <span className="text-cyan-200">[{_nfcTag}]</span>! Your previous task (<strong className="text-amber-200">{_nfcResume}</strong>) is safely paused in cloud memory and will immediately resume the moment cycle {_nfcQty}/{_nfcQty} finishes.
+                  </p>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-bold">
+                    <span className="text-fuchsia-200">📲 {_nfcProd} ({_nfcItem})</span>
+                    <span className="text-cyan-200">{_nfcPct}% ({_nfcDone} / {_nfcQty} cycles • {_nfcRem} left)</span>
+                  </div>
+                  <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-emerald-400 transition-all"
+                      style={{ width: `${Math.max(6, _nfcPct)}%` }}
+                    />
+                  </div>
+                </div>
+              </>
+            );
+          })() : (
+            <>
+              <div className="rounded-2xl border border-fuchsia-400/50 bg-gradient-to-r from-[#120b24] via-[#0c1428] to-[#081526] p-3.5 shadow-[0_0_24px_rgba(217,70,239,0.15)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider">
+                    <span className="text-fuchsia-300">⚡ 1. WHAT DIGIWONKA IS DOING RIGHT NOW • 📲 NFC SCAN ACTIVE</span>
+                    <span className="text-cyan-300">{_nfcLocStr}{_nfcHungerStr}</span>
+                  </div>
+                  <div className="mt-2.5 flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-fuchsia-400/60 bg-fuchsia-500/20 text-lg">
+                      📲
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-black text-white">
+                        NFC Scan Task: {_nfcProd} — {_nfcSkillTitle}{_nfcSkillLv ? ` (Lv.${_nfcSkillLv}${_nfcSkillPct ? " • " + _nfcSkillPct + "%" : ""})` : ""} @ {_nfcLocStr}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-300">
+                        {activeNfcTask.tickSummary || `Executing ${_nfcSkillTitle.toUpperCase()} (${_nfcItem} ×${_nfcQty}) for ${_nfcProd}`}
+                      </div>
+                      <div className="mt-1 text-[10.5px] text-fuchsia-200">
+                        Tag <span className="font-bold text-cyan-200">[{_nfcTag}]</span> &rarr; <strong className="text-emerald-300">{_nfcItem} &times;{_nfcQty}</strong> ({_nfcDone}/{_nfcQty} completed)
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-cyan-400/45 bg-gradient-to-r from-[#081326] via-[#0b132b] to-[#130b24] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider">
+                    <span className="text-cyan-300">🎯 2. HOW THIS FITS YOUR ACTIVE GOAL (NFC FOREFRONT OVERRIDE)</span>
+                    <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-black text-amber-200">
+                      🔄 AUTO-RESUME ARMED
+                    </span>
+                  </div>
+                  <div className="mt-2 text-xs font-black text-emerald-300">
+                    Active NFC Goal: Complete {_nfcProd} ({_nfcSkillTitle.toUpperCase()} &rarr; {_nfcItem} &times;{_nfcQty}), then auto-resume {_nfcResume}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-300">
+                    Only <strong className="text-white">{_nfcRem} cycle{_nfcRem === 1 ? "" : "s"}</strong> left ({_nfcDone}/{_nfcQty} • {_nfcPct}%) on scanned tag <span className="text-cyan-200">[{_nfcTag}]</span>. Your previous task (<strong className="text-amber-200">{_nfcResume}</strong>) is paused safely and will automatically resume the moment {_nfcQty}/{_nfcQty} finishes.
+                  </p>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] font-bold">
+                    <span className="text-fuchsia-200">📲 {_nfcProd} ({_nfcItem})</span>
+                    <span className="text-cyan-200">{_nfcPct}% ({_nfcDone} / {_nfcQty} cycles • {_nfcRem} left)</span>
+                  </div>
+                  <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-emerald-400 transition-all"
+                      style={{ width: `${Math.max(6, _nfcPct)}%` }}
+                    />
+                  </div>
+                </div>
+              </>
+            );
+          })() : (
+            <>
+              <div className="p-4 sm:p-5 space-y-3.5 text-xs">
           {/* 1. WHAT DIGIWONKA IS CURRENTLY DOING */}
           <div className="rounded-2xl border border-cyan-400/40 bg-[#050e20]/90 p-3.5 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] text-cyan-300 font-extrabold uppercase tracking-wider">
@@ -362,10 +516,25 @@ export default function OmniAgentMiniBriefPopup({
           </div>
 
           {/* 3. MANUAL TEMPEST FEDERATION FOREFRONT OVERRIDE CONTROL */}
+            </>
+          )}
+            </>
+          )}
+
+                         </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. MANUAL TEMPEST FEDERATION FOREFRONT OVERRIDE CONTROL */}
+            </>
+          )}
+
           {/* OMNISCAN_NFC_CLOUD_MODULE */}
           <OmniNfcAccountTelemetryPanel
             mode="omniscan"
             defaultAgent="DigiWonka"
+            onActiveNfcTaskChange={setActiveNfcTask}
             onOpenTagProgrammer={() => {
               if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer'));
               if (typeof onToggleOpen === 'function') onToggleOpen();

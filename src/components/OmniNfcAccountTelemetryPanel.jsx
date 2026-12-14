@@ -22,7 +22,8 @@ function detectDeviceLabel(ua = '') {
 export default function OmniNfcAccountTelemetryPanel({
   mode = 'daily_review', // 'daily_review' | 'omniscan'
   defaultAgent = 'DigiWonka',
-  onOpenTagProgrammer
+  onOpenTagProgrammer,
+  onActiveNfcTaskChange
 }) {
   const [authUser, setAuthUser] = useState(null);
   const [taps, setTaps] = useState([]);
@@ -37,6 +38,12 @@ export default function OmniNfcAccountTelemetryPanel({
     return () => { if (typeof unsub === 'function') unsub(); };
   }, []);
 
+
+  useEffect(() => {
+    if (typeof onActiveNfcTaskChange !== "function") return;
+    const runningTap = taps.find((t) => t && t.status === "in_progress" && Number(t.completionPct || 0) < 100) || null;
+    onActiveNfcTaskChange(runningTap);
+  }, [taps, onActiveNfcTaskChange]);
   const accessGate = evaluateAgentControlAccess({ authUser, agentName: defaultAgent });
 
   const fetchAccountNfcTaps = useCallback(async () => {
