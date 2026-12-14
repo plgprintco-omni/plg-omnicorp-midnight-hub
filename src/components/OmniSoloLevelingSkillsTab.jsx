@@ -267,7 +267,7 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          prompt: `[SOLO LEVELING SYSTEM AI ADVISOR MODE]: ${aiDirectiveInput.trim()}`
+          prompt: `[OMNI LEVELING SYSTEM AI ADVISOR MODE]: ${aiDirectiveInput.trim()}`
         })
       });
       const data = await res.json();
@@ -298,13 +298,13 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
 
   return (
     <div className="space-y-4 font-mono text-zinc-100">
-      {/* SOLO LEVELING SYSTEM HEADER CREST */}
+      {/* OMNI LEVELING SYSTEM HEADER CREST */}
       <div className="relative overflow-hidden rounded-2xl border-2 border-cyan-400/60 bg-gradient-to-br from-[#040b1d] via-[#09122c] to-[#120829] p-5 shadow-[0_0_50px_rgba(56,189,248,0.22)]">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-cyan-400/25 pb-4">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="rounded border border-cyan-300 bg-cyan-400/20 px-2.5 py-0.5 text-[11px] font-black tracking-widest text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.45)]">
-                [ SYSTEM // STATUS WINDOW ]
+                [ OMNI LEVELING // SYSTEM WINDOW ]
               </span>
               <span className="rounded border border-violet-400/70 bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-extrabold text-violet-200">
                 {overallRank}
@@ -344,7 +344,7 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
           <div className="lg:col-span-7 rounded-xl border border-cyan-400/35 bg-[#030817]/90 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-extrabold tracking-wider text-cyan-300">
-                💠 SOLO LEVELING SYSTEM AI ARCHITECT
+                💠 OMNI LEVELING SYSTEM AI ARCHITECT
               </span>
               <button
                 type="button"
@@ -379,7 +379,7 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
           <div className="lg:col-span-5 rounded-xl border border-violet-400/40 bg-[#08061a]/90 p-3.5 flex flex-col justify-between space-y-2">
             <div>
               <div className="flex items-center justify-between text-[11px] font-extrabold text-violet-300">
-                <span>⚡ AUTONOMOUS AWAKENING QUEST QUEUE ({selectedQueue.length})</span>
+                <span>⚡ OMNI LEVELING 24/7 QUEST & SYNERGY QUEUE ({selectedQueue.length})</span>
                 {selectedQueue.length > 0 && (
                   <button
                     type="button"
@@ -461,7 +461,7 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
               onClick={handleArmSoloSystemQuest}
               className="w-full rounded-xl border border-amber-300/80 bg-gradient-to-r from-cyan-500/30 via-violet-500/30 to-amber-500/30 py-2 text-xs font-black tracking-wider text-white shadow-[0_0_20px_rgba(139,92,246,0.35)] hover:brightness-125 disabled:opacity-40"
             >
-              {arming ? '⚡ SYNCHRONIZING QUEST...' : `⚡ ACCEPT & ARM 24/7 SYSTEM QUEST (${selectedQueue.length})`}
+              {arming ? '⚡ SYNCHRONIZING QUEST...' : `⚡ ACCEPT & ARM 24/7 OMNI LEVELING (${selectedQueue.length})`}
             </button>
               {(() => {
                 const qIds = Array.isArray(selectedQueue)

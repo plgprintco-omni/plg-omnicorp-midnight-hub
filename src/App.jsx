@@ -1064,7 +1064,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 {activeOperativeLabel}:
               </span>
               {[
-                { id: 'skills_system', label: '💠 Skills & 24/7 Schedule' },
+                { id: 'skills_system', label: '💠 OMNI Leveling & 24/7 Schedule' },
                 { id: 'room_map', label: '🕹️ 16-Bit Map, NPCs & Room' },
                 { id: 'sequencer_events', label: '🔁 ×Qty Sequencer & Event Pacer' },
                 { id: 'impact_hud', label: '📡 City & Agent Impact HUD' },

@@ -356,7 +356,7 @@ export default function MidnightGeminiConsole({
       role: 'assistant',
       model: 'gemini-4-carbon',
       timestamp: new Date().toLocaleTimeString(),
-      text: '🛰️ ALL 19 SKILLS + IDLE-PROOF FOCUS SCHEDULER + PUSH NOTIFICATIONS ONLINE!\n• Open [📊 Agent Details] to see all 19 skills at their live levels—click any skills to highlight your custom priority chain and hit ⚡ ARM IDLE-PROOF SCHEDULE.\n• Click 🔔 PUSH in the top bar to get live desktop/mobile notifications whenever a skill levels up, a scheduled stage completes, or a trade fills!'
+      text: '⚡ OMNI LEVELING 24/7 ENGINE + FUSED ATLAS SYNERGY ONLINE!\n• All 20 Live Skills & +1 Lv Round-Robin Loop: Open [📊 Skills (20)] or [💠 OMNI Leveling] to queue multi-skill targets — stages interleave every +1 level and wrap Stage N -> Stage 1 non-stop until 100% of selected goals finish.\n• 🧬 Fused Completion-Atlas Combos: Pairing partner tracks (e.g. Farming + Cooking, Mining + Smithing, Scavenging + Engineering) auto-builds a zero-waste closed loop so 100% of gather & craft ticks advance your selected skills.\n• 🛰️ Zero-Idle Cross-District Travel & 24/7 Cloud Cron: Auto-routes portals/districts (Bison Valley <-> Central Workshops), enforces 12s anti-idle recovery, manages ration reserves (>=72% hunger), and runs 24/7 even with browser closed.\n• 📲 Phygital NFC Task Triggers & 🔔 Push Alerts: Tap NFC-rigged Memecoins/OMNIcards to dispatch live tasks, inspect stacks in [🎒 Bag], and toggle 🔔 PUSH for level-up & Trade Hall alerts!'
     }
   ]);
 
@@ -800,7 +800,7 @@ export default function MidnightGeminiConsole({
                       session: String(data.execution.sessionId).slice(0, 8)
                     }
                   : null,
-                text: `🛰️ IDLE-PROOF SCHEDULER -> ${data.summary}`
+                text: `🛰️ OMNI LEVELING SCHEDULER -> ${data.summary}`
               });
             }
           }
@@ -2101,6 +2101,24 @@ export default function MidnightGeminiConsole({
     }
   }, [snapshot?.skills, snapshot?.inventory]);
 
+    // OMNI_LEVELING_WELCOME_MIGRATION: upgrade cached 19-skill welcome message in localStorage/session state
+  useEffect(() => {
+    setSendingPrompt((prev) => {
+      if (!Array.isArray(prev)) return prev;
+      let touched = false;
+      const next = prev.map((m) => {
+        const txt = String((m && (m.text || m.content)) || '');
+        if (txt.includes('ALL 19 SKILLS') || txt.includes('IDLE-PROOF FOCUS SCHEDULER')) {
+          touched = true;
+          const upgraded = '⚡ OMNI LEVELING 24/7 ENGINE + FUSED ATLAS SYNERGY ONLINE!\n• All 20 Live Skills & +1 Lv Round-Robin Loop: Open [📊 Skills (20)] or [💠 OMNI Leveling] to queue multi-skill targets — stages interleave every +1 level and wrap Stage N -> Stage 1 non-stop until 100% of selected goals finish.\n• 🧬 Fused Completion-Atlas Combos: Pairing partner tracks (e.g. Farming + Cooking, Mining + Smithing, Scavenging + Engineering) auto-builds a zero-waste closed loop so 100% of gather & craft ticks advance your selected skills.\n• 🛰️ Zero-Idle Cross-District Travel & 24/7 Cloud Cron: Auto-routes portals/districts (Bison Valley <-> Central Workshops), enforces 12s anti-idle recovery, manages ration reserves (>=72% hunger), and runs 24/7 even with browser closed.\n• 📲 Phygital NFC Task Triggers & 🔔 Push Alerts: Tap NFC-rigged Memecoins/OMNIcards to dispatch live tasks, inspect stacks in [🎒 Bag], and toggle 🔔 PUSH for level-up & Trade Hall alerts!';
+          return { ...m, ...(m.text !== undefined ? { text: upgraded } : {}), ...(m.content !== undefined ? { content: upgraded } : {}) };
+        }
+        return m;
+      });
+      return touched ? next : prev;
+    });
+  }, []);
+
   const renderInGameAgentWindow = () => (
     <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
       {/* DRAGGABLE HEADER BAR WITH PUSH BELL & 24/7 CRON */}
@@ -2317,7 +2335,7 @@ export default function MidnightGeminiConsole({
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-bold uppercase tracking-wider text-amber-300">
                 {skillSchedule?.enabled
-                  ? `⚡ IDLE-PROOF SCHEDULE (STAGE ${(skillSchedule.currentStageIndex || 0) + 1}/${
+                  ? `⚡ OMNI LEVELING SCHEDULE (STAGE ${(skillSchedule.currentStageIndex || 0) + 1}/${
                       skillSchedule.stages?.length || 1
                     })`
                   : '🎯 SAVED GOAL (24/7 CRON)'}
@@ -2487,7 +2505,7 @@ export default function MidnightGeminiConsole({
       )}
 
       {/* ===================================================================== */}
-      {/* POPUP TAB 2: ALL 19+ SKILLS HIGHLIGHT SELECTOR & IDLE-PROOF SCHEDULER */}
+      {/* POPUP TAB 2: ALL 19+ SKILLS HIGHLIGHT SELECTOR & OMNI LEVELING SCHEDULER */}
       {/* ===================================================================== */}
       {popupTab === 'details' && (
         <div className="flex-1 min-h-[380px] max-h-[485px] overflow-y-auto p-3 space-y-3 text-[11px]">
@@ -2720,7 +2738,7 @@ export default function MidnightGeminiConsole({
               >
                 {armingSchedule
                   ? '⚡ BUILDING & ARMING 24/7 SCHEDULE...'
-                  : `⚡ BUILD & ARM IDLE-PROOF SCHEDULE (${highlightedSkills.length} SKILLS)`}
+                  : `⚡ BUILD & ARM OMNI LEVELING SCHEDULE (${highlightedSkills.length} SKILLS)`}
               </button>
             </div>
 
