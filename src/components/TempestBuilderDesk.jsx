@@ -8,7 +8,7 @@ export default function TempestBuilderDesk({ user }) {
   const [tabView, setTabView] = useState('active');
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState(
-    '🟢 100% HMAC-SHA256 Signed Fast-Lane Active — Priority #0 Auto-Crafter & 2c Rimuru Locked Escrow Armed.'
+    '🟢 100% HMAC-SHA256 Signed Fast-Lane Active — Autonomous Ultra Instinct Temp Fed Fulfillment • Permanent Forever-DB & 2c Rimuru Locked Escrow Armed.'
   );
 
   const getHeaders = useCallback(async () => {
@@ -26,7 +26,7 @@ export default function TempestBuilderDesk({ user }) {
     try {
       const headers = await getHeaders();
       const [ordRes, evoRes] = await Promise.all([
-        fetch('/api/tempest/orders', { headers }).then((r) => r.json()).catch(() => null),
+        fetch('/api/tempest/permanent-vault', { headers }).then((r) => r.json()).catch(() => null),
         fetch('/api/tempest/holo-evolution', { headers }).then((r) => r.json()).catch(() => null)
       ]);
       if (ordRes?.ok && Array.isArray(ordRes.orders)) {
@@ -99,7 +99,7 @@ export default function TempestBuilderDesk({ user }) {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded border-2 border-cyan-300 bg-cyan-500/25 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-cyan-100">
-              ⚡ TEMPEST FEDERATION // 90% BUILDER DISPATCH DESK
+              ⚡ ⚡ AUTONOMOUS ULTRA INSTINCT TEMP FED FULFILLMENT
             </span>
             <span className="rounded border border-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-black text-emerald-100">
               {hmacArmed ? '🔒 HMAC-SHA256 ARMED (100% OFFICIAL)' : '⚠️ UNSIGNED TEST MODE'}
@@ -142,7 +142,7 @@ export default function TempestBuilderDesk({ user }) {
           <div className="mt-0.5 text-xl font-black text-emerald-200">{completedOrders.length} Orders</div>
         </div>
         <div className="rounded-2xl border border-amber-400/35 bg-[#181105] p-3">
-          <div className="text-[10px] text-amber-300/80">90% BUILDER LEDGER</div>
+          <div className="text-[10px] text-amber-300/80">ULTRA INSTINCT BUILDER LEDGER (90%)</div>
           <div className="mt-0.5 text-xl font-black text-amber-200">{totalShareCrystals.toLocaleString()}c</div>
         </div>
         <div className="rounded-2xl border border-violet-400/35 bg-[#0e0822] p-3">

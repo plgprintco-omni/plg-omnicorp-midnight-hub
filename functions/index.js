@@ -1,3 +1,4 @@
+import { fetchAndPersistFullAgentThreads, syncPermanentTempestVault, recordGrowthSnapshot, buildGrowthReviewReport } from './omniPermanentVaultAndReview.js';
 import { resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 import __omniCryptoImport from 'node:crypto';
 globalThis.__omniNodeCrypto = __omniCryptoImport;
@@ -805,6 +806,39 @@ export const omniApi = onRequest(
     return;
   }
 
+    // === OMNICORP V3: FULL MULTI-TURN AGENT COMMS, PERMANENT TEMPEST VAULT & DAILY GROWTH REVIEW ===
+  const _v3Path = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
+  if (req.method === 'GET' && /\/api\/mcity\/social-threads$/i.test(_v3Path)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const creds = await resolveMcityCredentials(req, {});
+      const lease = await ensureActiveObserverSession(creds).catch(() => null);
+      const snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }).catch(() => null);
+      const data = await fetchAndPersistFullAgentThreads(creds, lease?.token || null, snap);
+      res.status(200).json(data);
+    } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+    return;
+  }
+  if (req.method === 'GET' && /\/api\/tempest\/permanent-vault$/i.test(_v3Path)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const vault = await syncPermanentTempestVault();
+      res.status(200).json(vault);
+    } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+    return;
+  }
+  if ((req.method === 'GET' || req.method === 'POST') && /\/api\/mcity\/growth-review$/i.test(_v3Path)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    try {
+      const q = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+      const creds = await resolveMcityCredentials(req, q);
+      const snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }).catch(() => null);
+      const report = await buildGrowthReviewReport({ preset: String(q.preset || 'today'), startIso: q.start || q.startIso || '', endIso: q.end || q.endIso || '', liveSnapshot: snap });
+      res.status(200).json(report);
+    } catch (err) { res.status(400).json({ ok: false, error: err.message }); }
+    return;
+  }
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
   const _evCheckPath = String(req.originalUrl || req.url || req.path || "").split("?")[0].replace(/\/+$/, "");
   if (req.method === 'POST' && /\/api\/mcity\/event-pacer$/i.test(_evCheckPath)) {
@@ -2152,6 +2186,7 @@ export const omniHostedAgentCron = onSchedule(
   async () => {
     try {
       const res = await runServerSideHostedCronTick();
+    try { if (res?.snapshot) await recordGrowthSnapshot(res.snapshot); await syncPermanentTempestVault(); } catch {}
       console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
     } catch (err) {
       console.error('[omniHostedAgentCron] error:', err?.message || err);

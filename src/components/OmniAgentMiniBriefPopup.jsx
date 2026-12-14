@@ -67,7 +67,7 @@ export default function OmniAgentMiniBriefPopup({
       const [sRes, bRes, tRes] = await Promise.all([
         fetch('/api/mcity/live-state?passive=1', { headers }).then((r) => r.json()).catch(() => null),
         fetch('/api/mcity/hosted-brain', { headers }).then((r) => r.json()).catch(() => null),
-        fetch('/api/tempest/orders', { headers }).then((r) => r.json()).catch(() => null)
+        fetch('/api/tempest/permanent-vault', { headers }).then((r) => r.json()).catch(() => null)
       ]);
       if (sRes?.ok) setSnapshot(sRes);
       if (bRes?.ok && bRes.brain) setBrain(bRes.brain);
@@ -158,7 +158,7 @@ export default function OmniAgentMiniBriefPopup({
     if (activeTempest || brain?.activeTempestOrderId) {
       const ord = activeTempest || { orderId: brain.activeTempestOrderId, itemId: 'data_chip', quantity: 20, deliverTo: 'Rimuru', builderShare: 506 };
       headlineIcon = ord.itemId || 'data_chip';
-      modeBadge = '🚨 PRIORITY #0 TEMPEST OVERRIDE';
+      modeBadge = '🚨 ⚡ AUTONOMOUS ULTRA INSTINCT TEMP FED FULFILLMENT';
       modeBadgeCls = 'border-rose-400 bg-rose-500/25 text-rose-100 animate-pulse';
       doingNowTitle = `Fulfilling Tempest Order ${ord.orderId || ord.id} (${ord.quantity}× ${ord.itemId})`;
       doingNowDetail = ord.fulfillmentLog || lastSummary;
@@ -365,7 +365,7 @@ export default function OmniAgentMiniBriefPopup({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[11px] font-black uppercase tracking-wider text-rose-300">
-                  🚨 Tempest Federation Manual Priority #0 Override
+                  🚨 ⚡ Autonomous Ultra Instinct Temp Fed Fulfillment
                 </div>
                 <div className="text-[11px] text-zinc-300">
                   {pendingTempest.length > 0
@@ -406,7 +406,7 @@ export default function OmniAgentMiniBriefPopup({
                     }}
                     className="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30"
                   >
-                    ⚡ Open Tempest Desk
+                    ⚡ Autonomous Ultra Instinct Temp Fed
                   </button>
                   <button
                     type="button"

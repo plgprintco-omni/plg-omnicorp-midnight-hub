@@ -1,3 +1,5 @@
+import OmniDailyGrowthReview from './components/OmniDailyGrowthReview';
+import OmniAgentMultiTurnComms from './components/OmniAgentMultiTurnComms';
 import OmniAgentMiniBriefPopup from './components/OmniAgentMiniBriefPopup';
 import OmniSoloLevelingSkillsTab from './components/OmniSoloLevelingSkillsTab';
 import OmniRoomAndWorldDeck from './components/OmniRoomAndWorldDeck';
@@ -109,7 +111,22 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 }
 
 export default function App() {
-  const [omniWorkspaceTab, setOmniWorkspaceTab] = React.useState('skills_system');
+  const [omniTopPage, setOmniTopPage] = React.useState('digiwonka');
+  const [digiSubSection, setDigiSubSection] = React.useState('skills_system');
+  const omniWorkspaceTab =
+    omniTopPage === 'tempest' ? 'tempest_desk'
+    : omniTopPage === 'trade_hall' ? 'trade_bag_vault'
+    : omniTopPage === 'agent_comms' ? 'tandem_loyalty'
+    : omniTopPage === 'daily_review' ? 'daily_review_only'
+    : omniTopPage === 'casino' ? 'casino_only'
+    : digiSubSection;
+  const setOmniWorkspaceTab = React.useCallback((tabId) => {
+    if (tabId === 'tempest_desk') setOmniTopPage('tempest');
+    else if (tabId === 'trade_bag_vault') { setOmniTopPage('trade_hall'); if (typeof setActiveTab === 'function') setActiveTab('liquidator'); }
+    else if (tabId === 'tandem_loyalty') setOmniTopPage('agent_comms');
+    else if (tabId === 'daily_review') setOmniTopPage('daily_review');
+    else { setOmniTopPage('digiwonka'); setDigiSubSection(tabId); }
+  }, []);
   const [showMiniBrief, setShowMiniBrief] = React.useState(true);
   const [activeTab, setActiveTab] = useState('liquidator');
   const [items, setItems] = useState(DEFAULT_PRICE_ITEMS);
@@ -730,6 +747,155 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
 
   return (
     <div className="min-h-screen flex flex-col">
+      {/* ==================== UNIFIED STICKY TOP BANNER NAVIGATION (ZERO DUPLICATE TABS) ==================== */}
+      <style id="omni-page-visibility-styles">{
+        (omniTopPage !== 'digiwonka' ? '.omni-digi-hero-only, [data-digi-only="true"] { display: none !important; } ' : '') +
+        (omniTopPage === 'tempest' || omniTopPage === 'daily_review' || omniTopPage === 'casino' || omniTopPage === 'agent_comms'
+          ? '.omni-legacy-header-strip, .omni-trade-liquidator-section { display: none !important; } '
+          : '') +
+        (omniTopPage !== 'trade_hall' ? '.omni-trade-only-block { display: none !important; } ' : '') +
+        '.omni-legacy-workspace-nav, .omni-legacy-subtab-bar, .omni-legacy-loyalty-desk { display: none !important; }'
+      }</style>
+
+      <div className="sticky top-0 z-40 border-b-2 border-cyan-500/45 bg-[#030714]/95 backdrop-blur-md shadow-[0_10px_35px_rgba(0,0,0,0.8)] font-mono">
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-5 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg border border-cyan-400 bg-cyan-500/20 px-2.5 py-1 text-xs font-black tracking-wider text-cyan-100 shadow-[0_0_15px_rgba(34,211,238,0.3)]">
+                🏯 PLG OMNICORP • MIDNIGHT HUB
+              </span>
+              <span className="hidden 2xl:inline-block rounded border border-emerald-400/50 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                PERMANENT DB VAULT • 24/7 AUTONOMOUS
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'digiwonka', label: '🤖 DIGIWONKA', cls: 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(34,211,238,0.35)]' },
+                { id: 'tempest', label: '⚡ Autonomous Ultra Instinct Temp Fed Fulfillment', cls: 'border-rose-400 bg-gradient-to-r from-rose-600/40 to-amber-500/35 text-white shadow-[0_0_18px_rgba(244,63,94,0.45)]' },
+                { id: 'trade_hall', label: '💎 LIVE TRADE HALL', cls: 'border-amber-400 bg-amber-500/25 text-white shadow-[0_0_16px_rgba(245,158,11,0.35)]' },
+                { id: 'agent_comms', label: '💬 AGENT COMMS & TANDEM', cls: 'border-violet-400 bg-violet-500/25 text-white shadow-[0_0_16px_rgba(167,139,250,0.35)]' },
+                { id: 'daily_review', label: '📈 DAILY REVIEW', cls: 'border-emerald-400 bg-emerald-500/25 text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]' },
+                { id: 'casino', label: '🎰 NIGHTCASINO', cls: 'border-fuchsia-400 bg-fuchsia-500/25 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]' }
+              ].map((pg) => (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={() => {
+                    setOmniTopPage(pg.id);
+                    if (pg.id === 'trade_hall' && typeof setActiveTab === 'function') setActiveTab('liquidator');
+                  }}
+                  className={
+                    'rounded-xl border px-3 py-1.5 text-xs font-black transition ' +
+                    (omniTopPage === pg.id
+                      ? pg.cls
+                      : 'border-zinc-800 bg-zinc-950/80 text-zinc-300 hover:border-cyan-400/60 hover:text-white')
+                  }
+                >
+                  {pg.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowMiniBrief((v) => !v)}
+                className="rounded-xl border border-cyan-400/80 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-black text-cyan-100 hover:bg-cyan-500/35"
+              >
+                📡 OMNIscan (Alt+B)
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setOmniTopPage('tempest');
+                  try {
+                    await fetch('/api/tempest/process-now', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ forceManualOverride: true })
+                    });
+                  } catch {}
+                }}
+                className="rounded-xl border border-rose-400 bg-gradient-to-r from-rose-600/85 to-amber-600/85 px-2.5 py-1.5 text-[11px] font-black text-white hover:brightness-110"
+              >
+                ⚡ Ultra Instinct Trigger
+              </button>
+            </div>
+          </div>
+
+          {omniTopPage === 'digiwonka' && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-cyan-500/20 pt-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 mr-1">
+                🤖 DIGIWONKA:
+              </span>
+              {[
+                { id: 'skills_system', label: '💠 Skills & 24/7 Schedule' },
+                { id: 'room_map', label: '🕹️ 16-Bit Map, NPCs & Room' },
+                { id: 'sequencer_events', label: '🔁 ×Qty Sequencer & Event Pacer' },
+                { id: 'impact_hud', label: '📡 City & Agent Impact HUD' },
+                { id: 'omnimd_vault', label: '📄 OMNImd Brain, Keys & Phygital NFC' }
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => {
+                    setDigiSubSection(sub.id);
+                    if (sub.id === 'omnimd_vault' && typeof setActiveTab === 'function') setActiveTab('nfc');
+                  }}
+                  className={
+                    'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ' +
+                    (digiSubSection === sub.id
+                      ? 'border-cyan-300 bg-cyan-500/30 text-white'
+                      : 'border-zinc-800 bg-black/50 text-zinc-400 hover:border-cyan-500/40 hover:text-cyan-100')
+                  }
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {omniTopPage === 'trade_hall' && typeof activeTab !== 'undefined' && typeof setActiveTab === 'function' && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-amber-500/20 pt-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 mr-1">
+                💎 LIVE TRADE HALL:
+              </span>
+              {[
+                { id: 'liquidator', label: '⚖️ 5-Slot Surplus Liquidator & Matrix' },
+                { id: 'arbitrage', label: '📈 Live Trade Hall & Arbitrage Scanner' }
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={
+                    'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ' +
+                    (activeTab === t.id
+                      ? 'border-amber-300 bg-amber-500/30 text-white'
+                      : 'border-zinc-800 bg-black/50 text-zinc-400 hover:border-amber-500/40 hover:text-amber-100')
+                  }
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {omniTopPage === 'daily_review' && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
+          <OmniDailyGrowthReview user={typeof user !== 'undefined' ? user : null} />
+        </div>
+      )}
+
+      {omniTopPage === 'agent_comms' && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 pt-5 space-y-5">
+          <OmniAgentMultiTurnComms user={typeof user !== 'undefined' ? user : null} />
+        </div>
+      )}
+
       {/* Top Cyberpunk Header */}
       <header className="sticky top-0 z-30 border-b border-cyan-500/25 bg-[#070b14]/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
@@ -872,15 +1038,15 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         onJumpToWorkspace={(tabId) => setOmniWorkspaceTab(tabId)}
       />
       <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
-      <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
+      {omniTopPage === 'casino' && <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />}
         {/* DEDICATED SINGLE-FEATURE WORKSPACE BAR — ONLY THE SELECTED DOMAIN IS VISIBLE */}
-      <nav className="my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">
+      <nav className="omni-legacy-workspace-nav hidden my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: 'skills_system', label: '💠 1. Solo System Skills & XP' },
             { id: 'room_map', label: '🕹️ 2. 16-Bit Map, NPCs & Room' },
             { id: 'sequencer_pacer', label: '🔁 3. ×Qty Sequencer & Pacer' },
-            { id: 'tempest_desk', label: '⚡ 4. Tempest 90% Dispatch' },
+            { id: 'tempest_desk', label: '⚡ Autonomous Ultra Instinct Temp Fed Fulfillment' },
             { id: 'comms_loyalty', label: '🏛️ 5. Tandem Comms & Loyalty' },
             { id: 'impact_hud', label: '📡 6. City & Agent Impact HUD' },
             { id: 'trade_vault', label: '💎 7. Trade Hall, Bag & .MD Vault' }
@@ -956,7 +1122,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
       )}
         {omniWorkspaceTab === 'comms_loyalty' && <AgentCommsSeoDesk authUser={authUser} />}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
+      <main className="omni-trade-only-block flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
         {/* TAB 1: TRADE HALL SURPLUS LIQUIDATOR */}
         {activeTab === 'liquidator' && (
           <div className="space-y-6">
