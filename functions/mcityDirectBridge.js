@@ -3118,13 +3118,38 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
   const rawFishHeld = bagMapEarly.get('fish') || 0;
   // If we have < 6 river_eel in bag while training Cooking, stay at canal_eddy catching fish + river_eel (and cooking cook_fish right on the spot!)
   // until we hold >= 6 river_eel — THEN walk across to Central Workshops (10,37) to batch-craft 6+ refine_river_eel_stock in one trip!
-  if (targetSkillId === 'cooking' && rawEelsHeld < 6 && rawFishHeld === 0) {
-    const fishNow = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
-    if (fishNow) {
-      return {
-        ...fishNow,
-        label: 'Batch-Catch Cooking Supply (' + rawEelsHeld + '/6 river_eel banked) -> ' + fishNow.label
-      };
+  // [FUSED COMPLETION ATLAS COMBO PLANNER]
+  // Never waste XP ticks fishing river_eel/fish when Farming + Cooking (without Fishing) are paired!
+  const activeComboSkills = Array.isArray(snapshot?.__activeScheduleSkills) && snapshot.__activeScheduleSkills.length > 0
+    ? snapshot.__activeScheduleSkills
+    : [targetSkillId];
+  const farmingInCombo = activeComboSkills.includes('farming');
+  const fishingInCombo = activeComboSkills.includes('fishing');
+  const farmedTomatoesHeld = (bagMapEarly.get('rooftop_tomato') || 0) + (bagMapEarly.get('tomato') || 0);
+  const farmedMushroomsHeld = (bagMapEarly.get('mushroom') || 0) + (bagMapEarly.get('wild_mushroom') || 0) + (bagMapEarly.get('glow_mushroom') || 0);
+  const totalFarmedCookablesHeld = farmedTomatoesHeld + farmedMushroomsHeld + (bagMapEarly.get('grain') || 0) + (bagMapEarly.get('wheat') || 0) + (bagMapEarly.get('potato') || 0) + (bagMapEarly.get('carrot') || 0);
+
+  if (targetSkillId === 'cooking') {
+    if (farmingInCombo && !fishingInCombo) {
+      // Fused Farm-to-Stove: only harvest Farming cookables if we have no craftable farmed inputs AND no raw fish/eel left!
+      // Note: rooftop_tomato_soup requires rooftop_tomato (harvested via Farming), whereas mushroom x902 may still need rooftop_tomato/grain!
+      if (farmedTomatoesHeld < 4 && rawEelsHeld < 1 && rawFishHeld === 0 && totalFarmedCookablesHeld === 0) {
+        const farmNow = pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
+        if (farmNow) {
+          return {
+            ...farmNow,
+            label: '🧬 Fused Farm-to-Stove Supply (harvesting farmed cookables; skipping unselected Fishing) -> ' + farmNow.label
+          };
+        }
+      }
+    } else if (rawEelsHeld < 6 && rawFishHeld === 0 && farmedTomatoesHeld < 4) {
+      const fishNow = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
+      if (fishNow) {
+        return {
+          ...fishNow,
+          label: 'Batch-Catch Cooking Supply (' + rawEelsHeld + '/6 river_eel banked) -> ' + fishNow.label
+        };
+      }
     }
   }
 
@@ -3142,7 +3167,20 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
   if (targetSkillId === 'cooking') {
     const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
     const rawFishCount = (bagMap.get('fish') || 0) + (bagMap.get('river_eel') || 0);
+    const rawTomatoCount = (bagMap.get('rooftop_tomato') || 0) + (bagMap.get('tomato') || 0);
     const rawMushroomCount = bagMap.get('mushroom') || 0;
+
+    // When Farming + Cooking are paired (without Fishing), ALWAYS supply missing stove ingredients via FARMING crops
+    // (preferring rooftop_tomato / edible crop nodes when mushroom is already abundant!) — ZERO Fishing detours!
+    if (farmingInCombo && !fishingInCombo) {
+      const farmAct = pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
+      if (farmAct) {
+        return {
+          ...farmAct,
+          label: '🧬 Fused Farm-to-Stove Lv.' + liveSkillLvl + ' Supply (Tomatoes: ' + rawTomatoCount + ', Mushrooms: ' + rawMushroomCount + ') -> ' + farmAct.label
+        };
+      }
+    }
 
     if (rawFishCount < 10) {
       const fishAct = pickPinnedOutdoorGatherNode(snapshot, 'fishing', snapshot?.agent?.id);
@@ -3153,7 +3191,7 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
         };
       }
     }
-    if (rawMushroomCount < 10) {
+    if (rawMushroomCount < 10 || rawTomatoCount < 10) {
       const farmAct = pickPinnedOutdoorGatherNode(snapshot, 'farming', snapshot?.agent?.id);
       if (farmAct) {
         return {
@@ -4195,8 +4233,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     brain.skillSchedule.stages.length > 0
   ) {
     const rawMode = String(brain.skillSchedule.mode || (brain.skillSchedule.stages.length > 1 ? 'concurrent' : 'sequential')).toLowerCase();
-    const scheduleMode = rawMode === 'sequential' ? 'sequential' : 'concurrent';
+    const scheduleMode = brain.skillSchedule.stages.length > 1 ? 'concurrent' : (rawMode === 'sequential' ? 'sequential' : 'concurrent');
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
+    if (snapshot && typeof snapshot === 'object') {
+      snapshot.__activeScheduleSkills = stages
+        .filter((s) => s.status !== 'completed' && (liveSkillLevelMap.get(String(s.skillId || '').toLowerCase()) ?? Number(s.currentLevel || 1)) < Number(s.targetLevel || 99))
+        .map((s) => String(s.skillId || '').toLowerCase())
+        .filter(Boolean);
+    }
     let curIdx = Math.max(0, Number(brain.skillSchedule.currentStageIndex || 0));
     if (curIdx >= stages.length) curIdx = 0;
     let needsPersist = brain.skillSchedule.mode !== scheduleMode;
@@ -4238,7 +4282,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
           : (currentCandidate.startLevel !== undefined ? currentCandidate.startLevel : currentLiveLvl)
       );
       let stepGoal = Number(currentCandidate.stepGoalLevel || 0);
-      if (!stepGoal || stepGoal <= anchorStart) {
+      if (!stepGoal || stepGoal <= anchorStart || stepGoal > currentFinalTarget || anchorStart > currentLiveLvl) {
         currentCandidate.sliceStartLevel = anchorStart;
         stepGoal = Math.min(currentFinalTarget, anchorStart + 1);
         currentCandidate.stepGoalLevel = stepGoal;
