@@ -2101,7 +2101,7 @@ export default function MidnightGeminiConsole({
         );
       } catch {}
     }
-  }, [snapshot?.skills, snapshot?.inventory]);
+  }, [Array.isArray(snapshot?.skills) ? snapshot.skills.map((s) => (s?.id || s?.skillId) + ":" + Math.floor(Number(s?.level || 1))).join(",") : "", skillSchedule?.enabled, skillSchedule?.currentStageIndex]); // liveIntegerLevelsSignature
 
     // OMNI_LEVELING_WELCOME_MIGRATION: upgrade cached 19-skill welcome message in localStorage/session state
   useEffect(() => {

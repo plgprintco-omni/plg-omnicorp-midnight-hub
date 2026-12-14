@@ -1,3 +1,4 @@
+import { GoogleAuthProvider as _FixedGoogleProvider, signInWithPopup as _fixedSignInWithPopup } from 'firebase/auth';
 import { initializeApp } from 'firebase/app';
 import {
   getFirestore,
@@ -33,7 +34,7 @@ const resolvedAuthDomain =
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: resolvedAuthDomain,
+  authDomain: 'mc-omnihub.firebaseapp.com',
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
@@ -75,7 +76,12 @@ async function clearLegacySwBeforeRedirect() {
   }
 }
 
-export async function startOmniGoogleSignIn(authInst = auth, providerInst = googleProvider) {
+export async function startOmniGoogleSignIn() {
+  // OMNI_FIXED_FIREBASEAPP_POPUP_SIGNIN
+  const _p = new GoogleAuthProvider();
+  _p.setCustomParameters({ prompt: 'select_account' });
+  return _fixedSignInWithPopup(auth, _p);
+
   const targetAuth = authInst || auth;
   const targetProvider = providerInst || googleProvider;
   if (!targetAuth || !targetProvider) {
@@ -250,4 +256,10 @@ if (typeof window !== 'undefined' && !window.__OMNI_MCITY_AUTH_FETCH_INSTALLED__
   };
 }
 
-export const signInWithGoogle = startOmniGoogleSignIn;
+
+// OMNI_FIXED_FIREBASEAPP_POPUP_SIGNIN
+export async function signInWithGoogle() {
+  const _p = new GoogleAuthProvider();
+  _p.setCustomParameters({ prompt: 'select_account' });
+  return _fixedSignInWithPopup(auth, _p);
+}

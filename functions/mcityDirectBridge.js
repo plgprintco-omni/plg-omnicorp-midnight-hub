@@ -3070,6 +3070,17 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
   if (matchingCraftable.length > 0) {
     const best = matchingCraftable[0];
     const batches = Math.max(1, Math.min(10, Number(best.craftableBatches || 5)));
+        // OMNI_EXACT_LEVELUP_BATCH_CAP: cap craft batch size so multi-skill rotation switches the EXACT moment the integer level ticks up (0% overshoot!)
+    const liveSkillObjForCap = (Array.isArray(snapshot?.skills) ? snapshot.skills : []).find((s) => String(s?.id || s?.skillId || "").toLowerCase() === targetSkillId);
+    const xpRemToLevelUp = Number(liveSkillObjForCap?.xpRemaining || 0);
+    if (xpRemToLevelUp > 0 && batches > 1) {
+      // Conservative per-craft XP estimate (~450 XP for Lv.6-15 refined recipes, ~180 XP for Lv.1-5)
+      const estXpPerBatch = Number(best?.xp || best?.xpGain || (Number(best?.requiredLevel || 1) >= 6 ? 450 : 180));
+      const maxBatchesToExactLevel = Math.max(1, Math.ceil(xpRemToLevelUp / Math.max(25, estXpPerBatch)));
+      if (batches > maxBatchesToExactLevel) {
+        batches = maxBatchesToExactLevel;
+      }
+    }
     return {
       kind: 'craft',
       recipeId: String(best.recipeId || best.id),
@@ -4313,7 +4324,8 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         needsPersist = true;
       }
 
-      if (currentCandidate.status === 'completed' || currentLiveLvl >= stepGoal) {
+      // OMNI_INSTANT_INTEGER_LEVEL_TRIGGER: fire the exact instant integer level increments by +1 (0.0% of new level — zero prior-percentage carryover!)
+      if (currentCandidate.status === 'completed' || Math.floor(currentLiveLvl) > Math.floor(anchorStart) || Math.floor(currentLiveLvl) >= Math.floor(stepGoal)) {
         const finishedFinal = currentLiveLvl >= currentFinalTarget;
         if (finishedFinal) {
           currentCandidate.status = 'completed';

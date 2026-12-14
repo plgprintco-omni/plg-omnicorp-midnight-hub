@@ -388,7 +388,8 @@ export function evaluateAndAdvanceSkillSchedule(schedule, snapshot) {
     );
     const isCompleted = liveLvl >= finalTarget;
 
-    let stepTarget = Number(st?.stepTargetLevel || 0);
+    const entryInt = Math.floor(Number(st?.entryLevel ?? st?.sliceStartLevel ?? st?.startLevel ?? liveLvl));
+    let stepTarget = Math.floor(Number(st?.stepTargetLevel ?? st?.stepGoalLevel ?? 0));
     if (idx === currentIdx) {
       if (!stepTarget || stepTarget > finalTarget || stepTarget <= Number(st?.lastRotatedAtLevel || 0)) {
         stepTarget = totalStages > 1 ? Math.min(finalTarget, liveLvl + 1) : finalTarget;
@@ -442,7 +443,9 @@ export function evaluateAndAdvanceSkillSchedule(schedule, snapshot) {
   const activeLiveLvl = activeStage.currentLiveLevel;
 
   const hitFinalGoal = activeLiveLvl >= activeStage.finalTargetLevel;
-  const hitRoundRobinStep = totalStages > 1 && activeLiveLvl >= activeStage.stepTargetLevel;
+  // OMNI_STRICT_INTEGER_ENTRY_TRIGGER: switch the exact instant integer level rises above entryLevel (0.0% of new level — never wait for prior completion %!)
+  const activeEntryInt = Math.floor(Number(activeStage?.entryLevel ?? activeStage?.sliceStartLevel ?? (activeStage.stepTargetLevel - 1)));
+  const hitRoundRobinStep = totalStages > 1 && (Math.floor(activeLiveLvl) > activeEntryInt || Math.floor(activeLiveLvl) >= Math.floor(activeStage.stepTargetLevel));
 
   let rotated = false;
   let rotationReason = '';
