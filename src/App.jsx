@@ -120,6 +120,15 @@ export default function App() {
   const [incomingNfcTapBanner, setIncomingNfcTapBanner] = React.useState(null);
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
+    const onOpenProg = () => {
+      setOmniTopPage('digiwonka');
+      setDigiSubSection('omnimd_vault');
+    };
+    window.addEventListener('omni:open-nfc-programmer', onOpenProg);
+    return () => window.removeEventListener('omni:open-nfc-programmer', onOpenProg);
+  }, []);
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const isTaskTrigger = params.get('nfc_trigger') === '1' || params.get('nfc_executed') === '1';
     if (!isTaskTrigger) return;

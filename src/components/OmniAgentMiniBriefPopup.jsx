@@ -417,7 +417,7 @@ export default function OmniAgentMiniBriefPopup({
                     }}
                     className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
                   >
-                    💠 Solo System Skills
+                    💠 OMNI Leveling
                   </button>
                   <button
                     type="button"
@@ -445,9 +445,10 @@ export default function OmniAgentMiniBriefPopup({
       </div>
     </div>
   );
-{/* OMNISCAN_NFC_CLOUD_MODULE */}
+            {/* OMNISCAN_NFC_CLOUD_MODULE */}
             <OmniNfcAccountTelemetryPanel
               mode="omniscan"
               defaultAgent="DigiWonka"
+              onOpenTagProgrammer={() => { if (typeof window !== 'undefined') { window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer')); } }}
             />
             }
