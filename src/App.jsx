@@ -1,3 +1,4 @@
+import OmniWebNfcHardwareBridge from './components/OmniWebNfcHardwareBridge.jsx';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 import OmniSuperAdminPage from './components/OmniSuperAdminPage';
 import OmniSaasAuthAndKeyModal from './components/OmniSaasAuthAndKeyModal';

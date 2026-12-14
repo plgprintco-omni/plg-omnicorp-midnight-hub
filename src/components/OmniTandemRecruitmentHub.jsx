@@ -1,3 +1,4 @@
+import OmniWebNfcHardwareBridge from './OmniWebNfcHardwareBridge.jsx';
 import React, { useState, useEffect, useCallback } from 'react';
 
 export default function OmniTandemRecruitmentHub({ user }) {

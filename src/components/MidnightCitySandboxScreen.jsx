@@ -473,7 +473,7 @@ export default function MidnightCitySandboxScreen({
           setMinimized(false);
           setWindowMode('popup');
         }}
-        className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full border-2 border-cyan-400/80 bg-[#050b14]/95 px-4 py-2.5 font-mono text-xs font-extrabold text-cyan-200 shadow-[0_0_28px_rgba(34,211,238,0.32)] backdrop-blur-md hover:border-emerald-300 hover:text-white transition"
+        className="fixed bottom-16 left-3 sm:left-4 z-50 flex items-center gap-2 rounded-full border-2 border-cyan-400/80 bg-[#050b14]/95 px-4 py-2.5 font-mono text-xs font-extrabold text-cyan-200 shadow-[0_0_28px_rgba(34,211,238,0.32)] backdrop-blur-md hover:border-emerald-300 hover:text-white transition"
       >
         <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 animate-pulse" />
         <span>🖥️ CITY SCREEN</span>
