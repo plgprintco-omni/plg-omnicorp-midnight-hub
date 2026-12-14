@@ -13,7 +13,6 @@ import {
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInAnonymously,
@@ -23,9 +22,16 @@ import {
 
 export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 
+// Use 100% first-party same-origin authDomain on Firebase Hosting (.web.app / .firebaseapp.com)
+// so Chrome never blocks cross-site cookies or COOP window.closed!
+const resolvedAuthDomain =
+  typeof window !== 'undefined' && /\.(web\.app|firebaseapp\.com)$/i.test(window.location.hostname)
+    ? window.location.hostname
+    : (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '');
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  authDomain: resolvedAuthDomain,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
@@ -57,25 +63,30 @@ if (isFirebaseConfigured) {
   }
 }
 
-export async function popupOrRedirectSignIn(authInst = auth, providerInst = googleProvider) {
+// Clear any old cached PWA Service Worker that might still intercept /__/auth/handler
+async function ensureCleanServiceWorkerForAuth() {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const reg of regs) {
+        await reg.unregister();
+      }
+    } catch {}
+  }
+}
+
+export async function startSameOriginGoogleSignIn(authInst = auth, providerInst = googleProvider) {
   const targetAuth = authInst || auth;
   const targetProvider = providerInst || googleProvider;
   if (!targetAuth || !targetProvider) {
     throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
   }
-  try {
-    return await signInWithPopup(targetAuth, targetProvider);
-  } catch (err) {
-    if (
-      err?.code === 'auth/popup-blocked' ||
-      err?.code === 'auth/cancelled-popup-request'
-    ) {
-      await signInWithRedirect(targetAuth, targetProvider);
-      return null;
-    }
-    throw err;
-  }
+  await ensureCleanServiceWorkerForAuth();
+  await signInWithRedirect(targetAuth, targetProvider);
+  return null;
 }
+
+export const popupOrRedirectSignIn = startSameOriginGoogleSignIn;
 
 export function isVerifiedGoogleOperator(user) {
   if (!user || user.isAnonymous) return false;
@@ -118,18 +129,13 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
     const anonCred = await signInAnonymously(auth);
     return anonCred.user.getIdToken();
   }
-  const googleCred = await popupOrRedirectSignIn(auth, googleProvider);
-  return googleCred?.user ? googleCred.user.getIdToken() : '';
+  await startSameOriginGoogleSignIn(auth, googleProvider);
+  return '';
 }
 
 export async function signInOmniOperator() {
-  const result = await popupOrRedirectSignIn(auth, googleProvider);
-  if (!result?.user) return null;
-  if (!isVerifiedGoogleOperator(result.user)) {
-    await signOut(auth);
-    throw new Error('Sign-in requires a verified Google account.');
-  }
-  return result.user;
+  await startSameOriginGoogleSignIn(auth, googleProvider);
+  return null;
 }
 
 export const signInOmniAdmin = signInOmniOperator;

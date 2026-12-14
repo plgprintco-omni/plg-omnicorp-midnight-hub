@@ -51,8 +51,7 @@ import {
   computeNetAfterFee
 } from './data/omniData';
 import { generateRecruitMarkdownBundle } from './utils/markdownBuilder';
-import {
-  logRecruitToFirestore,
+import { logRecruitToFirestore,
   isFirebaseConfigured,
   OMNI_ADMIN_EMAIL,
   isAuthorizedOmniAdmin,
@@ -60,8 +59,7 @@ import {
   signInOmniAdmin,
   signOutOmniAdmin,
   subscribeToRecruitRoster,
-  deleteRecruitFromFirestore
-} from './firebase';
+  deleteRecruitFromFirestore, signInOmniOperator } from './firebase';
 import {
   enhanceRecruitPackageWithGemini,
   GEMINI_MODEL_NAME,
@@ -211,12 +209,9 @@ export default function App() {
 
   const handleOmniGoogleSignIn = async () => {
     try {
-      const authInst = getAuth();
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(authInst, provider).catch(async (e) => { if (e?.code === "auth/popup-blocked") { await signInWithRedirect(authInst, provider); return null; } throw e; });
+      await signInOmniOperator();
     } catch (e) {
-      alert('Google Sign-In note: ' + e.message + ' (Ensure Google provider is enabled in Firebase Console -> Authentication -> Sign-in method)');
+      alert('Google Sign-In error: ' + (e?.message || e));
     }
   };
 
