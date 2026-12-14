@@ -1191,24 +1191,9 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         onToggleOpen={() => setShowMiniBrief((v) => !v)}
         onJumpToWorkspace={(tabId) => setOmniWorkspaceTab(tabId)}
       />
-      {(omniTopPage === 'digiwonka' && digiSubSection === 'bag_vault') ? (
-        <MidnightGeminiConsole user={authUser} onNavigateTab={setActiveTab} />
-      ) : (
-        <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-300 font-mono">
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-            <span className="font-bold text-emerald-300">🎒 OPERATIVE BAG &amp; VAULT</span>
-            <span className="text-slate-400 hidden sm:inline">— Docked in its own tab so switching views stays fast and uncluttered.</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => { setOmniTopPage('digiwonka'); setDigiSubSection('bag_vault'); }}
-            className="rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-          >
-            🎒 Open Bag &amp; Vault ▸
-          </button>
-        </div>
-      )}
+      <MidnightGeminiConsole
+        showFullBagWall={omniTopPage === 'digiwonka' && digiSubSection === 'bag_vault'}
+        onOpenFullBag={() => { setOmniTopPage('digiwonka'); setDigiSubSection('bag_vault'); }} user={authUser} onNavigateTab={setActiveTab} />
       {omniTopPage === 'casino' && <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />}
         {/* DEDICATED SINGLE-FEATURE WORKSPACE BAR — ONLY THE SELECTED DOMAIN IS VISIBLE */}
       <nav className="omni-legacy-workspace-nav hidden my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">

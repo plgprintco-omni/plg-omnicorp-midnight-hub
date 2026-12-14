@@ -229,7 +229,9 @@ function formatFilterSafeDiscordRoster(rankings = [], agentName = 'DigiWonka') {
   return stripDots(out.join('\n')).slice(0, 1880);
 }
 
-export default function MidnightGeminiConsole({ user, onNavigateTab }) {
+export default function MidnightGeminiConsole({
+  showFullBagWall = false,
+  onOpenFullBag, user, onNavigateTab }) {
   const [snapshot, setSnapshot] = useState(null);
   const [loadingState, setLoadingState] = useState(true);
   const [leaseBusy, setLeaseBusy] = useState(false);
@@ -246,7 +248,8 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
   // FLOATING IN-GAME AGENT POPUP STATE
   const [isFloatingPopup, setIsFloatingPopup] = useState(true);
   const [isPopupMinimized, setIsPopupMinimized] = useState(false);
-  const [popupTab, setPopupTab] = useState('details'); // 'chat' | 'details' | 'mds'
+  const [popupTab, setPopupTab] = useState('details');
+  const [dockBagQuery, setDockBagQuery] = useState(''); // 'chat' | 'details' | 'mds'
   const [unreadCount, setUnreadCount] = useState(0);
   const [popupOffset, setPopupOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
@@ -2124,12 +2127,89 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
         >
           📄 .MDs ({soulCharLen < 2000 ? '<2k' : '4'})
         </button>
+            <button
+          type="button"
+          onClick={() => setPopupTab('dock_bag')}
+          className={`py-2 border-b-2 transition ${
+            popupTab === 'dock_bag'
+              ? 'border-fuchsia-400 bg-fuchsia-500/15 text-fuchsia-200'
+              : 'border-transparent text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+              🎒 Bag ({(Array.isArray(inventory) ? inventory : []).length})
+            </button>
       </div>
 
       {/* ===================================================================== */}
       {/* POPUP TAB 1: IN-GAME AGENT CHAT & ACTIVE SCHEDULE MONITOR             */}
       {/* ===================================================================== */}
-      {popupTab === 'chat' && (
+      {popupTab === 'dock_bag' && (
+          <div className="space-y-2 p-2.5 font-mono text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-2.5 py-1.5">
+              <div>
+                <span className="font-black text-emerald-300">🎒 POCKET BAG</span>
+                <span className="ml-2 text-[11px] text-slate-300">
+                  {(Array.isArray(inventory) ? inventory : []).length} stacks • {(Array.isArray(inventory) ? inventory : []).reduce((s, it) => s + Number(it?.quantity ?? it?.qty ?? 0), 0).toLocaleString()} units
+                </span>
+              </div>
+              {typeof onOpenFullBag === 'function' && (
+                <button
+                  type="button"
+                  onClick={onOpenFullBag}
+                  className="rounded-md border border-emerald-400/60 bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-bold text-emerald-200 hover:bg-emerald-500/35 cursor-pointer"
+                >
+                  Full Vault ↗
+                </button>
+              )}
+            </div>
+            <input
+              type="text"
+              value={dockBagQuery}
+              onChange={(e) => setDockBagQuery(e.target.value)}
+              placeholder="Search pocket bag (fish, eel, mushroom, packet)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950/90 px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+            />
+            <div className="max-h-[280px] space-y-1 overflow-y-auto pr-1">
+              {(Array.isArray(inventory) ? inventory : [])
+                .filter((it) => {
+                  if (!dockBagQuery.trim()) return true;
+                  const q = dockBagQuery.trim().toLowerCase();
+                  const idStr = String(it?.itemId ?? it?.id ?? '').toLowerCase();
+                  const nmStr = String(it?.name ?? it?.label ?? idStr).toLowerCase();
+                  return idStr.includes(q) || nmStr.includes(q);
+                })
+                .slice()
+                .sort((a, b) => Number(b?.totalValue ?? b?.quantity ?? 0) - Number(a?.totalValue ?? a?.quantity ?? 0))
+                .map((it, idx) => {
+                  const rawId = String(it?.itemId ?? it?.id ?? ('item_' + idx));
+                  const prettyName = it?.name ?? rawId.split('_').map((w) => w ? (w[0].toUpperCase() + w.slice(1)) : '').join(' ');
+                  const qtyNum = Number(it?.quantity ?? it?.qty ?? 0);
+                  const unitVal = Number(it?.unitValue ?? it?.price ?? it?.value ?? 0);
+                  const totalVal = Number(it?.totalValue ?? (unitVal ? unitVal * qtyNum : 0));
+                  return (
+                    <div
+                      key={rawId + '_' + idx}
+                      onClick={() => { if (typeof onOpenFullBag === 'function') onOpenFullBag(); }}
+                      title="Click to inspect / trade / craft in full Bag & Vault"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 hover:border-emerald-500/50 hover:bg-slate-900 cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-bold text-slate-100 text-[11.5px]">{prettyName}</div>
+                        <div className="truncate text-[10px] text-slate-500">{rawId}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-black text-emerald-300 text-[11.5px]">×{qtyNum.toLocaleString()}</div>
+                        {totalVal > 0 && (
+                          <div className="text-[10px] text-amber-300/90">{totalVal.toLocaleString()}c</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+        {popupTab === 'chat' && (
         <>
           {renderVisualProofStrip()}
           <div className="border-b border-zinc-800/90 bg-[#080d17] px-3 py-2 space-y-1">
@@ -2862,6 +2942,7 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
           </div>
         )}
 
+        {showFullBagWall ? (
         <div className="grid grid-cols-1 lg:grid-cols-12">
           {!isFloatingPopup && (
             <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-zinc-800/90">
@@ -3757,6 +3838,20 @@ export default function MidnightGeminiConsole({ user, onNavigateTab }) {
             )}
           </div>
         </div>
+      ) : (
+        <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-slate-950/85 px-3.5 py-2 text-xs text-slate-300 font-mono">
+          <div className="flex items-center gap-2">
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+            <span className="font-bold text-emerald-300">🎒 OPERATIVE BAG &amp; VAULT</span>
+            <span className="text-slate-400 hidden sm:inline">— Use the floating bottom-right Agent Dock (🎒 Bag) anytime, or open Full Bag &amp; Vault.</span>
+          </div>
+          {typeof onOpenFullBag === "function" && (
+            <button type="button" onClick={onOpenFullBag} className="rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer">
+              🎒 Open Bag &amp; Vault ▸
+            </button>
+          )}
+        </div>
+      )}
       </section>
 
       {/* FLOATING FOLLOW-ME IN-GAME AGENT WINDOW */}
