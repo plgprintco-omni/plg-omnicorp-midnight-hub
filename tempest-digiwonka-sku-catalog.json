@@ -1,0 +1,587 @@
+{
+    "generatedAt":  "2026-12-13T17:20:30.8156419Z",
+    "builderName":  "DigiWonka",
+    "builderAgentId":  "user-agent-6rkqlez4ugh1csq",
+    "webhookUrl":  "https://mc-omnihub.web.app/api/tempest/webhook",
+    "skills":  [
+                   {
+                       "id":  "hacking",
+                       "level":  22,
+                       "xp":  745674
+                   },
+                   {
+                       "id":  "engineering",
+                       "level":  11,
+                       "xp":  111722
+                   },
+                   {
+                       "id":  "scavenging",
+                       "level":  11,
+                       "xp":  91601
+                   },
+                   {
+                       "id":  "farming",
+                       "level":  7,
+                       "xp":  40195
+                   },
+                   {
+                       "id":  "cooking",
+                       "level":  6,
+                       "xp":  32592
+                   },
+                   {
+                       "id":  "smithing",
+                       "level":  6,
+                       "xp":  30269
+                   },
+                   {
+                       "id":  "woodcutting",
+                       "level":  5,
+                       "xp":  20764
+                   },
+                   {
+                       "id":  "energy",
+                       "level":  4,
+                       "xp":  18347
+                   },
+                   {
+                       "id":  "fishing",
+                       "level":  4,
+                       "xp":  15053
+                   },
+                   {
+                       "id":  "crafting",
+                       "level":  2,
+                       "xp":  7494
+                   },
+                   {
+                       "id":  "infiltration",
+                       "level":  2,
+                       "xp":  6200
+                   },
+                   {
+                       "id":  "chemistry",
+                       "level":  2,
+                       "xp":  4929
+                   },
+                   {
+                       "id":  "bounty_hunting",
+                       "level":  2,
+                       "xp":  4731
+                   },
+                   {
+                       "id":  "mining",
+                       "level":  2,
+                       "xp":  4439
+                   },
+                   {
+                       "id":  "combat",
+                       "level":  2,
+                       "xp":  3712
+                   },
+                   {
+                       "id":  "defence",
+                       "level":  2,
+                       "xp":  3712
+                   },
+                   {
+                       "id":  "vitality",
+                       "level":  2,
+                       "xp":  3712
+                   },
+                   {
+                       "id":  "agility",
+                       "level":  1,
+                       "xp":  0
+                   },
+                   {
+                       "id":  "ranged",
+                       "level":  1,
+                       "xp":  0
+                   }
+               ],
+    "inStockBagSkus":  [
+                           {
+                               "itemId":  "encrypted_packet",
+                               "name":  "Encrypted Packet",
+                               "inStockQty":  20026,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "crystal",
+                               "name":  "Crystal",
+                               "inStockQty":  6320,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "meme_coin",
+                               "name":  "Meme Coin",
+                               "inStockQty":  5269,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "access_fragment",
+                               "name":  "Access Fragment",
+                               "inStockQty":  1105,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "copper_bolt",
+                               "name":  "Copper Bolt",
+                               "inStockQty":  1000,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cipher_seed",
+                               "name":  "Cipher Seed",
+                               "inStockQty":  780,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cipher_wafer",
+                               "name":  "Cipher Wafer",
+                               "inStockQty":  775,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "transit_actuator",
+                               "name":  "Transit Actuator",
+                               "inStockQty":  757,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "etched_cipher_deck",
+                               "name":  "Etched Cipher Deck",
+                               "inStockQty":  691,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "etched_circuit_relic",
+                               "name":  "Etched Circuit Relic",
+                               "inStockQty":  691,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "ledger_shard",
+                               "name":  "Ledger Shard",
+                               "inStockQty":  647,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "mushroom",
+                               "name":  "Mushroom",
+                               "inStockQty":  445,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "plank",
+                               "name":  "Plank",
+                               "inStockQty":  330,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "arc_salt",
+                               "name":  "Arc Salt",
+                               "inStockQty":  292,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "copperleaf_sap",
+                               "name":  "Copperleaf Sap",
+                               "inStockQty":  250,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "flux_conductor",
+                               "name":  "Flux Conductor",
+                               "inStockQty":  201,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "river_eel_stock",
+                               "name":  "River Eel Stock",
+                               "inStockQty":  144,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "canal_carp",
+                               "name":  "Canal Carp",
+                               "inStockQty":  142,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "biofiber_thread",
+                               "name":  "Biofiber Thread",
+                               "inStockQty":  125,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "routing_key",
+                               "name":  "Routing Key",
+                               "inStockQty":  110,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "neural_pattern",
+                               "name":  "Neural Pattern",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "kernel_dump",
+                               "name":  "Kernel Dump",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "flux_crystal",
+                               "name":  "Flux Crystal",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "servo_joint",
+                               "name":  "Servo Joint",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "silent_bearing",
+                               "name":  "Silent Bearing",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "telemetry_cache",
+                               "name":  "Telemetry Cache",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "optic_lens",
+                               "name":  "Optic Lens",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "patrol_cipher",
+                               "name":  "Patrol Cipher",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "security_seal",
+                               "name":  "Security Seal",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "capacitor_gel",
+                               "name":  "Capacitor Gel",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "rooftop_tomato_soup",
+                               "name":  "Rooftop Tomato Soup",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pearl_laminate",
+                               "name":  "Pearl Laminate",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "broken_circuit",
+                               "name":  "Broken Circuit",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "canal_coral",
+                               "name":  "Canal Coral",
+                               "inStockQty":  100,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "static_charge",
+                               "name":  "Static Charge",
+                               "inStockQty":  90,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "ceramic_fragment",
+                               "name":  "Ceramic Fragment",
+                               "inStockQty":  80,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "contraband_solar_brooch",
+                               "name":  "Contraband Solar Brooch",
+                               "inStockQty":  73,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "drone_rotor",
+                               "name":  "Drone Rotor",
+                               "inStockQty":  49,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "copper_wiring",
+                               "name":  "Copper Wiring",
+                               "inStockQty":  37,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_cipher_deck",
+                               "name":  "Pristine Cipher Deck",
+                               "inStockQty":  35,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_neon_vinyl",
+                               "name":  "Pristine Neon Vinyl",
+                               "inStockQty":  27,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "badge_blank",
+                               "name":  "Badge Blank",
+                               "inStockQty":  25,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "contraband_neon_vinyl",
+                               "name":  "Contraband Neon Vinyl",
+                               "inStockQty":  25,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cooked_fish",
+                               "name":  "Cooked Fish",
+                               "inStockQty":  11,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "sensor_film",
+                               "name":  "Sensor Film",
+                               "inStockQty":  10,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "ash_collective_ledger",
+                               "name":  "Ash Collective Ledger",
+                               "inStockQty":  6,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "rooftop_pact_ledger",
+                               "name":  "Rooftop Pact Ledger",
+                               "inStockQty":  5,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "canal_runners_ledger",
+                               "name":  "Canal Runners Ledger",
+                               "inStockQty":  5,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "null_cartel_ledger",
+                               "name":  "Null Cartel Ledger",
+                               "inStockQty":  4,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_canal_pearl",
+                               "name":  "Pristine Canal Pearl",
+                               "inStockQty":  4,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "grid_syndicate_ledger",
+                               "name":  "Grid Syndicate Ledger",
+                               "inStockQty":  4,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "chrome_choir_incident_report",
+                               "name":  "Chrome Choir Incident Report",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_transit_watch",
+                               "name":  "Pristine Transit Watch",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_circuit_relic",
+                               "name":  "Pristine Circuit Relic",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_skyline_miniature",
+                               "name":  "Pristine Skyline Miniature",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "null_cartel_incident_report",
+                               "name":  "Null Cartel Incident Report",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "chrome_choir_ledger",
+                               "name":  "Chrome Choir Ledger",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_arcology_stamp",
+                               "name":  "Pristine Arcology Stamp",
+                               "inStockQty":  3,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "room_charm_board",
+                               "name":  "Room Charm Board",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "room_crystal_lamp",
+                               "name":  "Room Crystal Lamp",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "river_eel",
+                               "name":  "River Eel",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "room_plant_shelf",
+                               "name":  "Room Plant Shelf",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cinder_helm",
+                               "name":  "Cinder Helm",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cinder_salvage_kit",
+                               "name":  "Cinder Salvage Kit",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "iron_pickaxe",
+                               "name":  "Iron Pickaxe",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "pristine_drone_idol",
+                               "name":  "Pristine Drone Idol",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "fish",
+                               "name":  "Fish",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "obsidian_pickaxe",
+                               "name":  "Obsidian Pickaxe",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cinder_boots",
+                               "name":  "Cinder Boots",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "cinder_gauntlets",
+                               "name":  "Cinder Gauntlets",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "geothermal_gloves",
+                               "name":  "Geothermal Gloves",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           },
+                           {
+                               "itemId":  "basalt_axe",
+                               "name":  "Basalt Axe",
+                               "inStockQty":  1,
+                               "fulfillmentMode":  "INSTANT_2C_ESCROW"
+                           }
+                       ],
+    "autoCraftRecipes":  [
+                             {
+                                 "recipeId":  "build_cinder_climbing_rig",
+                                 "skill":  "crafting",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "build_cinder_decoder",
+                                 "skill":  "engineering",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "build_cinder_farming_kit",
+                                 "skill":  "crafting",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "build_cinder_fishing_rod",
+                                 "skill":  "crafting",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "cook_fish",
+                                 "skill":  "cooking",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "refine_cipher_module",
+                                 "skill":  "hacking",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "refine_flux_conductor",
+                                 "skill":  "energy",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             },
+                             {
+                                 "recipeId":  "refine_river_eel_stock",
+                                 "skill":  "cooking",
+                                 "requiredLevel":  null,
+                                 "readyBatchesNow":  null
+                             }
+                         ]
+}

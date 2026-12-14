@@ -20,3 +20,5 @@ account-session.json
 *firebase-adminsdk*.json
 .runtimeconfig.json
 omni-master-completion-atlas.json
+*.key
+*secret*.json

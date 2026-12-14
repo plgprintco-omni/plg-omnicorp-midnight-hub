@@ -1,6 +1,6 @@
 // ============================================================================
 // AUTO-GENERATED MIDNIGHT CITY ITEM, OBJECT & SKILL ASSET MANIFEST
-// Scraped At: 2026-12-13T02:04:12.699Z | Indexed Assets: 0 (0 cached locally)
+// Scraped At: 2026-12-13T10:22:01.784Z | Indexed Assets: 0 (0 cached locally)
 // ============================================================================
 
 export const MCITY_SCRAPED_ASSETS = {};
