@@ -10,14 +10,12 @@ import {
   onSnapshot,
   serverTimestamp
 } from 'firebase/firestore';
-import {
-  getAuth,
+import { getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signInAnonymously,
   signOut,
-  onAuthStateChanged
-} from 'firebase/auth';
+  onAuthStateChanged, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 
 export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 

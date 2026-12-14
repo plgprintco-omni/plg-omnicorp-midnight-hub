@@ -1,4 +1,5 @@
-import { resolveBuildingEntryStep, ALL_20_SKILLS_COMPLETION_MATRIX, resolveEventInterceptorStep, PARTNER_TEST_SKU_ALIASES } from './mcityCompletionAtlas.js';
+import { ALL_20_SKILLS_COMPLETION_MATRIX, PARTNER_TEST_SKU_ALIASES, resolveBuildingEntryStep, resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
+
 import { MCITY_COMMAND_BIBLE, lookupCommandAndRecipeBlueprint, formatCommandBlueprintForPrompt } from './mcityCommandAndRecipeBible.js';
 import { GoogleGenAI } from '@google/genai';
 import admin from 'firebase-admin';
@@ -4018,6 +4019,110 @@ export async function runTempestPreemptiveBurst(creds, maxBurstSteps = 4) {
   return lastResult || { active: false };
 }
 
+const SKILL_INGREDIENT_RESTOCK_PROFILES = {
+  cooking: {
+    gatherSkill: 'fishing',
+    preferredSourceId: 'canal_eddy',
+    district: 'central',
+    trackedItems: ['fish', 'river_eel'],
+    label: 'Raw Fish & River Eel (for Cooking)'
+  },
+  smithing: {
+    gatherSkill: 'mining',
+    preferredSourceId: 'copper_vein',
+    district: 'copper-bison-miners-cave',
+    trackedItems: ['copper_ore', 'iron_ore'],
+    label: 'Copper/Iron Ore (for Smithing)'
+  },
+  crafting: {
+    gatherSkill: 'woodcutting',
+    preferredSourceId: 'timber_stand',
+    district: 'cedar-bison-forest',
+    trackedItems: ['wood', 'timber', 'biofiber_thread'],
+    label: 'Crafting Precursors (100+ Batch)'
+  },
+  chemistry: {
+    gatherSkill: 'farming',
+    preferredSourceId: 'mycelium_nursery',
+    district: 'bison-valley',
+    trackedItems: ['mushroom', 'violet_herb'],
+    label: 'Botanical Reagents (for Chemistry)'
+  }
+};
+
+export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) {
+  const cleanSkill = String(targetSkillId || '').toLowerCase();
+  const minBatchTarget = Math.max(100, Math.min(2000, Math.round(Number(brain?.minIngredientRestockQty || 100))));
+  const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
+
+  const countItems = (itemIds = []) =>
+    itemIds.reduce((sum, id) => sum + Number(bagMap.get(id) || 0), 0);
+
+  const existingLock = brain?.ingredientRestockJob;
+  if (existingLock && existingLock.active && existingLock.forSkillId === cleanSkill) {
+    const heldNow = countItems(existingLock.trackedItems || []);
+    const reqTarget = Math.max(100, Number(existingLock.targetQty || minBatchTarget));
+    if (heldNow >= reqTarget) {
+      return { completedRestock: true, heldNow, reqTarget };
+    }
+    return {
+      needsRestock: true,
+      restockJob: { ...existingLock, currentQty: heldNow, targetQty: reqTarget }
+    };
+  }
+
+  const matchingCraftableRecipes = (snapshot?.recipes || []).filter(
+    (r) => String(r.skill || '').toLowerCase() === cleanSkill && Number(r.craftableBatches ?? 1) > 0
+  );
+
+  if (cleanSkill === 'cooking') {
+    const cookableRawHeld = countItems(['fish', 'river_eel']);
+    if (cookableRawHeld <= 0 && matchingCraftableRecipes.length === 0) {
+      const prof = SKILL_INGREDIENT_RESTOCK_PROFILES.cooking;
+      return {
+        needsRestock: true,
+        restockJob: {
+          active: true,
+          forSkillId: 'cooking',
+          gatherSkill: prof.gatherSkill,
+          preferredSourceId: prof.preferredSourceId,
+          district: prof.district,
+          trackedItems: prof.trackedItems,
+          label: prof.label,
+          currentQty: cookableRawHeld,
+          targetQty: minBatchTarget,
+          startedAt: new Date().toISOString()
+        }
+      };
+    }
+    return { needsRestock: false };
+  }
+
+  const prof = SKILL_INGREDIENT_RESTOCK_PROFILES[cleanSkill];
+  if (prof && matchingCraftableRecipes.length === 0) {
+    const heldNow = countItems(prof.trackedItems);
+    if (heldNow < 5) {
+      return {
+        needsRestock: true,
+        restockJob: {
+          active: true,
+          forSkillId: cleanSkill,
+          gatherSkill: prof.gatherSkill,
+          preferredSourceId: prof.preferredSourceId,
+          district: prof.district,
+          trackedItems: prof.trackedItems,
+          label: prof.label,
+          currentQty: heldNow,
+          targetQty: minBatchTarget,
+          startedAt: new Date().toISOString()
+        }
+      };
+    }
+  }
+
+  return { needsRestock: false };
+}
+
 export async function executeAutonomousHostedStep(creds, options = {}) {
   // TOP_OF_STEP_TEMPEST_HARD_OVERRIDE: Always preempt cooldowns & background schedules when a Tempest order is active!
   try {
@@ -4257,7 +4362,10 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     : String(directives.focusSkill || 'cooking').toLowerCase();
   // MIN_100_INGREDIENT_RESTOCK_GATE:
   // If active recipe skill is out of raw ingredients, lock onto gathering a MINIMUM of 100+ units before returning to craft/cook!
-  const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSkillId);
+
+
+    const beforeSnap = preSnap || (await fetchLiveAgentSnapshot(creds));
+const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSkillId);
   if (restockEval.completedRestock) {
     await saveHostedBrainState(creds.agentId, {
       ingredientRestockJob: null,

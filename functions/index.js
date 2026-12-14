@@ -857,9 +857,7 @@ export const omniApi = onRequest(
     try {
       const b = req.body && typeof req.body === "object" ? req.body : {};
       const creds = await resolveSafeFounderOrTenantCreds(req, b);
-      const activeSkill = String(
-        b.focusSkill || b.activeSkill || b.skillId || b.skill || b.activeStage?.skillId || b.activeStage?.skill || "cooking"
-      ).trim().toLowerCase();
+      const activeSkill = String(b.focusSkill || b.activeSkill || b.skillId || b.skill || b.activeStage?.skillId || b.activeStage?.skill || "").trim().toLowerCase();
       const result = await ensureArrivedAndWorking(creds, activeSkill, 14000);
       res.status(200).json({ ok: true, triggered: Boolean(result?.ignited || result?.stillTraveling), ...result });
     } catch (err) {
@@ -2213,7 +2211,7 @@ export const omniHostedAgentCron = onSchedule(
   },
   async () => {
     try {
-      const res = await runServerSideHostedCronTick(); /* CRON_POST_ARRIVAL_IGNITE */ try { const _c = await resolveMcityCredentials({ headers: {} }, {}); await ensureArrivedAndWorking(_c, res?.focusSkill || "cooking", 12000); } catch {}
+      const _cronCreds = await resolveSafeFounderOrTenantCreds({ headers: {} }, {}); const res = await ensureArrivedAndWorking(_cronCreds, "", 24000);
     try { if (res?.snapshot) await recordGrowthSnapshot(res.snapshot); await syncPermanentTempestVault(); } catch {}
       console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
     } catch (err) {

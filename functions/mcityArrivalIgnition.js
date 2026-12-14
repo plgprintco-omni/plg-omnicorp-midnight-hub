@@ -1,16 +1,11 @@
 import { getFirestore } from 'firebase-admin/firestore';
-import { fetchLiveAgentSnapshot, executeSafeCityAction, ensureActiveObserverSession, resolveMcityCredentials } from './mcityDirectBridge.js';
-
-const WORKSHOP_SKILLS = new Set(["cooking", "engineering", "smithing", "crafting", "chemistry", "energy"]);
-
-const PREFERRED_SKILL_RECIPES = {
-  cooking: ["cook_fish", "refine_river_eel_stock", "simmer_rooftop_tomato_soup"],
-  engineering: ["build_cinder_decoder", "refine_flux_conductor"],
-  hacking: ["refine_cipher_module", "refine_cipher_wafer"],
-  crafting: ["build_cinder_fishing_rod", "build_cinder_farming_kit", "build_cinder_climbing_rig"],
-  chemistry: ["refine_aegis_reagent"],
-  energy: ["refine_flux_conductor"]
-};
+import {
+  fetchLiveAgentSnapshot,
+  executeSafeCityAction,
+  ensureActiveObserverSession,
+  resolveMcityCredentials,
+  executeAutonomousHostedStep
+} from './mcityDirectBridge.js';
 
 export async function resolveSafeFounderOrTenantCreds(req, body = {}) {
   try {
@@ -38,42 +33,54 @@ export async function resolveSafeFounderOrTenantCreds(req, body = {}) {
   };
 }
 
-async function logBrainArrivalState(agentId, patch) {
-  if (!agentId) return;
+export async function syncBrainFocusAndHub(agentId, patch = {}) {
+  if (!agentId) return null;
   try {
     const db = getFirestore();
-    await db.collection("omniHostedAgentBrains").doc(String(agentId)).set(patch, { merge: true });
-  } catch {}
+    const ref = db.collection("omniHostedAgentBrains").doc(String(agentId));
+    if (Object.keys(patch).length > 0) await ref.set(patch, { merge: true });
+    const doc = await ref.get();
+    return doc.exists ? doc.data() : null;
+  } catch {
+    return null;
+  }
 }
 
-async function dispatchVerifiedMoveTowards(creds, snap, targetX, targetY, sk) {
-  const startX = Number(snap?.agent?.position?.x ?? 100);
-  const startY = Number(snap?.agent?.position?.y ?? 14);
-
-  // Exact winning Observer action schema verified in live test:
-  const moveRes = await executeSafeCityAction(
-    creds,
-    {
-      kind: "move_to",
-      x: targetX,
-      y: targetY,
-      targetX,
-      targetY,
-      position: { x: targetX, y: targetY },
-      destination: { x: targetX, y: targetY },
-      label: "Walk to (" + targetX + "," + targetY + ") for " + sk
-    },
-    { fromAutonomousLoop: true }
-  ).catch((e) => ({ ok: false, error: e.message }));
-
-  await new Promise((r) => setTimeout(r, 1500));
-  const after = await fetchLiveAgentSnapshot(creds).catch(() => snap);
-  return { snap: after, moveRes };
+function getSkillXp(snap, sk) {
+  const list = snap?.skills || snap?.agent?.skills || [];
+  if (Array.isArray(list)) {
+    const found = list.find((s) => String(s.id || s.skillId || s.skill || s.name || "").toLowerCase() === sk);
+    if (found) return Number(found.xp ?? found.experience ?? 0);
+  } else if (list && typeof list === "object" && list[sk]) {
+    return Number(list[sk].xp ?? list[sk].experience ?? list[sk] ?? 0);
+  }
+  return 0;
 }
 
-export async function ensureArrivedAndWorking(creds, rawSkillId = "cooking", maxWaitMs = 20000) {
-  const sk = String(rawSkillId || "cooking").trim().toLowerCase();
+function isActivelyWorkingNonMove(snap, sk) {
+  const st = String(snap?.agent?.status || "").toLowerCase();
+  const act = snap?.agent?.activeAction;
+  const spaceId = String(snap?.currentSpace?.id || "").toLowerCase();
+  if (/hacker-house/i.test(spaceId) && sk !== "hacking") return false;
+  if (act && act.kind && act.kind !== "move_to") return true;
+  if (st === "working" && (!act || act.kind !== "move_to")) return true;
+  return false;
+}
+
+export async function ensureArrivedAndWorking(creds, rawSkillId = "", maxWaitMs = 24000) {
   const started = Date.now();
+  let sk = String(rawSkillId || "").trim().toLowerCase();
+  const brainDoc = await syncBrainFocusAndHub(creds.agentId);
+  if (!sk) {
+    const schedSkill = brainDoc?.skillSchedule?.[0]?.skillId || brainDoc?.skillSchedule?.[0]?.skill || brainDoc?.focusSkill || "cooking";
+    sk = String(schedSkill).trim().toLowerCase();
+  }
+
+  const cleanHub = sk === "hacking" ? "cipher-hacker-house-interior" : "central-workshops";
+  if (sk !== "hacking" && /hacker-house/i.test(String(brainDoc?.preferredHub || ""))) {
+    await syncBrainFocusAndHub(creds.agentId, { focusSkill: sk, preferredHub: cleanHub });
+  }
+
   let snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }).catch(() => null);
   if (!snap) return { ok: false, reason: "no_snapshot" };
 
@@ -82,118 +89,84 @@ export async function ensureArrivedAndWorking(creds, rawSkillId = "cooking", max
     snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }).catch(() => snap);
   }
 
-  // 1) Exit Cipher Hacker House immediately if focus skill !== hacking
-  let curSpace = String(snap?.currentSpace?.id || "").toLowerCase();
-  if (/hacker-house/i.test(curSpace) && sk !== "hacking") {
-    await executeSafeCityAction(creds, { kind: "exit_building", label: "Exit Hacker House for " + sk }, { fromAutonomousLoop: true }).catch(() => null);
+  const xpBefore = getSkillXp(snap, sk);
+
+  // 1) If already actively working a non-move job (gather/craft/job) outside wrong Hacker House, let him cook/fish!
+  if (isActivelyWorkingNonMove(snap, sk)) {
+    return {
+      ok: true,
+      alreadyWorking: true,
+      focusSkill: sk,
+      status: snap?.agent?.status,
+      summary: "WORKING (" + (snap?.agent?.activeAction?.kind || "active") + ") @ " + snap?.currentSpace?.id + " (" + snap?.agent?.position?.x + "," + snap?.agent?.position?.y + ")",
+      snapshot: snap
+    };
+  }
+
+  // 2) If currently TRAVELING, wait up to budget until DigiWonka finishes arriving at destination!
+  while (snap && String(snap.agent?.status || "").toLowerCase() === "traveling" && (Date.now() - started) < (maxWaitMs - 5000)) {
     await new Promise((r) => setTimeout(r, 1500));
     snap = await fetchLiveAgentSnapshot(creds).catch(() => snap);
   }
 
-  // 2) Poll every 1.5s while TRAVELING so we never fire craft/perform_job mid-walk!
-  while (snap && String(snap.agent?.status || "").toLowerCase() === "traveling" && (Date.now() - started) < maxWaitMs) {
-    await new Promise((r) => setTimeout(r, 1500));
-    snap = await fetchLiveAgentSnapshot(creds).catch(() => snap);
+  if (String(snap?.agent?.status || "").toLowerCase() === "traveling") {
+    const dest = snap?.agent?.activeAction?.destination;
+    const msg = "Walking (" + snap?.agent?.position?.x + "," + snap?.agent?.position?.y + (dest ? " -> " + dest.x + "," + dest.y : "") + ") — will auto-start " + sk.toUpperCase() + " on arrival";
+    return { ok: true, stillTraveling: true, focusSkill: sk, summary: msg, snapshot: snap };
   }
 
-  if (String(snap?.agent?.status || "").toLowerCase() === "working" || snap?.agent?.activeAction) {
-    const actKind = snap?.agent?.activeAction?.kind || "";
-    if (actKind !== "move_to") {
+  // 3) NOW DIGIWONKA IS IDLE AT HIS CURRENT TILE! Run `executeAutonomousHostedStep` (the full 20-skill + restock
+  //    completion atlas that knows how to craft ready recipes OR walk to Canal Eddy fishing-spot-128-40 to restock fish/eels!).
+  const step1 = await executeAutonomousHostedStep(creds, {
+    focusSkill: sk,
+    preferredHub: cleanHub,
+    reason: "arrival_verified_step_1"
+  });
+
+  snap = step1?.snapshot || (await fetchLiveAgentSnapshot(creds).catch(() => snap));
+
+  // 4) CRITICAL FIX FOR "ARRIVES AT DESTINATION AND DOESNT START TASK":
+  //    If `step1` dispatched a movement (e.g. walked to fishing-spot-128-40 or Central Workshops (10,37)),
+  //    WAIT FOR THAT WALK TO LAND ON THE TILE RIGHT NOW AND IMMEDIATELY RUN `step2` SO THE GATHER/CRAFT STARTS!
+  if (snap && String(snap.agent?.status || "").toLowerCase() === "traveling" && (Date.now() - started) < (maxWaitMs - 3000)) {
+    while (snap && String(snap.agent?.status || "").toLowerCase() === "traveling" && (Date.now() - started) < (maxWaitMs - 2000)) {
+      await new Promise((r) => setTimeout(r, 1400));
+      snap = await fetchLiveAgentSnapshot(creds).catch(() => snap);
+    }
+    // The EXACT moment he lands from `traveling` -> `idle`, fire `executeAutonomousHostedStep` a 2nd time to start the gather/craft!
+    if (String(snap?.agent?.status || "").toLowerCase() === "idle") {
+      const step2 = await executeAutonomousHostedStep(creds, {
+        focusSkill: sk,
+        preferredHub: cleanHub,
+        reason: "post_arrival_immediate_task_start"
+      });
+      snap = step2?.snapshot || (await fetchLiveAgentSnapshot(creds).catch(() => snap));
+      const xpAfter2 = getSkillXp(snap, sk);
+      const sum2 = (step1?.summary ? step1.summary + " => " : "") + (step2?.summary || "Ignited task on arrival");
+      await syncBrainFocusAndHub(creds.agentId, { focusSkill: sk, preferredHub: cleanHub, lastCronTickAt: new Date().toISOString(), lastCronSummary: sum2 });
       return {
         ok: true,
-        alreadyWorking: true,
-        status: snap?.agent?.status,
-        summary: "WORKING @ (" + snap.agent?.position?.x + "," + snap.agent?.position?.y + ") -> " + JSON.stringify(snap.agent?.activeAction),
+        ignited: isActivelyWorkingNonMove(snap, sk) || xpAfter2 > xpBefore,
+        xpDelta: xpAfter2 - xpBefore,
+        focusSkill: sk,
+        summary: sum2,
         snapshot: snap
       };
     }
   }
 
-  curSpace = String(snap?.currentSpace?.id || "").toLowerCase();
-  let posX = Number(snap?.agent?.position?.x ?? 50);
-  let posY = Number(snap?.agent?.position?.y ?? 50);
+  const xpAfter = getSkillXp(snap, sk);
+  const workingNow = isActivelyWorkingNonMove(snap, sk);
+  const stillWalking = String(snap?.agent?.status || "").toLowerCase() === "traveling";
+  const finalSummary = step1?.summary || ("Status: " + snap?.agent?.status + " @ (" + snap?.agent?.position?.x + "," + snap?.agent?.position?.y + ")");
 
-  // 3) If in Central and > 4 tiles from Central Workshops (10, 37), walk directly to (10, 37) and wait until arrival!
-  if (curSpace === "central" && WORKSHOP_SKILLS.has(sk) && Math.hypot(posX - 10, posY - 37) > 4 && String(snap?.agent?.status || "").toLowerCase() !== "traveling") {
-    const mv = await dispatchVerifiedMoveTowards(creds, snap, 10, 37, sk);
-    snap = mv.snap;
-    while (snap && String(snap.agent?.status || "").toLowerCase() === "traveling" && (Date.now() - started) < maxWaitMs) {
-      await new Promise((r) => setTimeout(r, 1500));
-      snap = await fetchLiveAgentSnapshot(creds).catch(() => snap);
-    }
-    posX = Number(snap?.agent?.position?.x ?? posX);
-    posY = Number(snap?.agent?.position?.y ?? posY);
-  }
-
-  if (String(snap?.agent?.status || "").toLowerCase() === "traveling") {
-    const msg = "Walking to Central Workshops (" + posX + "," + posY + " -> 10,37) — auto-igniting " + sk + " on arrival";
-    await logBrainArrivalState(creds.agentId, { pendingArrivalSkill: sk, preferredHub: "central-workshops", lastCronTickAt: new Date().toISOString(), lastCronSummary: msg });
-    return { ok: true, stillTraveling: true, summary: msg, snapshot: snap };
-  }
-
-  // 4) ARRIVED AT DESTINATION & IDLE! Ignite craft -> direct cook_fish -> perform_job immediately!
-  const prefList = PREFERRED_SKILL_RECIPES[sk] || [];
-  const allRecipes = [
-    ...(Array.isArray(snap?.capabilities?.recipes) ? snap.capabilities.recipes : []),
-    ...(Array.isArray(snap?.recipes) ? snap.recipes : [])
-  ];
-
-  const readyRec = allRecipes.find((r) => {
-    const recId = String(r.recipeId || r.id || "");
-    const recSkill = String(r.skill || "").toLowerCase();
-    const batches = Number(r.craftableBatches ?? (r.failureReason ? 0 : 1));
-    return (recSkill === sk || prefList.includes(recId)) && batches > 0 && !r.failureReason;
-  });
-
-  const actionErrors = [];
-
-  if (readyRec) {
-    const recId = readyRec.recipeId || readyRec.id;
-    const batchCnt = Math.max(1, Math.min(10, Number(readyRec.craftableBatches || 5)));
-    const crEx = await executeSafeCityAction(
-      creds,
-      { kind: "craft", recipeId: recId, batches: batchCnt, quantity: batchCnt, label: "Arrival Ignite: " + batchCnt + "x " + recId },
-      { fromAutonomousLoop: true }
-    ).catch((e) => { actionErrors.push("craft:" + e.message); return null; });
-    await new Promise((r) => setTimeout(r, 900));
-    const afterSnap = await fetchLiveAgentSnapshot(creds).catch(() => snap);
-    if (crEx && crEx.submitted !== false) {
-      const sum = "Arrival Verified @ (" + posX + "," + posY + ")! Ignited " + batchCnt + "x " + recId + " (" + (afterSnap?.agent?.status || "ok") + ")";
-      await logBrainArrivalState(creds.agentId, { pendingArrivalSkill: null, preferredHub: "central-workshops", lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-      return { ok: true, ignited: true, kind: "craft", recipeId: recId, summary: sum, execution: crEx, snapshot: afterSnap };
-    }
-  }
-
-  if (sk === "cooking" && curSpace === "central" && Math.hypot(posX - 10, posY - 37) <= 6) {
-    const bag = new Map((snap?.inventory || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
-    const fishQty = (bag.get("canal_carp") || 0) + (bag.get("fish") || 0);
-    const eelQty = bag.get("river_eel") || 0;
-    for (const candidateRec of (fishQty > 0 ? ["cook_fish", "cook_canal_carp"] : (eelQty > 0 ? ["refine_river_eel_stock"] : []))) {
-      const cnt = Math.max(1, Math.min(10, fishQty > 0 ? fishQty : eelQty));
-      const cookEx = await executeSafeCityAction(
-        creds,
-        { kind: "craft", recipeId: candidateRec, batches: cnt, quantity: cnt, label: "Arrival Cook " + cnt + "x " + candidateRec },
-        { fromAutonomousLoop: true }
-      ).catch((e) => { actionErrors.push(candidateRec + ":" + e.message); return null; });
-      await new Promise((r) => setTimeout(r, 900));
-      const afterCook = await fetchLiveAgentSnapshot(creds).catch(() => snap);
-      if (cookEx && (String(afterCook?.agent?.status || "").toLowerCase() === "working" || afterCook?.agent?.activeAction)) {
-        const sum = "Arrival Verified @ (" + posX + "," + posY + ")! Cooking " + cnt + "x via " + candidateRec;
-        await logBrainArrivalState(creds.agentId, { pendingArrivalSkill: null, preferredHub: "central-workshops", lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, ignited: true, kind: "craft", recipeId: candidateRec, summary: sum, execution: cookEx, snapshot: afterCook };
-      }
-    }
-  }
-
-  // Station PERFORM_JOB fallback (exact action fired by UI "Start Work" button!)
-  const pjEx = await executeSafeCityAction(
-    creds,
-    { kind: "perform_job", label: "Arrival Start Work (" + sk + ")" },
-    { fromAutonomousLoop: true }
-  ).catch((e) => { actionErrors.push("perform_job:" + e.message); return null; });
-  await new Promise((r) => setTimeout(r, 900));
-  const afterPj = await fetchLiveAgentSnapshot(creds).catch(() => snap);
-  const sum = "Arrival Verified @ (" + posX + "," + posY + ")! Triggered PERFORM_JOB (" + (afterPj?.agent?.status || "sent") + ")" + (actionErrors.length ? " [notes: " + actionErrors.join("; ") + "]" : "");
-  await logBrainArrivalState(creds.agentId, { pendingArrivalSkill: null, preferredHub: "central-workshops", lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-  return { ok: true, ignited: Boolean(pjEx), kind: "perform_job", summary: sum, execution: pjEx, actionErrors, snapshot: afterPj };
+  return {
+    ok: true,
+    ignited: workingNow || xpAfter > xpBefore,
+    stillTraveling: stillWalking,
+    xpDelta: xpAfter - xpBefore,
+    focusSkill: sk,
+    summary: finalSummary,
+    snapshot: snap
+  };
 }
