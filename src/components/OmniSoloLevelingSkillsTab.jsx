@@ -1,3 +1,4 @@
+import { buildFusedSynergyPlan } from '../utils/fusedSkillSynergyAtlas.js';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
 
@@ -462,6 +463,20 @@ export default function OmniSoloLevelingSkillsTab({ user }) {
             >
               {arming ? '⚡ SYNCHRONIZING QUEST...' : `⚡ ACCEPT & ARM 24/7 SYSTEM QUEST (${selectedQueue.length})`}
             </button>
+              {(() => {
+                const qIds = Array.isArray(selectedQueue)
+                  ? selectedQueue.map((x) => (typeof x === 'string' ? x : (x?.skillId ?? x?.id ?? ''))).filter(Boolean)
+                  : [];
+                if (qIds.length < 2) return null;
+                const plan = buildFusedSynergyPlan({ selectedSkills: qIds, activeSkill: qIds[0] });
+                if (!plan?.hasFusedSynergy) return null;
+                return (
+                  <div className="mt-2 rounded-xl border border-emerald-400/50 bg-emerald-950/50 p-2.5 text-left font-mono text-[11px] text-emerald-100">
+                    <div className="font-black text-emerald-300">🧬 ATLAS FUSED GAME PLAN: {plan.pairLabel}</div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-200">{plan.directiveSummary}</div>
+                  </div>
+                );
+              })()}
           </div>
         </div>
       </div>

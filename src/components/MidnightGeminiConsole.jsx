@@ -1,3 +1,4 @@
+import { buildFusedSynergyPlan, evaluateAndAdvanceSkillSchedule } from '../utils/fusedSkillSynergyAtlas.js';
 import { resolveScrapedMcityAssetUrl, generateItemPixelSvgDataUri } from '../utils/mcityItemIcons';
 import MidnightCitySandboxScreen from './MidnightCitySandboxScreen';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -150,7 +151,7 @@ function buildIdleProofScheduleFromSkills(selectedIds, allSkillsMap, targetPrese
     };
     const targetLevel = computeTargetLevelForSkill(sk.level, targetPreset);
 
-    const stagePrompt = `[STAGE ${idx + 1}/${selectedIds.length} · ${sk.name.toUpperCase()} Lv.${sk.level} -> Lv.${targetLevel}]: ${meta.actionHint}. Never allow idle ticks: if outside ${meta.hubLabel}, navigate directly to the active outdoor/station area (staying OUTDOORS at Central Workshops or outdoor resource nodes whenever applicable) and execute craft or perform_job; eat ration ONLY if hunger >= 72% (keep >=20 reserve); verify XP gain until ${sk.name} reaches Level ${targetLevel}, then auto-advance to Stage ${Math.min(selectedIds.length, idx + 2)}! Hard Rule: Never send Crystal.`;
+    const stagePrompt = `[STAGE ${idx + 1}/${selectedIds.length} · ${sk.name.toUpperCase()} Lv.${sk.level} -> Lv.${targetLevel}]: ${meta.actionHint}. Never allow idle ticks: if outside ${meta.hubLabel}, navigate directly to the active outdoor/station area (staying OUTDOORS at Central Workshops or outdoor resource nodes whenever applicable) and execute craft or perform_job; eat ration ONLY if hunger >= 72% (keep >=20 reserve); verify XP gain until ${sk.name} reaches Level ${targetLevel}, then auto-advance to Stage ${(((idx + 1) % Math.max(1, selectedIds.length)) + 1)}! Hard Rule: Never send Crystal.`;
 
     return {
       stageNumber: idx + 1,
@@ -583,7 +584,7 @@ export default function MidnightGeminiConsole({
         const fresh = generateRecruitMarkdownBundle({
           agentName: s?.agent?.name || 'DigiWonka',
           agentId: s?.agent?.id || 'user-agent-6rkqlez4ugh1csq',
-          focusSkill: highlightedSkills.join(' -> ') || d?.focusSkill || 'hacking',
+          focusSkill: (liveFusedSynergyPlan?.recommendedActionSkill || highlightedSkills.join), selectedSkills: activeSelectedSkillIds(' -> ') || d?.focusSkill || 'hacking',
           preferredHub: d?.preferredHub || 'cipher-hacker-house-interior',
           reserveFoodMin: d?.reserveFoodMin ?? 20,
           autonomyMode: d?.autonomyMode || 'full_autonomous_pipeline',
@@ -1990,6 +1991,19 @@ export default function MidnightGeminiConsole({
       <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5 font-bold text-emerald-100 truncate" title={activeTaskLabel}>
         {activeTaskLabel}
       </div>
+          {liveFusedSynergyPlan?.hasFusedSynergy && (
+            <div className="mx-2.5 mt-1.5 rounded-xl border border-emerald-400/50 bg-emerald-950/70 px-2.5 py-2 font-mono text-[10.5px] text-emerald-100">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-black text-emerald-300">🧬 FUSED ATLAS COMBO ACTIVE: {liveFusedSynergyPlan.pairLabel}</span>
+                <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-cyan-200">
+                  Synergy Inputs Banked: {liveFusedSynergyPlan.matchingBankedCount}
+                </span>
+              </div>
+              <div className="mt-1 text-[10px] leading-snug text-slate-200">
+                {liveFusedSynergyPlan.directiveSummary}
+              </div>
+            </div>
+          )}
 
       <div className="flex items-center justify-between gap-2 text-[9px] text-zinc-400">
         <span className="truncate">{visualProofStatus.detail}</span>
@@ -1999,6 +2013,69 @@ export default function MidnightGeminiConsole({
       </div>
     </div>
   );
+
+    // [OMNI FUSED ATLAS & FLAWLESS ROUND-ROBIN WATCHER]
+  const activeSelectedSkillIds = React.useMemo(() => {
+    if (skillSchedule?.enabled && Array.isArray(skillSchedule?.stages) && skillSchedule.stages.length > 0) {
+      return skillSchedule.stages
+        .filter((st) => !st?.completed)
+        .map((st) => String(st?.skillId ?? st?.skill ?? '').toLowerCase())
+        .filter(Boolean);
+    }
+    return Array.isArray(highlightedSkills) ? highlightedSkills.map((s) => String(s).toLowerCase()) : [];
+  }, [skillSchedule, highlightedSkills]);
+
+  const liveFusedSynergyPlan = React.useMemo(() => {
+    const curStage = skillSchedule?.stages?.[skillSchedule?.currentStageIndex || 0];
+    const activeSk = curStage?.skillId ?? curStage?.skill ?? directives?.focusSkill ?? activeSelectedSkillIds[0] ?? '';
+    return buildFusedSynergyPlan({
+      selectedSkills: activeSelectedSkillIds,
+      activeSkill: activeSk,
+      snapshot
+    });
+  }, [activeSelectedSkillIds, skillSchedule, directives?.focusSkill, snapshot]);
+
+  useEffect(() => {
+    if (!snapshot?.skills || !skillSchedule?.enabled || !Array.isArray(skillSchedule?.stages) || skillSchedule.stages.length === 0) {
+      return;
+    }
+    const evalRes = evaluateAndAdvanceSkillSchedule(skillSchedule, snapshot);
+    if (!evalRes.changed) return;
+
+    setSkillSchedule(evalRes.schedule);
+
+    if (evalRes.allCompleted) {
+      if (typeof pushOmniNotification === 'function') {
+        try { pushOmniNotification('🏆 Schedule Complete!', evalRes.completedMessage); } catch {}
+      }
+      return;
+    }
+
+    const nextFocus = evalRes.effectiveExecutionSkillId || evalRes.activeSkillId;
+    if (typeof setStandingHostedGoal === 'function' && evalRes.fusedStageDirective) {
+      setStandingHostedGoal(evalRes.fusedStageDirective);
+    }
+    if (typeof setDirectives === 'function' && nextFocus) {
+      setDirectives((prev) => ({ ...prev, focusSkill: (liveFusedSynergyPlan?.recommendedActionSkill || nextFocus), selectedSkills: activeSelectedSkillIds }));
+    }
+    if (evalRes.rotated && typeof syncServerHostedBrain === 'function') {
+      try {
+        syncServerHostedBrain(
+          {
+            serverCronEnabled,
+            hostedGoal: evalRes.fusedStageDirective,
+            selectedFocusSkills: evalRes.schedule.stages.filter((s) => !s.completed).map((s) => s.skillId),
+            skillSchedule: evalRes.schedule,
+            soulMd: mdBundle?.soulMd,
+            userMd: mdBundle?.userMd,
+            memoryMd: mdBundle?.memoryMd,
+            roadmapMd: mdBundle?.roadmapMd
+          },
+          false
+        );
+      } catch {}
+    }
+  }, [snapshot?.skills, snapshot?.inventory]);
 
   const renderInGameAgentWindow = () => (
     <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
@@ -3796,7 +3873,7 @@ export default function MidnightGeminiConsole({
                   <input
                     type="text"
                     value={directives.focusSkill || ''}
-                    onChange={(e) => setDirectives({ ...directives, focusSkill: e.target.value })}
+                    onChange={(e) => setDirectives({ ...directives, focusSkill: (liveFusedSynergyPlan?.recommendedActionSkill || e.target.value), selectedSkills: activeSelectedSkillIds })}
                     placeholder="Focus skill..."
                     className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-zinc-100"
                   />
