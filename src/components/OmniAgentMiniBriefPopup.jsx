@@ -451,4 +451,11 @@ export default function OmniAgentMiniBriefPopup({
               defaultAgent="DigiWonka"
               onOpenTagProgrammer={() => { if (typeof window !== 'undefined') { window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer')); } }}
             />
-            }
+            {/* OMNISCAN_NFC_CLOUD_MODULE */}
+          <OmniNfcAccountTelemetryPanel
+            mode="omniscan"
+            defaultAgent="DigiWonka"
+            onOpenTagProgrammer={() => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer')); }}
+          />
+
+          }
