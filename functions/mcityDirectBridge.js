@@ -5508,7 +5508,47 @@ async function handleAccountNfcProfilesPostRequest(req, res) {
   }
 }
 
-export function registerMcityDirectRoutes(app) {
+export 
+async function handleAgentThreadsGetRequest(req, res) {
+  try {
+    const params = { ...((req && req.query) || {}) };
+    const creds = await resolveMcityCredentials(req, params);
+    let snap = null;
+    try { snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+    if (!snap && creds && creds.agentId) {
+      try { snap = await loadLastGoodSnapshotCache(creds.agentId); } catch {}
+    }
+    const rawThreads = Array.isArray(snap && snap.threads) ? snap.threads : [];
+    const requestedThreadId = String(params.threadId || "").trim();
+    let threadDetail = null;
+    if (requestedThreadId && typeof fetchMcityJson === "function") {
+      for (const ep of [
+        "/api/observer/threads/" + encodeURIComponent(requestedThreadId),
+        "/api/agents/me/threads/" + encodeURIComponent(requestedThreadId),
+        "/api/threads/" + encodeURIComponent(requestedThreadId)
+      ]) {
+        try {
+          const r = await fetchMcityJson(creds, ep);
+          if (r && (Array.isArray(r.messages) || Array.isArray(r.thread?.messages) || r.threadId || r.id)) {
+            threadDetail = r;
+            break;
+          }
+        } catch {}
+      }
+    }
+    return res.status(200).json({
+      ok: true,
+      agentId: (snap && snap.agent && snap.agent.id) || (creds && creds.agentId) || "user-agent-6rkqlez4ugh1csq",
+      agentName: (snap && snap.agent && snap.agent.name) || "DigiWonka",
+      nearbyAgents: Array.isArray(snap && snap.nearbyAgents) ? snap.nearbyAgents : [],
+      threads: rawThreads,
+      threadDetail
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+function registerMcityDirectRoutes(app) {
   // Wrap route collector methods (works on both Express AND custom route-table objects without app.use!)
   for (const verb of ["post", "put", "delete"]) {
     if (app && typeof app[verb] === "function") {
@@ -5530,6 +5570,7 @@ export function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-taps', handleAccountNfcTapsGetRequest);
+  app.get('/api/mcity/agent-threads', handleAgentThreadsGetRequest);
   app.get('/api/mcity/nfc-active-check', handleNfcActiveConflictCheckGetRequest);
   app.post('/api/mcity/nfc-taps/status', handleAccountNfcTapStatusPostRequest);
   app.post('/api/mcity/nfc-profiles', handleAccountNfcProfilesPostRequest);
@@ -6924,6 +6965,9 @@ export async function handleMcityDirectRequest(req, res) {
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-active-check')) {
     return handleNfcActiveConflictCheckGetRequest(req, res);
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/agent-threads')) {
+    return handleAgentThreadsGetRequest(req, res);
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps')) {
     return handleAccountNfcTapsGetRequest(req, res);

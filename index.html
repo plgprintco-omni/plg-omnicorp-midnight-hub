@@ -6,7 +6,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#070b14" />
     <title>PLG OMNIcorp • Midnight City Phygital Hub</title>
-  </head>
+  <script id="omni-sw-evictor">
+  (function(){
+    try {
+      var STAMP = "omni_sw_v_1797271549685";
+      var prev = localStorage.getItem("__OMNI_BUILD_STAMP__");
+      if (prev !== STAMP && "serviceWorker" in navigator) {
+        localStorage.setItem("__OMNI_BUILD_STAMP__", STAMP);
+        navigator.serviceWorker.getRegistrations().then(function(regs){
+          return Promise.all(regs.map(function(r){ return r.unregister(); }));
+        }).then(function(){
+          if (window.caches && caches.keys) {
+            return caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return caches.delete(k); })); });
+          }
+        }).then(function(){
+          window.location.reload();
+        });
+      }
+    } catch(e) {}
+  })();
+</script>
+</head>
   <body class="bg-[#070b14] text-slate-100 antialiased selection:bg-cyan-400 selection:text-slate-950">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>

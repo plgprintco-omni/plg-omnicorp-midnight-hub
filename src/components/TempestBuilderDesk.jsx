@@ -1,3 +1,4 @@
+import OmniNfcAccountTelemetryPanel from './OmniNfcAccountTelemetryPanel.jsx';
 import React, { useState, useEffect, useCallback } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
 
@@ -97,6 +98,12 @@ export default function TempestBuilderDesk({ user }) {
     <section className="my-3 rounded-3xl border-2 border-cyan-400/50 bg-gradient-to-br from-[#040a18] via-[#081126] to-[#120722] p-5 font-mono text-zinc-100 shadow-[0_0_45px_rgba(34,211,238,0.18)] space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/25 pb-3.5">
         <div>
+          {/* OMNISCAN_NFC_CLOUD_MODULE */}
+          <OmniNfcAccountTelemetryPanel
+            mode="omniscan"
+            defaultAgent="DigiWonka"
+            onOpenTagProgrammer={() => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer')); }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded border-2 border-cyan-300 bg-cyan-500/25 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-cyan-100">
               ⚡ ⚡ AUTONOMOUS ULTRA INSTINCT TEMP FED FULFILLMENT

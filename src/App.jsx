@@ -1,3 +1,4 @@
+import OmniLiveAgentThreadsFeed from './components/OmniLiveAgentThreadsFeed.jsx';
 import OmniNfcPreemptConfirmModal from './components/OmniNfcPreemptConfirmModal.jsx';
 import OmniQtySequencerDeck from './components/OmniQtySequencerDeck.jsx';
 import EventShadowPacer from './components/EventShadowPacer.jsx';
@@ -1175,6 +1176,13 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           )}
         </div>
       </div>
+      {/* LIVE_AGENT_COMMS_THREADS_MOUNT */}
+      {omniTopPage === 'agent_comms' && (
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
+          <OmniLiveAgentThreadsFeed defaultAgent="DigiWonka" />
+        </div>
+      )}
+
       {/* DAILY_REVIEW_NFC_LEDGER_MOUNT */}
       {omniTopPage === 'daily_review' && (
         <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
