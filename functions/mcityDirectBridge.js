@@ -4258,7 +4258,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const rawMode = String(brain.skillSchedule.mode || (brain.skillSchedule.stages.length > 1 ? 'concurrent' : 'sequential')).toLowerCase();
     const scheduleMode = brain.skillSchedule.stages.length > 1 ? 'concurrent' : (rawMode === 'sequential' ? 'sequential' : 'concurrent');
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
-    if (snapshot && typeof snapshot === 'object') {
+    if (typeof snapshot !== 'undefined' && snapshot && typeof snapshot === 'object') {
       snapshot.__activeScheduleSkills = stages
         .filter((s) => s.status !== 'completed' && (liveSkillLevelMap.get(String(s.skillId || '').toLowerCase()) ?? Number(s.currentLevel || 1)) < Number(s.targetLevel || 99))
         .map((s) => String(s.skillId || '').toLowerCase())
