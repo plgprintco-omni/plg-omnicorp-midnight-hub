@@ -2110,7 +2110,7 @@ export default function MidnightGeminiConsole({
       let touched = false;
       const next = prev.map((m) => {
         const txt = String((m && (m.text || m.content)) || '');
-        if (txt.includes('ALL 19 SKILLS') || txt.includes('IDLE-PROOF FOCUS SCHEDULER')) {
+        if (txt.includes('ALL 19 SKILLS') || txt.includes('OMNI LEVELING SCHEDULER')) {
           touched = true;
           const upgraded = '⚡ OMNI LEVELING 24/7 ENGINE + FUSED ATLAS SYNERGY ONLINE!\n• All 20 Live Skills & +1 Lv Round-Robin Loop: Open [📊 Skills (20)] or [💠 OMNI Leveling] to queue multi-skill targets — stages interleave every +1 level and wrap Stage N -> Stage 1 non-stop until 100% of selected goals finish.\n• 🧬 Fused Completion-Atlas Combos: Pairing partner tracks (e.g. Farming + Cooking, Mining + Smithing, Scavenging + Engineering) auto-builds a zero-waste closed loop so 100% of gather & craft ticks advance your selected skills.\n• 🛰️ Zero-Idle Cross-District Travel & 24/7 Cloud Cron: Auto-routes portals/districts (Bison Valley <-> Central Workshops), enforces 12s anti-idle recovery, manages ration reserves (>=72% hunger), and runs 24/7 even with browser closed.\n• 📲 Phygital NFC Task Triggers & 🔔 Push Alerts: Tap NFC-rigged Memecoins/OMNIcards to dispatch live tasks, inspect stacks in [🎒 Bag], and toggle 🔔 PUSH for level-up & Trade Hall alerts!';
           return { ...m, ...(m.text !== undefined ? { text: upgraded } : {}), ...(m.content !== undefined ? { content: upgraded } : {}) };

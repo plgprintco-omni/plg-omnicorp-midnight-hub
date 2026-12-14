@@ -5026,7 +5026,24 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
 }
 
 export function registerMcityDirectRoutes(app) {
-  app.use(requireMcityAgentOwnerMiddleware);
+  // Wrap route collector methods (works on both Express AND custom route-table objects without app.use!)
+  for (const verb of ["post", "put", "delete"]) {
+    if (app && typeof app[verb] === "function") {
+      const origVerb = app[verb].bind(app);
+      app[verb] = (routePath, handler) => origVerb(routePath, async (req, res, ...rest) => {
+        const pStr = String(routePath || (req && (req.path || req.url)) || "");
+        if (pStr.includes("/api/mcity/") && !pStr.includes("tempest-webhook") && !pStr.includes("tempest/webhook")) {
+          const mergedParams = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+          const access = await enforceRequestAgentOwnership(req, mergedParams);
+          if (!access.allowed) {
+            return res.status(403).json({ ok: false, blocked: true, code: access.code, error: access.message });
+          }
+          req.omniVerifiedOwner = access;
+        }
+        return handler(req, res, ...rest);
+      });
+    }
+  }
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/command-bible', async (req, res) => {
@@ -6404,6 +6421,17 @@ Return STRICT JSON:
 }
 
 export async function handleMcityDirectRequest(req, res) {
+  // DIRECT_REQUEST_OWNERSHIP_GATE: require verified Google Sign-In & per-account agent ownership on all /api/mcity/* mutations
+  const reqMethod = String((req && req.method) || "GET").toUpperCase();
+  const reqPath = String((req && (req.path || req.url)) || "");
+  if (reqMethod !== "GET" && reqMethod !== "HEAD" && reqMethod !== "OPTIONS" && reqPath.includes("/api/mcity/") && !reqPath.includes("tempest-webhook") && !reqPath.includes("tempest/webhook")) {
+    const mergedParams = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+    const access = await enforceRequestAgentOwnership(req, mergedParams);
+    if (!access.allowed) {
+      return res.status(403).json({ ok: false, blocked: true, code: access.code, error: access.message });
+    }
+    req.omniVerifiedOwner = access;
+  }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-trigger-task')) {
     return handlePhygitalNfcTriggerTaskRequest(req, res);
   }
