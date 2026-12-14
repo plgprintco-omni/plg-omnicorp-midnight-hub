@@ -29,6 +29,9 @@ export default defineConfig({
         ]
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         navigateFallbackDenylist: [/^\/api\//, /^\/llms\.txt$/, /^\/sitemap\.xml$/],
         globPatterns: ['**/*.{js,css,html,svg}']
       }

@@ -65,3 +65,15 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <OmniRootShell />
   </React.StrictMode>
 );
+
+// OMNI_SW_FORCE_UPDATE: immediately activate any waiting service worker so new deploys appear on first load
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    for (const reg of regs) {
+      try { reg.update(); } catch {}
+      if (reg.waiting) {
+        try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch {}
+      }
+    }
+  }).catch(() => {});
+}

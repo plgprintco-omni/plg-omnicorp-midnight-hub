@@ -1,3 +1,5 @@
+import OmniQtySequencerDeck from './components/OmniQtySequencerDeck.jsx';
+import EventShadowPacer from './components/EventShadowPacer.jsx';
 import OmniNfcAccountTelemetryPanel from './components/OmniNfcAccountTelemetryPanel.jsx';
 import OmniWebNfcHardwareBridge from './components/OmniWebNfcHardwareBridge.jsx';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, signInWithRedirect, getRedirectResult } from 'firebase/auth';
@@ -1132,6 +1134,13 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             defaultAgent="DigiWonka"
             onOpenTagProgrammer={() => { setOmniTopPage('digiwonka'); setDigiSubSection('omnimd_vault'); }}
           />
+        </div>
+      )}
+
+      {/* VISIBLE_QTY_SEQUENCER_DECK */}
+      {omniTopPage === 'digiwonka' && digiSubSection === 'sequencer_events' && (
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
+          <OmniQtySequencerDeck defaultAgent="DigiWonka" />
         </div>
       )}
 
