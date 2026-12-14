@@ -24,10 +24,7 @@ export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 
 // Use 100% first-party same-origin authDomain on Firebase Hosting (.web.app / .firebaseapp.com)
 // so Chrome never blocks cross-site cookies or COOP window.closed!
-const resolvedAuthDomain =
-  typeof window !== 'undefined' && /\.(web\.app|firebaseapp\.com)$/i.test(window.location.hostname)
-    ? window.location.hostname
-    : (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '');
+const resolvedAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mc-omnihub.firebaseapp.com';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
