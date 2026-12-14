@@ -2014,7 +2014,23 @@ export default function MidnightGeminiConsole({
     </div>
   );
 
-    // [OMNI FUSED ATLAS & FLAWLESS ROUND-ROBIN WATCHER]
+      const lastAutoIdleKickRef = React.useRef(0);
+  useEffect(() => {
+    const agStatus = String((snapshot && snapshot.agent && snapshot.agent.status) || '').toLowerCase();
+    const hasActiveAct = Boolean(snapshot && snapshot.agent && snapshot.agent.activeAction);
+    if (!skillSchedule?.enabled || agStatus !== 'idle' || hasActiveAct) return;
+    const now = Date.now();
+    if (now - lastAutoIdleKickRef.current < 12000) return;
+    lastAutoIdleKickRef.current = now;
+    const curSt = skillSchedule?.stages?.[skillSchedule?.currentStageIndex || 0];
+    const targetSk = liveFusedSynergyPlan?.recommendedActionSkill || curSt?.skillId || directives?.focusSkill || 'cooking';
+    fetch('/api/mcity/anti-idle-tick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ focusSkill: targetSk, selectedSkills: activeSelectedSkillIds })
+    }).catch(() => {});
+  }, [snapshot?.agent?.status, snapshot?.agent?.activeAction, skillSchedule?.enabled, skillSchedule?.currentStageIndex]);
+// [OMNI FUSED ATLAS & FLAWLESS ROUND-ROBIN WATCHER]
   const activeSelectedSkillIds = React.useMemo(() => {
     if (skillSchedule?.enabled && Array.isArray(skillSchedule?.stages) && skillSchedule.stages.length > 0) {
       return skillSchedule.stages
@@ -2057,6 +2073,14 @@ export default function MidnightGeminiConsole({
     }
     if (typeof setDirectives === 'function' && nextFocus) {
       setDirectives((prev) => ({ ...prev, focusSkill: (liveFusedSynergyPlan?.recommendedActionSkill || nextFocus), selectedSkills: activeSelectedSkillIds }));
+    }
+        // ZERO_IDLE_STAGE_TRANSITION_KICK
+    if (evalRes.rotated) {
+      fetch('/api/mcity/anti-idle-tick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ focusSkill: nextFocus, selectedSkills: activeSelectedSkillIds })
+      }).catch(() => {});
     }
     if (evalRes.rotated && typeof syncServerHostedBrain === 'function') {
       try {

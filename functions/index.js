@@ -1,3 +1,4 @@
+import { buildFusedSynergyPlan, evaluateAndAdvanceSkillSchedule } from './fusedSkillSynergyAtlas.js';
 import { ensureArrivedAndWorking, resolveSafeFounderOrTenantCreds } from './mcityArrivalIgnition.js';
 import { handleOmniSaasAndAdminRoutes, verifyRequestGoogleUser } from './omniSaasMultiTenantVault.js';
 import { fetchAndPersistFullAgentThreads, syncPermanentTempestVault, recordGrowthSnapshot, buildGrowthReviewReport } from './omniPermanentVaultAndReview.js';

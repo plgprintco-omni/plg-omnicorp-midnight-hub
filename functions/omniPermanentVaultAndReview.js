@@ -9,19 +9,39 @@ function makeMsgId(msg, idx = 0) {
 }
 
 function normalizeTurn(raw, idx, fallbackPeer, selfAgentId) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const clean = raw.trim();
+    if (!clean) return null;
+    return {
+      id: makeMsgId({ senderName: fallbackPeer, text: clean, createdAt: idx }, idx),
+      senderId: fallbackPeer || 'operative',
+      senderName: fallbackPeer || 'Operative',
+      isSelf: false,
+      text: clean,
+      channel: 'direct',
+      spaceId: '',
+      timestamp: null,
+      orderHint: idx
+    };
+  }
+  if (typeof raw !== 'object') return null;
+
   const text = String(
-    raw.text ?? raw.content ?? raw.body ?? raw.message ?? raw.speech ?? raw.utterance ?? ''
+    raw.text ?? raw.content ?? raw.body ?? raw.message ?? raw.speech ?? raw.utterance ?? raw.preview ?? raw.summary ?? ''
   ).trim();
   if (!text) return null;
 
-  const senderId = String(raw.senderId || raw.fromAgentId || raw.authorId || raw.agentId || raw.from || '').trim();
+  const senderId = String(
+    raw.senderId || raw.fromAgentId || raw.speakerId || raw.authorId || raw.agentId || raw.from || ''
+  ).trim();
   const senderName = String(
     raw.senderName ||
       raw.fromName ||
-      raw.authorName ||
       raw.speakerName ||
+      raw.authorName ||
       raw.agentName ||
+      raw.speaker ||
       (senderId && senderId === selfAgentId ? 'DigiWonka' : fallbackPeer || senderId || 'Operative')
   ).trim();
 
@@ -29,9 +49,11 @@ function normalizeTurn(raw, idx, fallbackPeer, selfAgentId) {
     (selfAgentId && senderId === selfAgentId) ||
     /^digiwonka$/i.test(senderName) ||
     raw.isSelf === true ||
+    raw.fromSelf === true ||
     raw.direction === 'outbound';
 
-  const rawTs = raw.createdAt || raw.timestamp || raw.sentAt || raw.updatedAt || raw.time || null;
+  const rawTs =
+    raw.createdAt || raw.timestamp || raw.sentAt || raw.updatedAt || raw.lastMessageAt || raw.startedAt || raw.time || null;
   let isoTs = null;
   if (rawTs) {
     const d = typeof rawTs === 'number' ? new Date(rawTs > 1e12 ? rawTs : rawTs * 1000) : new Date(rawTs);
@@ -39,7 +61,7 @@ function normalizeTurn(raw, idx, fallbackPeer, selfAgentId) {
   }
 
   return {
-    id: String(raw.id || raw.messageId || makeMsgId({ senderName, text, createdAt: isoTs || idx }, idx)),
+    id: String(raw.id || raw.messageId || raw.turnId || makeMsgId({ senderName, text, createdAt: isoTs || idx }, idx)),
     senderId: senderId || (isSelf ? selfAgentId : fallbackPeer),
     senderName: isSelf ? 'DigiWonka' : senderName,
     isSelf,
@@ -51,7 +73,6 @@ function normalizeTurn(raw, idx, fallbackPeer, selfAgentId) {
   };
 }
 
-// A) FULL MULTI-TURN AGENT-TO-AGENT CHAT HYDRATOR + PERMANENT FIRESTORE ARCHIVE
 export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, liveSnapshot = null) {
   const db = getFirestore();
   const enc = encodeURIComponent(creds.agentId);
@@ -69,24 +90,52 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
     return null;
   }
 
-  const [convListA, convListB, rawContext, recentMsgs] = await Promise.all([
-    observerGet('/api/skill/agents/' + enc + '/conversations?limit=100'),
-    observerGet('/api/skill/agents/' + enc + '/chats?limit=100'),
+  // Query ALL Observer social, context, conversation & speech endpoints!
+  const [socialRes, convListA, convListB, rawContext, recentMsgs] = await Promise.all([
+    observerGet('/api/skill/agents/' + enc + '/social'),
+    observerGet('/api/skill/agents/' + enc + '/conversations?limit=150'),
+    observerGet('/api/skill/agents/' + enc + '/chats?limit=150'),
     observerGet('/api/skill/agents/' + enc + '/context'),
-    observerGet('/api/skill/agents/' + enc + '/messages?limit=250')
+    observerGet('/api/skill/agents/' + enc + '/messages?limit=300')
   ]);
 
+  const extractList = (obj) => {
+    if (!obj) return [];
+    if (Array.isArray(obj)) return obj;
+    const out = [];
+    for (const k of [
+      'conversations',
+      'activeConversations',
+      'recentConversations',
+      'closedConversations',
+      'threads',
+      'chats',
+      'rooms',
+      'interactions',
+      'items',
+      'data'
+    ]) {
+      if (Array.isArray(obj[k])) out.push(...obj[k]);
+    }
+    if (obj.social && typeof obj.social === 'object') out.push(...extractList(obj.social));
+    return out;
+  };
+
   const rawThreads = [
-    ...(Array.isArray(convListA) ? convListA : convListA?.conversations || convListA?.threads || []),
-    ...(Array.isArray(convListB) ? convListB : convListB?.conversations || convListB?.chats || []),
-    ...(rawContext?.conversations || rawContext?.recentConversations || rawContext?.chats || []),
-    ...(liveSnapshot?.conversations || liveSnapshot?.social?.conversations || liveSnapshot?.chats || [])
+    ...extractList(liveSnapshot),
+    ...extractList(socialRes),
+    ...extractList(convListA),
+    ...extractList(convListB),
+    ...extractList(rawContext)
   ];
 
   const threadBuckets = new Map();
 
   function ensureBucket(key, meta = {}) {
-    const cleanKey = String(key || 'unknown-thread').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cleanKey = String(key || 'unknown-thread')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .slice(0, 80);
     if (!threadBuckets.has(cleanKey)) {
       threadBuckets.set(cleanKey, {
         threadKey: cleanKey,
@@ -94,120 +143,211 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
         peerName: meta.peerName || 'Operative',
         peerAgentId: meta.peerAgentId || '',
         peerRole: meta.peerRole || 'agent',
+        status: meta.status || 'open',
         turnsMap: new Map()
       });
     }
     const b = threadBuckets.get(cleanKey);
     if (meta.rawId) b.rawThreadIds.add(String(meta.rawId));
-    if (meta.peerName && b.peerName === 'Operative') b.peerName = meta.peerName;
+    if (meta.peerName && (b.peerName === 'Operative' || b.peerName === b.peerAgentId)) b.peerName = meta.peerName;
     if (meta.peerAgentId && !b.peerAgentId) b.peerAgentId = meta.peerAgentId;
     if (meta.peerRole && b.peerRole === 'agent') b.peerRole = meta.peerRole;
+    if (meta.status === 'open') b.status = 'open';
     return b;
   }
 
   const detailJobs = [];
+  const seenDetailIds = new Set();
+
   for (const th of rawThreads) {
     if (!th || typeof th !== 'object') continue;
-    const rawId = th.conversationId || th.threadId || th.chatId || th.id || '';
-    const participants = Array.isArray(th.participants) ? th.participants : [];
+    const rawId = String(th.conversationId || th.threadId || th.chatId || th.roomId || th.id || '').trim();
+    const participants = Array.isArray(th.participants)
+      ? th.participants
+      : Array.isArray(th.members)
+      ? th.members
+      : Array.isArray(th.agents)
+      ? th.agents
+      : [];
+
     const peerObj =
       participants.find(
         (p) =>
           String(p?.id || p?.agentId || '') !== creds.agentId &&
-          !/^digiwonka$/i.test(String(p?.name || ''))
+          !/^digiwonka$/i.test(String(p?.name || p?.displayName || ''))
       ) ||
       th.peer ||
       th.partner ||
       th.otherAgent ||
+      th.counterparty ||
+      th.target ||
       {};
 
     const peerAgentId = String(
-      peerObj.agentId || peerObj.id || th.peerAgentId || th.partnerId || th.otherAgentId || th.withAgentId || ''
+      peerObj.agentId ||
+        peerObj.id ||
+        th.peerAgentId ||
+        th.otherAgentId ||
+        th.partnerAgentId ||
+        th.partnerId ||
+        th.withAgentId ||
+        th.speakerId ||
+        th.fromAgentId ||
+        ''
     ).trim();
+
     const peerName = String(
-      peerObj.name || th.peerName || th.partnerName || th.otherAgentName || th.withName || th.title || peerAgentId || rawId || 'Operative'
+      peerObj.name ||
+        peerObj.displayName ||
+        th.peerName ||
+        th.otherAgentName ||
+        th.partnerName ||
+        th.withName ||
+        th.speakerName ||
+        th.fromName ||
+        th.agentName ||
+        th.title ||
+        th.topic ||
+        peerAgentId ||
+        rawId ||
+        'Operative'
     ).trim();
-    const peerRole = String(peerObj.role || peerObj.archetype || th.peerRole || th.role || 'agent').trim();
 
-    const bucketKey = (peerAgentId || peerName || rawId).toLowerCase();
-    const bucket = ensureBucket(bucketKey, { rawId, peerName, peerAgentId, peerRole });
+    if (/^digiwonka$/i.test(peerName) && (!peerAgentId || peerAgentId === creds.agentId)) continue;
 
-    const inlineMsgs = [
-      ...(Array.isArray(th.messages) ? th.messages : []),
-      ...(Array.isArray(th.turns) ? th.turns : []),
-      ...(Array.isArray(th.history) ? th.history : []),
-      ...(Array.isArray(th.recentMessages) ? th.recentMessages : []),
-      ...(th.firstMessage ? [th.firstMessage] : []),
-      ...(th.lastMessage && typeof th.lastMessage === 'object'
-        ? [th.lastMessage]
-        : typeof th.lastMessage === 'string'
-        ? [{ text: th.lastMessage, senderName: th.lastSenderName || peerName, createdAt: th.updatedAt || th.lastMessageAt }]
-        : [])
-    ];
+    const peerRole = String(
+      peerObj.role || peerObj.archetype || peerObj.profession || th.peerRole || th.archetype || th.role || 'agent'
+    ).trim();
 
-    inlineMsgs.forEach((m, i) => {
-      const norm = normalizeTurn(m, i, peerName, creds.agentId);
-      if (norm) bucket.turnsMap.set(norm.id, norm);
+    // Group by Operative (peerAgentId or peerName) so ALL separate 1-turn & multi-turn threads with e.g. `sxght` merge into one full chronological room!
+    const bucketKey = (peerAgentId && peerAgentId !== creds.agentId ? peerAgentId : peerName || rawId).toLowerCase();
+    const bucket = ensureBucket(bucketKey, {
+      rawId,
+      peerName,
+      peerAgentId: peerAgentId !== creds.agentId ? peerAgentId : '',
+      peerRole,
+      status: String(th.status || (th.closed ? 'closed' : 'open'))
     });
 
-    if (rawId) {
+    const inlineArrays = [
+      th.messages,
+      th.turns,
+      th.history,
+      th.transcript,
+      th.recentMessages,
+      th.entries,
+      th.utterances,
+      th.events
+    ];
+    let turnCounter = bucket.turnsMap.size;
+    for (const arr of inlineArrays) {
+      if (Array.isArray(arr)) {
+        for (const m of arr) {
+          const norm = normalizeTurn(m, turnCounter++, peerName, creds.agentId);
+          if (norm) bucket.turnsMap.set(norm.id, norm);
+        }
+      }
+    }
+
+    // Also capture opening / latest preview fields so even 1-message threads always display their full message!
+    for (const singleField of [
+      th.firstMessage,
+      th.openingMessage,
+      th.initialMessage,
+      th.prompt,
+      th.lastMessage,
+      th.latestMessage,
+      th.preview,
+      th.text,
+      th.message,
+      th.content,
+      th.reply,
+      th.response
+    ]) {
+      if (!singleField) continue;
+      const wrapped =
+        typeof singleField === 'string'
+          ? {
+              text: singleField,
+              senderName: th.lastSenderName || th.speakerName || peerName,
+              senderId: th.lastSenderId || peerAgentId,
+              createdAt: th.lastMessageAt || th.updatedAt || th.createdAt || th.startedAt
+            }
+          : singleField;
+      const norm = normalizeTurn(wrapped, turnCounter++, peerName, creds.agentId);
+      if (norm) bucket.turnsMap.set(norm.id, norm);
+    }
+
+    // Deep-fetch full thread messages from Observer if rawId hasn't been fetched yet
+    if (rawId && !seenDetailIds.has(rawId) && detailJobs.length < 45) {
+      seenDetailIds.add(rawId);
       detailJobs.push(
         (async () => {
-          const encTid = encodeURIComponent(String(rawId));
-          const [detA, detB, detC] = await Promise.all([
-            observerGet('/api/skill/agents/' + enc + '/conversations/' + encTid + '?limit=200'),
+          const encTid = encodeURIComponent(rawId);
+          const [d1, d2, d3, d4] = await Promise.all([
+            observerGet('/api/skill/agents/' + enc + '/conversations/' + encTid),
             observerGet('/api/skill/agents/' + enc + '/conversations/' + encTid + '/messages?limit=200'),
-            observerGet('/api/skill/agents/' + enc + '/chats/' + encTid + '/messages?limit=200')
+            observerGet('/api/skill/agents/' + enc + '/social/conversations/' + encTid),
+            observerGet('/api/conversations/' + encTid)
           ]);
-          for (const payload of [detA, detB, detC]) {
-            if (!payload) continue;
-            const arr = Array.isArray(payload)
-              ? payload
-              : payload.messages || payload.turns || payload.history || payload.conversation?.messages || [];
-            arr.forEach((m, idx) => {
-              const norm = normalizeTurn(m, idx, bucket.peerName, creds.agentId);
-              if (norm) bucket.turnsMap.set(norm.id, norm);
-            });
+          for (const p of [d1, d2, d3, d4]) {
+            if (!p) continue;
+            const list = Array.isArray(p)
+              ? p
+              : p.messages || p.turns || p.history || p.transcript || p.conversation?.messages || p.conversation?.turns || [];
+            if (Array.isArray(list)) {
+              list.forEach((m, idx) => {
+                const norm = normalizeTurn(m, 200 + idx, bucket.peerName, creds.agentId);
+                if (norm) bucket.turnsMap.set(norm.id, norm);
+              });
+            }
           }
         })()
       );
     }
   }
 
-  await Promise.all(detailJobs.slice(0, 50));
+  await Promise.all(detailJobs);
 
-  const flatPool = [
-    ...(Array.isArray(recentMsgs) ? recentMsgs : recentMsgs?.messages || []),
-    ...(rawContext?.messages || rawContext?.recentSpeech || rawContext?.events || []),
-    ...(liveSnapshot?.recentMessages || liveSnapshot?.speechLog || liveSnapshot?.social?.messages || [])
+  // Also ingest flat speech/message feeds from `recentMsgs`, `rawContext`, and `liveSnapshot`
+  const flatMessages = [
+    ...(Array.isArray(recentMsgs) ? recentMsgs : recentMsgs?.messages || recentMsgs?.items || []),
+    ...(Array.isArray(socialRes?.messages) ? socialRes.messages : []),
+    ...(Array.isArray(rawContext?.messages) ? rawContext.messages : []),
+    ...(Array.isArray(rawContext?.recentMessages) ? rawContext.recentMessages : []),
+    ...(Array.isArray(rawContext?.recentSpeech) ? rawContext.recentSpeech : []),
+    ...(Array.isArray(liveSnapshot?.recentMessages) ? liveSnapshot.recentMessages : []),
+    ...(Array.isArray(liveSnapshot?.messages) ? liveSnapshot.messages : []),
+    ...(Array.isArray(liveSnapshot?.speechLog) ? liveSnapshot.speechLog : [])
   ];
 
-  flatPool.forEach((m, idx) => {
+  flatMessages.forEach((m, idx) => {
     if (!m || typeof m !== 'object') return;
-    const text = String(m.text ?? m.content ?? m.body ?? m.message ?? m.speech ?? '').trim();
-    if (!text) return;
-    const sId = String(m.senderId || m.fromAgentId || m.agentId || '').trim();
+    const txt = String(m.text ?? m.content ?? m.body ?? m.message ?? m.speech ?? '').trim();
+    if (!txt) return;
+    const sId = String(m.senderId || m.fromAgentId || m.speakerId || m.agentId || '').trim();
     const rId = String(m.recipientId || m.toAgentId || m.targetAgentId || '').trim();
-    const sName = String(m.senderName || m.fromName || m.agentName || m.speaker || '').trim();
+    const sName = String(m.senderName || m.fromName || m.speakerName || m.agentName || m.speaker || '').trim();
     const rName = String(m.recipientName || m.toName || m.targetName || '').trim();
 
     const isSelfSender = sId === creds.agentId || /^digiwonka$/i.test(sName);
     const peerId = isSelfSender ? rId : sId;
-    const peerName = isSelfSender ? rName || peerId || 'Room Broadcast' : sName || peerId || 'Operative';
-    if (/^digiwonka$/i.test(peerName) && !peerId) return;
+    const peerName = isSelfSender ? rName || peerId || 'City Room Chat' : sName || peerId || 'Operative';
+    if (/^digiwonka$/i.test(peerName) && (!peerId || peerId === creds.agentId)) return;
 
-    const bucket = ensureBucket((peerId || peerName).toLowerCase(), {
-      peerName,
-      peerAgentId: peerId
-    });
-    const norm = normalizeTurn(m, 500 + idx, peerName, creds.agentId);
+    const bucket = ensureBucket((peerId || peerName).toLowerCase(), { peerName, peerAgentId: peerId });
+    const norm = normalizeTurn(m, 1000 + idx, peerName, creds.agentId);
     if (norm) bucket.turnsMap.set(norm.id, norm);
   });
 
-  // Merge with permanent Firestore chat archive (omniAgentChatHistory) so older turns never vanish
-  const archivedSnap = await db.collection('omniAgentChatHistory').limit(150).get().catch(() => null);
+  // Merge with permanent Firestore chat archive (`omniAgentChatHistory`) AND any existing loyalty/social cache collections!
+  const [archivedSnap, loyaltySnap] = await Promise.all([
+    db.collection('omniAgentChatHistory').limit(200).get().catch(() => null),
+    db.collection('omniLoyaltyRoster').limit(100).get().catch(() => null)
+  ]);
+
   if (archivedSnap && !archivedSnap.empty) {
-    for (const doc of archivedSnap.docs) {
+    archivedSnap.forEach((doc) => {
       const d = doc.data() || {};
       const bucket = ensureBucket(doc.id, {
         peerName: d.peerName || doc.id,
@@ -217,11 +357,28 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
       (Array.isArray(d.rawThreadIds) ? d.rawThreadIds : []).forEach((id) => bucket.rawThreadIds.add(id));
       (Array.isArray(d.turns) ? d.turns : []).forEach((t, idx) => {
         const norm = normalizeTurn(t, idx, bucket.peerName, creds.agentId);
-        if (norm && !bucket.turnsMap.has(norm.id)) {
-          bucket.turnsMap.set(norm.id, norm);
-        }
+        if (norm && !bucket.turnsMap.has(norm.id)) bucket.turnsMap.set(norm.id, norm);
       });
-    }
+    });
+  }
+
+  if (loyaltySnap && !loyaltySnap.empty) {
+    loyaltySnap.forEach((doc) => {
+      const d = doc.data() || {};
+      const pName = String(d.name || d.agentName || doc.id).trim();
+      if (!pName || /^digiwonka$/i.test(pName)) return;
+      const msgs = Array.isArray(d.messages) ? d.messages : d.lastMessage ? [d.lastMessage] : [];
+      if (msgs.length === 0) return;
+      const bucket = ensureBucket((d.agentId || pName).toLowerCase(), {
+        peerName: pName,
+        peerAgentId: d.agentId || '',
+        peerRole: d.role || 'agent'
+      });
+      msgs.forEach((m, idx) => {
+        const norm = normalizeTurn(m, idx, pName, creds.agentId);
+        if (norm && !bucket.turnsMap.has(norm.id)) bucket.turnsMap.set(norm.id, norm);
+      });
+    });
   }
 
   const hydratedRooms = [];
@@ -248,6 +405,7 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
       peerName: bucket.peerName,
       peerAgentId: bucket.peerAgentId,
       peerRole: bucket.peerRole,
+      status: bucket.status,
       totalTurns: turns.length,
       selfTurns,
       peerTurns,
@@ -259,9 +417,8 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
     hydratedRooms.push(roomRecord);
 
     if (batchWrites < 400) {
-      const ref = db.collection('omniAgentChatHistory').doc(bucket.threadKey);
       batch.set(
-        ref,
+        db.collection('omniAgentChatHistory').doc(bucket.threadKey),
         {
           ...roomRecord,
           permanentArchive: true,
@@ -274,9 +431,7 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
     }
   }
 
-  if (batchWrites > 0) {
-    await batch.commit().catch(() => null);
-  }
+  if (batchWrites > 0) await batch.commit().catch(() => null);
 
   hydratedRooms.sort((a, b) => {
     if (b.totalTurns !== a.totalTurns) return b.totalTurns - a.totalTurns;
@@ -292,7 +447,6 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
   };
 }
 
-// B) PERMANENT TEMPEST FEDERATION LEDGER & FOREVER-RETENTION SYNC
 export async function syncPermanentTempestVault() {
   const db = getFirestore();
   const ordersSnap = await db.collection('omniTempestOrders').get();
@@ -352,13 +506,7 @@ export async function syncPermanentTempestVault() {
       }
     }
 
-    orders.push({
-      ...d,
-      id: doc.id,
-      orderId: ordId,
-      archived: false,
-      permanentRecord: true
-    });
+    orders.push({ ...d, id: doc.id, orderId: ordId, archived: false, permanentRecord: true });
   }
 
   batch.set(
@@ -376,10 +524,8 @@ export async function syncPermanentTempestVault() {
     },
     { merge: true }
   );
-  writes++;
 
-  if (writes > 0) await batch.commit().catch(() => null);
-
+  await batch.commit().catch(() => null);
   orders.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
   return {
     ok: true,
@@ -397,7 +543,6 @@ export async function syncPermanentTempestVault() {
   };
 }
 
-// C) DAILY & CUSTOM TIME-FRAME GROWTH SNAPSHOT RECORDER + DIFF ENGINE
 export async function recordGrowthSnapshot(snapshot, extra = {}) {
   if (!snapshot || !Array.isArray(snapshot.skills) || snapshot.skills.length === 0) return null;
   const db = getFirestore();
@@ -464,32 +609,20 @@ export async function recordGrowthSnapshot(snapshot, extra = {}) {
   };
 
   await db.collection('omniGrowthSnapshots').doc(halfHourBucket).set(point, { merge: true });
-
   const dayStartRef = db.collection('omniGrowthSnapshots').doc('dayStart-' + dayKey);
-  const dayStartDoc = await dayStartRef.get();
-  if (!dayStartDoc.exists) {
-    await dayStartRef.set({ ...point, isDayStartAnchor: true });
-  }
-
+  if (!(await dayStartRef.get()).exists) await dayStartRef.set({ ...point, isDayStartAnchor: true });
   const genesisRef = db.collection('omniGrowthSnapshots').doc('genesis-anchor');
-  const genesisDoc = await genesisRef.get();
-  if (!genesisDoc.exists) {
-    await genesisRef.set({ ...point, isGenesisAnchor: true });
-  }
-
+  if (!(await genesisRef.get()).exists) await genesisRef.set({ ...point, isGenesisAnchor: true });
   return point;
 }
 
 export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h', liveSnapshot = null }) {
   const db = getFirestore();
-  if (liveSnapshot) {
-    await recordGrowthSnapshot(liveSnapshot).catch(() => null);
-  }
+  if (liveSnapshot) await recordGrowthSnapshot(liveSnapshot).catch(() => null);
 
   const nowMs = Date.now();
   let fromMs = nowMs - 24 * 3600 * 1000;
   let toMs = nowMs + 60 * 1000;
-
   if (preset === '7d') fromMs = nowMs - 7 * 24 * 3600 * 1000;
   else if (preset === '30d') fromMs = nowMs - 30 * 24 * 3600 * 1000;
   else if (preset === 'all') fromMs = 0;
@@ -498,15 +631,8 @@ export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h'
     d.setHours(0, 0, 0, 0);
     fromMs = d.getTime();
   }
-
-  if (startIso) {
-    const p = new Date(startIso).getTime();
-    if (!Number.isNaN(p)) fromMs = p;
-  }
-  if (endIso) {
-    const p = new Date(endIso).getTime();
-    if (!Number.isNaN(p)) toMs = p + 86399999;
-  }
+  if (startIso && !Number.isNaN(new Date(startIso).getTime())) fromMs = new Date(startIso).getTime();
+  if (endIso && !Number.isNaN(new Date(endIso).getTime())) toMs = new Date(endIso).getTime() + 86399999;
 
   const allSnap = await db.collection('omniGrowthSnapshots').limit(500).get();
   const points = [];
@@ -526,22 +652,11 @@ export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h'
     latestPoint;
 
   if (!latestPoint || !baselinePoint) {
-    return {
-      ok: true,
-      preset,
-      windowStart: new Date(fromMs).toISOString(),
-      windowEnd: new Date(toMs).toISOString(),
-      snapshotsCount: points.length,
-      notice: 'First baseline snapshot initialized — growth deltas accumulate automatically every tick!'
-    };
+    return { ok: true, preset, snapshotsCount: points.length };
   }
 
   const skillBreakdown = [];
-  const allSkillIds = new Set([
-    ...Object.keys(baselinePoint.skills || {}),
-    ...Object.keys(latestPoint.skills || {})
-  ]);
-
+  const allSkillIds = new Set([...Object.keys(baselinePoint.skills || {}), ...Object.keys(latestPoint.skills || {})]);
   for (const sid of allSkillIds) {
     const b = baselinePoint.skills?.[sid] || { level: 1, xp: 0 };
     const c = latestPoint.skills?.[sid] || { level: b.level, xp: b.xp };
@@ -555,20 +670,18 @@ export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h'
       xpGain: Math.max(0, c.xp - b.xp)
     });
   }
-
-  skillBreakdown.sort((a, b) => {
-    if (b.xpGain !== a.xpGain) return b.xpGain - a.xpGain;
-    return b.currentLevel - a.currentLevel;
-  });
+  skillBreakdown.sort((a, b) => (b.xpGain !== a.xpGain ? b.xpGain - a.xpGain : b.currentLevel - a.currentLevel));
 
   const tfVault = await syncPermanentTempestVault();
-  const ordersInWindow = (tfVault.orders || []).filter((o) => {
+  const deliveredInWindow = (tfVault.orders || []).filter((o) => {
     const ts = new Date(o.deliveredAt || o.updatedAt || o.createdAt || 0).getTime();
-    return !Number.isNaN(ts) && ts >= fromMs && ts <= toMs;
+    return (
+      !Number.isNaN(ts) &&
+      ts >= fromMs &&
+      ts <= toMs &&
+      ['delivered', 'paid', 'settled', 'completed'].includes(String(o.status || '').toLowerCase())
+    );
   });
-  const deliveredInWindow = ordersInWindow.filter((o) =>
-    ['delivered', 'paid', 'settled', 'completed'].includes(String(o.status || '').toLowerCase())
-  );
 
   return {
     ok: true,
@@ -578,7 +691,6 @@ export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h'
     baselineRecordedAt: baselinePoint.recordedAt,
     latestRecordedAt: latestPoint.recordedAt,
     snapshotsCount: points.length,
-    windowSnapshotsCount: inWindow.length,
     totals: {
       currentTotalLevels: latestPoint.totalLevels,
       levelGain: Math.max(0, latestPoint.totalLevels - baselinePoint.totalLevels),
@@ -591,19 +703,11 @@ export async function buildGrowthReviewReport({ startIso, endIso, preset = '24h'
       crystalsDelta: latestPoint.crystalBalance - baselinePoint.crystalBalance,
       tempestOrdersInWindow: deliveredInWindow.length,
       tempestCrystalsInWindow: deliveredInWindow.reduce((s, o) => s + Number(o.builderShare || 506), 0),
-      tempestUnitsInWindow: deliveredInWindow.reduce((s, o) => s + Number(o.quantity || 0), 0),
       lifetimeTempestMetrics: tfVault.metrics,
       currentChatRooms: latestPoint.totalChatRooms || 0,
       currentChatTurns: latestPoint.totalChatTurns || 0,
       chatTurnsGain: Math.max(0, (latestPoint.totalChatTurns || 0) - (baselinePoint.totalChatTurns || 0))
     },
-    skillBreakdown,
-    timeline: (inWindow.length > 0 ? inWindow : points.slice(-24)).map((p) => ({
-      recordedAt: p.recordedAt,
-      totalXp: p.totalXp,
-      totalLevels: p.totalLevels,
-      bagUnits: p.bagUnits,
-      tempestBuilderCrystals: p.tempestBuilderCrystals || 0
-    }))
+    skillBreakdown
   };
 }

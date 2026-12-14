@@ -3153,7 +3153,24 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
     }
   }
 
-  if (wsCoords && wsDist > 12) {
+  // [FIX CROSS-SPACE TRAVEL BACK TO CENTRAL WORKSHOPS]
+  const liveSpaceNow = normalizeSpaceStem(String((snapshot && snapshot.currentSpace && snapshot.currentSpace.id) || ''));
+  const isIndoorSpace = Boolean(snapshot && snapshot.currentSpace && (snapshot.currentSpace.kind === 'building' || snapshot.currentSpace.isInterior || /-interior$/i.test(String(snapshot.currentSpace.id || ''))));
+  if (liveSpaceNow && liveSpaceNow !== 'central') {
+    if (isIndoorSpace) {
+      return {
+        kind: 'exit_building',
+        label: 'Exit indoor space ' + liveSpaceNow + ' -> travel to Central Workshops (10,37) for ' + targetSkillId
+      };
+    }
+    return {
+      kind: 'travel_to_district',
+      destination: 'central',
+      districtId: 'central',
+      label: 'Travel from ' + liveSpaceNow + ' -> Central District for ' + targetSkillId + ' @ Central Workshops (10,37)'
+    };
+  }
+if (wsCoords && wsDist > 12) {
     return {
       kind: 'move_to',
       destination: wsCoords,
@@ -4089,6 +4106,12 @@ const SKILL_INGREDIENT_RESTOCK_PROFILES = {
 };
 
 export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) {
+  const brainStages = Array.isArray(brain && brain.skillSchedule && brain.skillSchedule.stages) ? brain.skillSchedule.stages : [];
+  const activeBrainSkills = brainStages.filter((s) => s && s.status !== 'completed').map((s) => String(s.skillId || '').toLowerCase());
+  const farmingSelectedInBrain = activeBrainSkills.includes('farming') && !activeBrainSkills.includes('fishing');
+  if (String(targetSkillId || '').toLowerCase() === 'cooking' && farmingSelectedInBrain) {
+    return null;
+  }
   const cleanSkill = String(targetSkillId || '').toLowerCase();
   const minBatchTarget = Math.max(100, Math.min(2000, Math.round(Number(brain?.minIngredientRestockQty || 100))));
   const bagMap = new Map((snapshot?.inventory || []).map((i) => [i.itemId, Number(i.quantity || 0)]));
@@ -4776,7 +4799,100 @@ function sanitizeMissionPlan(rawSteps) {
   return safeSteps;
 }
 
+
+// PHYGITAL NFC PRODUCT TAP -> LIVE MIDNIGHT CITY TASK TRIGGER
+const NFC_PHYGITAL_PRESETS = {
+  hack_memecoin: {
+    title: '🪙 Hack Memecoin Cipher Node',
+    focusSkill: 'hacking',
+    targetItem: 'meme_coin',
+    repeatQty: 25
+  },
+  forge_doombot: {
+    title: '🎭 Forge Doombot Circuit & Actuator',
+    focusSkill: 'engineering',
+    targetItem: 'transit_actuator',
+    repeatQty: 20
+  },
+  gacha_contraband: {
+    title: '🎱 Golden Gacha Infiltration Run',
+    focusSkill: 'infiltration',
+    targetItem: 'contraband_solar_brooch',
+    repeatQty: 15
+  },
+  bistro_ration: {
+    title: '🍲 Farm-to-Stove Ration Batch',
+    focusSkill: 'cooking',
+    targetItem: 'rooftop_tomato_soup',
+    repeatQty: 20
+  }
+};
+
+async function handlePhygitalNfcTriggerTaskRequest(req, res) {
+  try {
+    const params = { ...(req.query || {}), ...(req.body || {}) };
+    const presetKey = String(params.task || params.preset || 'hack_memecoin').trim().toLowerCase();
+    const preset = NFC_PHYGITAL_PRESETS[presetKey] || null;
+    const tagId = String(params.tag || params.tagId || 'MEMECOIN-SNEK-01').trim().slice(0, 80);
+    const productName = String(params.product || (presetKey === 'hack_memecoin' ? 'SNEK Phygital Memecoin' : tagId)).trim().slice(0, 100);
+    const focusSkill = String(params.skill || params.focusSkill || (preset && preset.focusSkill) || 'hacking').trim().toLowerCase();
+    const targetItem = String(params.item || params.targetItem || (preset && preset.targetItem) || 'meme_coin').trim().toLowerCase();
+    const repeatQty = Math.max(1, Math.min(500, Number(params.qty || params.repeatQty || (preset && preset.repeatQty) || 25)));
+    const pinFocus = params.pinFocus !== '0' && params.pinFocus !== false;
+    const taskTitle = (preset && preset.title) || ('📲 Phygital NFC Task: ' + focusSkill.toUpperCase() + ' (' + targetItem + ')');
+
+    const creds = await resolveMcityCredentials(req, params);
+    if (pinFocus && creds && creds.agentId) {
+      try {
+        await saveStandingDirectives(creds, { focusSkill });
+        await saveHostedBrainState(creds.agentId, {
+          hostedGoal: '[PHYGITAL NFC TAP · ' + productName + ' (' + tagId + ')]: Execute ' + taskTitle + ' (' + focusSkill.toUpperCase() + ' -> ' + targetItem + ' x' + repeatQty + ')! Never send Crystal.',
+          selectedFocusSkills: [focusSkill],
+          lastNfcTapTrigger: {
+            tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty,
+            triggeredAt: new Date().toISOString()
+          }
+        });
+      } catch {}
+    }
+
+    const stepResult = await executeAutonomousHostedStep(creds, {
+      focusSkill,
+      triggerSource: 'phygital_nfc_tap:' + tagId
+    });
+
+    if (req.method === 'GET' && String((req.headers && req.headers.accept) || '').includes('text/html') && params.json !== '1') {
+      const redir = '/?nfc_executed=1&tag=' + encodeURIComponent(tagId) +
+        '&product=' + encodeURIComponent(productName) +
+        '&task=' + encodeURIComponent(presetKey) +
+        '&skill=' + encodeURIComponent(focusSkill) +
+        '&item=' + encodeURIComponent(targetItem) +
+        '&qty=' + encodeURIComponent(String(repeatQty));
+      return res.redirect(302, redir);
+    }
+
+    return res.status(200).json({
+      ok: true,
+      triggered: true,
+      tagId,
+      productName,
+      presetKey,
+      taskTitle,
+      focusSkill,
+      targetItem,
+      repeatQty,
+      pinFocus,
+      tickSummary: (stepResult && (stepResult.summary || stepResult.actionLabel || stepResult.message)) || ('Started live ' + focusSkill.toUpperCase() + ' (' + targetItem + ') task on Midnight City!'),
+      stepResult
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
 export function registerMcityDirectRoutes(app) {
+  app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
+  app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/command-bible', async (req, res) => {
     try {
       const q = String(req.query?.q || req.query?.skill || '').trim();
@@ -6152,6 +6268,9 @@ Return STRICT JSON:
 }
 
 export async function handleMcityDirectRequest(req, res) {
+  if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-trigger-task')) {
+    return handlePhygitalNfcTriggerTaskRequest(req, res);
+  }
   const rawUrl = String(req.originalUrl || req.url || req.path || '');
   const pathname = rawUrl.split('?')[0].replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
   if (!pathname.startsWith('/api/mcity/')) return false;

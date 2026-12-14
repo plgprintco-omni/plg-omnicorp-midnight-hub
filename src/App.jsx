@@ -115,6 +115,46 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 export default function App() {
   const [omniLiveAuthUser, setOmniLiveAuthUser] = React.useState(null);
   const [incomingNfcTapBanner, setIncomingNfcTapBanner] = React.useState(null);
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const isTaskTrigger = params.get('nfc_trigger') === '1' || params.get('nfc_executed') === '1';
+    if (!isTaskTrigger) return;
+    const tagId = params.get('tag') || 'MEMECOIN-SNEK-01';
+    const product = params.get('product') || 'SNEK Phygital Memecoin';
+    const task = params.get('task') || 'hack_memecoin';
+    const skill = params.get('skill') || 'hacking';
+    const item = params.get('item') || 'meme_coin';
+    const qty = params.get('qty') || '25';
+    const alreadyExecuted = params.get('nfc_executed') === '1';
+    setOmniTopPage('digiwonka');
+    setDigiSubSection('omnimd_vault');
+    setIncomingNfcTapBanner({
+      tagId,
+      item: product + ' -> ' + skill.toUpperCase() + ' (' + item + ')',
+      qty,
+      ts: new Date().toLocaleTimeString()
+    });
+    if (!alreadyExecuted) {
+      fetch('/api/mcity/nfc-trigger-task', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tagId, product, task, skill, item, qty: Number(qty) || 25, pinFocus: params.get('pinFocus') !== '0' })
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data && data.tickSummary) {
+            setIncomingNfcTapBanner({
+              tagId,
+              item: product + ' -> ' + data.tickSummary,
+              qty,
+              ts: new Date().toLocaleTimeString()
+            });
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   React.useEffect(() => {
     const unsub = subscribeToAuthChanges((u) => setOmniLiveAuthUser(u));
@@ -1075,6 +1115,12 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           )}
         </div>
       </div>
+      {/* VISIBLE_PHYGITAL_NFC_STUDIO */}
+      {omniTopPage === 'digiwonka' && digiSubSection === 'omnimd_vault' && (
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
+          <OmniWebNfcHardwareBridge defaultAgent="DigiWonka" />
+        </div>
+      )}
 
       {omniTopPage === 'super_admin' && isSuperAdmin && (
         <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
