@@ -210,85 +210,146 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
     }
   };
 
+  const decodeNdefRecordPayload = (record) => {
+    if (!record || !record.data) return "";
+    try {
+      const bytes = new Uint8Array(record.data.buffer, record.data.byteOffset, record.data.byteLength);
+      if (record.recordType === "url" || record.recordType === "absolute-url") {
+        return new TextDecoder().decode(bytes);
+      }
+      if (record.recordType === "text" && bytes.length > 1) {
+        const langLen = bytes[0] & 0x3f;
+        return new TextDecoder().decode(bytes.subarray(1 + langLen));
+      }
+      return new TextDecoder().decode(bytes);
+    } catch {
+      return "";
+    }
+  };
+
   const handleScanPhysicalTag = async () => {
-    if (!('NDEFReader' in window)) {
-      await handleExecuteLiveTapNow('');
+    if (!("NDEFReader" in window)) {
+      await handleExecuteLiveTapNow("");
       return;
     }
     setScanningNfc(true);
-    setStatusLog('📡 Web NFC Scanner ARMED — tap your NFC-rigged Memecoin, Mask, or OMNIcard to the back of your phone...');
+    setStatusLog("📡 Web NFC Scanner ARMED — hold your flashed Memecoin, Mask, or OMNIcard to the back of your phone...");
     try {
       const ndef = new window.NDEFReader();
       await ndef.scan();
       ndef.onreading = async (event) => {
-        const serial = event?.serialNumber || 'UID-VERIFIED';
+        const serial = event?.serialNumber || "UID-VERIFIED";
+        let scannedUrl = "";
+        const recs = (event && event.message && event.message.records) || [];
+        for (const r of recs) {
+          const decoded = decodeNdefRecordPayload(r).trim();
+          if (decoded.startsWith("http://") || decoded.startsWith("https://") || decoded.includes("nfc_trigger=") || decoded.includes("nfc-trigger-task")) {
+            scannedUrl = decoded;
+            break;
+          }
+        }
+        let overridePayload = null;
+        if (scannedUrl) {
+          try {
+            const parsed = new URL(scannedUrl, window.location.origin);
+            const sp = parsed.searchParams;
+            overridePayload = {
+              tagLabel: sp.get("tag") || sp.get("tagId") || tagLabel,
+              productName: sp.get("product") || productName,
+              presetId: sp.get("task") || sp.get("preset") || selectedPresetId,
+              skill: sp.get("skill") || sp.get("focusSkill") || taskSkill,
+              item: sp.get("item") || sp.get("targetItem") || targetItem,
+              qty: Math.max(1, Math.min(500, Number(sp.get("qty") || repeatQty) || 25)),
+              pinFocus: sp.get("pinFocus") ? sp.get("pinFocus") !== "0" : autoPinSchedule
+            };
+            setTagLabel(overridePayload.tagLabel);
+            setProductName(overridePayload.productName);
+            setSelectedPresetId(overridePayload.presetId);
+            setTaskSkill(overridePayload.skill);
+            setTargetItem(overridePayload.item);
+            setRepeatQty(overridePayload.qty);
+          } catch {}
+        }
         setScanningNfc(false);
-        await handleExecuteLiveTapNow(serial);
+        await handleExecuteLiveTapNow(serial, overridePayload);
       };
     } catch (err) {
       setScanningNfc(false);
-      setStatusLog('NFC Scan error: ' + (err?.message || err));
+      setStatusLog("NFC Scan error: " + (err?.message || err));
     }
   };
 
   const nfcControlGate = evaluateAgentControlAccess({ authUser, agentName: defaultAgent });
 
-  const handleExecuteLiveTapNow = async (hardwareUid = '') => {
+  const handleExecuteLiveTapNow = async (hardwareUid = "", tagOverride = null) => {
     if (!nfcControlGate.allowed) {
-      setStatusLog('🔒 ' + nfcControlGate.message);
+      setStatusLog("🔒 " + nfcControlGate.message);
       return;
     }
+    const effProduct = (tagOverride && tagOverride.productName) || productName;
+    const effTag = (tagOverride && tagOverride.tagLabel) || tagLabel;
+    const effPreset = (tagOverride && tagOverride.presetId) || selectedPresetId;
+    const effSkill = (tagOverride && tagOverride.skill) || taskSkill;
+    const effItem = (tagOverride && tagOverride.item) || targetItem;
+    const effQty = (tagOverride && tagOverride.qty) || cleanQty;
+    const effPin = tagOverride && typeof tagOverride.pinFocus === "boolean" ? tagOverride.pinFocus : autoPinSchedule;
+
     setFiringTap(true);
-    setStatusLog('⚡ Tapping "' + productName + '" (' + tagLabel + ') -> dispatching live ' + taskSkill.toUpperCase() + ' (' + targetItem + ' ×' + cleanQty + ') task to ' + defaultAgent + '...');
+    setStatusLog("⚡ Tapping \"" + effProduct + "\" (" + effTag + ") -> dispatching live " + effSkill.toUpperCase() + " (" + effItem + " ×" + effQty + ") task to " + defaultAgent + "...");
     try {
-      if (bridgeMode === 'task_trigger') {
-        const res = await fetch('/api/mcity/nfc-trigger-task', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+      if (bridgeMode === "task_trigger") {
+        let idTok = "";
+        try { idTok = await ensureRecruitIdToken({ allowInteractiveFallback: false }); } catch {}
+        const res = await fetch("/api/mcity/nfc-trigger-task", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(idTok ? { Authorization: "Bearer " + idTok } : {})
+          },
           body: JSON.stringify({
-            tagId: hardwareUid ? (tagLabel + ' [' + hardwareUid + ']') : tagLabel,
-            product: productName,
-            task: selectedPresetId,
-            skill: taskSkill,
-            item: targetItem,
-            qty: cleanQty,
-            pinFocus: autoPinSchedule
+            tagId: hardwareUid ? (effTag + " [" + hardwareUid + "]") : effTag,
+            product: effProduct,
+            task: effPreset,
+            skill: effSkill,
+            item: effItem,
+            qty: effQty,
+            pinFocus: effPin
           })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data?.ok === false) {
-          throw new Error(data?.error || ('HTTP ' + res.status));
+          throw new Error(data?.error || ("HTTP " + res.status));
         }
         setLastExecution({
           ts: new Date().toLocaleTimeString(),
-          productName: data.productName || productName,
-          tagId: data.tagId || tagLabel,
-          skill: data.focusSkill || taskSkill,
-          targetItem: data.targetItem || targetItem,
-          qty: data.repeatQty || cleanQty,
-          summary: data.tickSummary || 'Live task started in Midnight City!'
+          productName: data.productName || effProduct,
+          tagId: data.tagId || effTag,
+          skill: data.focusSkill || effSkill,
+          targetItem: data.targetItem || effItem,
+          qty: data.repeatQty || effQty,
+          summary: data.tickSummary || "Live task started in Midnight City!"
         });
-        setStatusLog('🚀 LIVE TASK DISPATCHED! [' + (data.productName || productName) + '] -> ' + (data.tickSummary || 'Started in Midnight City!'));
-        if (typeof onTaskTriggered === 'function') onTaskTriggered(data);
+        setStatusLog("🚀 LIVE TASK DISPATCHED! [" + (data.productName || effProduct) + "] -> " + (data.tickSummary || "Started in Midnight City!"));
+        if (typeof onTaskTriggered === "function") onTaskTriggered(data);
       } else {
-        const res = await fetch('/api/nfc/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+        const res = await fetch("/api/nfc/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            tenantUid: authUser?.uid || 'founder_test',
-            tagId: tagLabel,
-            itemId: targetItem,
-            quantity: cleanQty,
+            tenantUid: authUser?.uid || "founder_test",
+            tagId: effTag,
+            itemId: effItem,
+            quantity: effQty,
             askPrice: cleanAsk,
             takerAgentId: takerAgentId.trim() || undefined,
-            nonce: 'tap_' + Date.now()
+            nonce: "tap_" + Date.now()
           })
         });
         const txt = await res.text();
-        setStatusLog('📡 Trade Escrow NFC Endpoint (/api/nfc/scan) HTTP ' + res.status + ': ' + txt.slice(0, 180));
+        setStatusLog("📡 Trade Escrow NFC Endpoint (/api/nfc/scan) HTTP " + res.status + ": " + txt.slice(0, 180));
       }
     } catch (err) {
-      setStatusLog('❌ Trigger error: ' + (err?.message || err));
+      setStatusLog("❌ Trigger error: " + (err?.message || err));
     } finally {
       setFiringTap(false);
     }

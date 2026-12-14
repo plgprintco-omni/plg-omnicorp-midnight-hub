@@ -4972,14 +4972,19 @@ async function requireMcityAgentOwnerMiddleware(req, res, next) {
 
 async function handlePhygitalNfcTriggerTaskRequest(req, res) {
   try {
-    const accessCheck = await enforceRequestAgentOwnership(req, params);
-    if (!accessCheck.allowed) {
-      return res.status(403).json({ ok: false, error: accessCheck.message, code: accessCheck.code });
+    const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+    const accessCheck = req.omniVerifiedOwner || (await enforceRequestAgentOwnership(req, params));
+    if (!accessCheck || !accessCheck.allowed) {
+      return res.status(403).json({
+        ok: false,
+        blocked: true,
+        code: (accessCheck && accessCheck.code) || "GOOGLE_SIGN_IN_REQUIRED",
+        error: (accessCheck && accessCheck.message) || "Sign in with Google to trigger Phygital NFC tasks."
+      });
     }
 
-    const params = { ...(req.query || {}), ...(req.body || {}) };
     const presetKey = String(params.task || params.preset || 'hack_memecoin').trim().toLowerCase();
-    const preset = NFC_PHYGITAL_PRESETS[presetKey] || null;
+    const preset = (typeof NFC_PHYGITAL_PRESETS !== "undefined" && NFC_PHYGITAL_PRESETS[presetKey]) || null;
     const tagId = String(params.tag || params.tagId || 'MEMECOIN-SNEK-01').trim().slice(0, 80);
     const productName = String(params.product || (presetKey === 'hack_memecoin' ? 'SNEK Phygital Memecoin' : tagId)).trim().slice(0, 100);
     const focusSkill = String(params.skill || params.focusSkill || (preset && preset.focusSkill) || 'hacking').trim().toLowerCase();
@@ -4996,7 +5001,14 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
           hostedGoal: '[PHYGITAL NFC TAP · ' + productName + ' (' + tagId + ')]: Execute ' + taskTitle + ' (' + focusSkill.toUpperCase() + ' -> ' + targetItem + ' x' + repeatQty + ')! Never send Crystal.',
           selectedFocusSkills: [focusSkill],
           lastNfcTapTrigger: {
-            tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty,
+            tagId,
+            productName,
+            presetKey,
+            taskTitle,
+            focusSkill,
+            targetItem,
+            repeatQty,
+            triggeredByEmail: (accessCheck.authUser && accessCheck.authUser.email) || "",
             triggeredAt: new Date().toISOString()
           }
         });

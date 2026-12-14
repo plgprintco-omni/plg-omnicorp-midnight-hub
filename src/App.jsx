@@ -136,9 +136,15 @@ export default function App() {
       ts: new Date().toLocaleTimeString()
     });
     if (!alreadyExecuted) {
-      fetch('/api/mcity/nfc-trigger-task', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      let nfcColdTapFired = false;
+      const unsubTapAuth = subscribeToAuthChanges(async (u) => {
+        if (!u || nfcColdTapFired) return;
+        nfcColdTapFired = true;
+        let tok = "";
+        try { tok = await u.getIdToken(); } catch {}
+        fetch('/api/mcity/nfc-trigger-task', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
         body: JSON.stringify({ tagId, product, task, skill, item, qty: Number(qty) || 25, pinFocus: params.get('pinFocus') !== '0' })
       })
         .then((r) => r.json())
@@ -153,6 +159,8 @@ export default function App() {
           }
         })
         .catch(() => {});
+      });
+      return () => { if (typeof unsubTapAuth === 'function') unsubTapAuth(); };
     }
   }, []);
 
