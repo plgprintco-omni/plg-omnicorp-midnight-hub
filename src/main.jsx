@@ -24,7 +24,7 @@ function OmniRootShell() {
           padding: '7px 16px',
           display: 'flex',
           flexWrap: 'wrap',
-          justifyContent: 'space-between',
+          justifyContent: 'center',
           alignItems: 'center',
           gap: '10px',
           fontFamily: 'Inter, system-ui, sans-serif'

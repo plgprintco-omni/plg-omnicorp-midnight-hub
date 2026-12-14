@@ -11,3 +11,31 @@
     background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
   }
 }
+
+/* OMNIHUB MOBILE & TOUCH ERGONOMICS */
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 640px) {
+  /* Prevent wide modals, code blocks, and floating docks from overflowing mobile viewports */
+  .max-w-\[1660px\] {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+
+  /* Ensure comfortable touch targets & clean wrapping on phone screens */
+  button {
+    min-height: 34px;
+    touch-action: manipulation;
+  }
+
+  /* Keep bottom-right floating Agent Dock crisp and non-clipping on narrow 360px phones */
+  .fixed.bottom-4.right-4 {
+    right: 0.5rem !important;
+    bottom: 0.5rem !important;
+    max-width: calc(100vw - 1rem) !important;
+  }
+}

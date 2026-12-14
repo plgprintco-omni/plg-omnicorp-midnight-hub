@@ -112,6 +112,38 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 }
 
 export default function App() {
+  const [omniLiveAuthUser, setOmniLiveAuthUser] = React.useState(null);
+  const [incomingNfcTapBanner, setIncomingNfcTapBanner] = React.useState(null);
+
+  React.useEffect(() => {
+    const unsub = subscribeToAuthChanges((u) => setOmniLiveAuthUser(u));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
+
+  // Auto-route physical NFC OMNIcard / Gacha / Totem taps (?nfc=1, ?tap=..., ?nfc_item=..., ?tab=nfc)
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const nfcFlag = params.get('nfc') || params.get('tap') || params.get('nfc_item') || params.get('totem') || (params.get('tab') === 'nfc' ? '1' : '');
+    if (nfcFlag) {
+      const tappedItem = params.get('nfc_item') || params.get('item') || '';
+      const tappedQty = params.get('qty') || '1';
+      const tappedTagId = params.get('tag') || params.get('totem') || params.get('tap') || 'OMNICARD-LIVE';
+      const tappedHmac = params.get('sig') || params.get('hmac') || '';
+      setIncomingNfcTapBanner({
+        tagId: tappedTagId,
+        item: tappedItem,
+        qty: tappedQty,
+        sig: tappedHmac,
+        ts: new Date().toLocaleTimeString()
+      });
+      try {
+        setOmniTopPage('digiwonka');
+        setDigiSubSection('omnimd_vault');
+      } catch {}
+    }
+  }, []);
+
   // OMNI_ARRIVAL_IGNITION_WATCHDOG: Immediately ignites task the moment DigiWonka arrives (TRAVELING -> IDLE) or sits IDLE
   useEffect(() => {
     let busy = false;
@@ -871,6 +903,30 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           : '')
       }</style>
 
+      {incomingNfcTapBanner && (
+        <div className="mx-auto max-w-[1660px] px-3 pt-2 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-cyan-400 bg-cyan-950/90 px-4 py-2.5 text-xs text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.35)]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-cyan-300 animate-ping" />
+              <strong className="text-cyan-200">📲 PHYGITAL NFC TAG DETECTED ({incomingNfcTapBanner.tagId})</strong>
+              {incomingNfcTapBanner.item && (
+                <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-emerald-300 font-bold">
+                  Payload: {incomingNfcTapBanner.item} ×{incomingNfcTapBanner.qty}
+                </span>
+              )}
+              <span className="text-slate-300">Routed straight to Phygital NFC Ops ({incomingNfcTapBanner.ts})</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIncomingNfcTapBanner(null)}
+              className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+            >
+              Dismiss ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="sticky top-0 z-40 border-b-2 border-cyan-500/45 bg-[#030714]/95 backdrop-blur-md shadow-[0_10px_35px_rgba(0,0,0,0.85)] font-mono">
         <div className="mx-auto max-w-[1660px] px-3 sm:px-5 py-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -921,15 +977,25 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
               >
                 📡 OMNIscan (Alt+B)
               </button>
-              <button
-                type="button"
-                onClick={() => (typeof user !== 'undefined' && authUser ? setShowKeyVaultModal(true) : handleOmniGoogleSignIn())}
-                className="rounded-xl border border-emerald-400/85 bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-black text-emerald-100 hover:bg-emerald-500/40"
-              >
-                {typeof user !== 'undefined' && user
-                  ? (isSuperAdmin ? '👑 Admin Vault' : '🔒 Key Vault')
-                  : '🔑 Google Sign-In'}
-              </button>
+              {Boolean(omniLiveAuthUser || authUser) ? (
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  title={`Signed in as ${(omniLiveAuthUser?.email || 'Verified Operator')}`}
+                  className="rounded-xl border border-emerald-400/80 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-black text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.25)] cursor-default select-none opacity-95"
+                >
+                  ✅ Signed In
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOmniGoogleSignIn}
+                  className="rounded-xl border border-emerald-400/70 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-black text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
+                >
+                  🔑 Google Sign-In
+                </button>
+              )}
               {(isSuperAdmin || !(typeof user !== 'undefined' && user)) && (
                 <button
                   type="button"
@@ -952,7 +1018,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           </div>
 
           {omniTopPage === 'digiwonka' && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-cyan-500/20 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-cyan-500/20 pt-2 text-center">
               <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 mr-1">
                 {activeOperativeLabel}:
               </span>
