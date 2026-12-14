@@ -1,4 +1,4 @@
-import { ensureArrivedAndWorking } from './mcityArrivalIgnition.js';
+import { ensureArrivedAndWorking, resolveSafeFounderOrTenantCreds } from './mcityArrivalIgnition.js';
 import { handleOmniSaasAndAdminRoutes, verifyRequestGoogleUser } from './omniSaasMultiTenantVault.js';
 import { fetchAndPersistFullAgentThreads, syncPermanentTempestVault, recordGrowthSnapshot, buildGrowthReviewReport } from './omniPermanentVaultAndReview.js';
 import { resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
@@ -851,17 +851,20 @@ export const omniApi = onRequest(
   }
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
   const _arrPath = String(req.originalUrl || req.url || req.path || "").split("?")[0].replace(/\/+$/, "");
-  if (req.method === "POST" && /\/api\/mcity\/(arrival-ignite|hosted-cron-tick)$/i.test(_arrPath)) {
+  if (req.method === "POST" && /\/api\/mcity\/(anti-idle-tick|arrival-ignite|hosted-cron-tick)$/i.test(_arrPath)) {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     try {
       const b = req.body && typeof req.body === "object" ? req.body : {};
-      const creds = await resolveMcityCredentials(req, b);
-      const activeSkill = String(b.focusSkill || b.skillId || "cooking").trim().toLowerCase();
-      const result = await ensureArrivedAndWorking(creds, activeSkill, 15000);
-      res.status(200).json(result);
+      const creds = await resolveSafeFounderOrTenantCreds(req, b);
+      const activeSkill = String(
+        b.focusSkill || b.activeSkill || b.skillId || b.skill || b.activeStage?.skillId || b.activeStage?.skill || "cooking"
+      ).trim().toLowerCase();
+      const result = await ensureArrivedAndWorking(creds, activeSkill, 14000);
+      res.status(200).json({ ok: true, triggered: Boolean(result?.ignited || result?.stillTraveling), ...result });
     } catch (err) {
-      res.status(400).json({ ok: false, error: err.message });
+      console.error("[anti-idle-tick/arrival-ignite error]:", err);
+      res.status(200).json({ ok: false, skipped: true, error: String(err?.message || err) });
     }
     return;
   }

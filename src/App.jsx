@@ -104,7 +104,7 @@ function parseCsvRow(line) {
 }
 
 function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8') {
-  const blob = (authUser?.email?.toLowerCase() !== OMNI_ADMIN_EMAIL.toLowerCase() && !isSaasAccessUnlocked() ? (() => { alert('Omnicorp Access Gate: Join the Omnicorp group in Midnight City and settle Crystal dues to DigiWonka in the top Vault bar to download OMNImd files.'); throw new Error('Paywall locked'); })() : null) || new Blob([content], { type: mime });
+  const blob = ((saasTenantState?.authUser)?.email?.toLowerCase() !== OMNI_ADMIN_EMAIL.toLowerCase() && !isSaasAccessUnlocked() ? (() => { alert('Omnicorp Access Gate: Join the Omnicorp group in Midnight City and settle Crystal dues to DigiWonka in the top Vault bar to download OMNImd files.'); throw new Error('Paywall locked'); })() : null) || new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -160,12 +160,12 @@ export default function App() {
   const [saasTenantState, setSaasTenantState] = React.useState(null);
   const [showKeyVaultModal, setShowKeyVaultModal] = React.useState(false);
   const isSuperAdmin = Boolean(
-    (typeof user !== 'undefined' && user?.email && user.email.toLowerCase() === 'plgprintco@gmail.com') ||
+    (typeof user !== 'undefined' && (saasTenantState?.authUser)?.email && (saasTenantState?.authUser)?.email.toLowerCase() === 'plgprintco@gmail.com') ||
     saasTenantState?.authUser?.isSuperAdmin
   );
   const activeOperativeLabel = isSuperAdmin
     ? '🤖 DIGIWONKA'
-    : '🤖 ' + String(saasTenantState?.keyVaultStatus?.agentName || user?.displayName || 'MY OPERATIVE').toUpperCase();
+    : '🤖 ' + String(saasTenantState?.keyVaultStatus?.agentName || (saasTenantState?.authUser)?.displayName || 'MY OPERATIVE').toUpperCase();
 
   const refreshSaasProfile = React.useCallback(async (u = typeof user !== 'undefined' ? user : null) => {
     if (!u || typeof u.getIdToken !== 'function') {
@@ -928,7 +928,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
               </button>
               <button
                 type="button"
-                onClick={() => (typeof user !== 'undefined' && user ? setShowKeyVaultModal(true) : handleOmniGoogleSignIn())}
+                onClick={() => (typeof user !== 'undefined' && authUser ? setShowKeyVaultModal(true) : handleOmniGoogleSignIn())}
                 className="rounded-xl border border-emerald-400/85 bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-black text-emerald-100 hover:bg-emerald-500/40"
               >
                 {typeof user !== 'undefined' && user
