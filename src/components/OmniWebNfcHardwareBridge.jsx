@@ -1,3 +1,4 @@
+import OmniNfcPreemptConfirmModal from './OmniNfcPreemptConfirmModal.jsx';
 import { evaluateAgentControlAccess } from '../utils/agentOwnershipGuard.js';
 import React, { useEffect, useState } from 'react';
 import { subscribeToAuthChanges, subscribeToTenantNfcQueue, ensureRecruitIdToken } from '../firebase';
@@ -86,6 +87,7 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
   const [showQr, setShowQr] = useState(false);
   const [statusLog, setStatusLog] = useState('');
   const [lastExecution, setLastExecution] = useState(null);
+  const [nfcPreemptModalData, setNfcPreemptModalData] = useState(null);
   const [queueRows, setQueueRows] = useState([]);
   const [decidingId, setDecidingId] = useState('');
 
@@ -227,7 +229,7 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
 
   const handleFlashPhysicalTag = async () => {
     if (!('NDEFReader' in window)) {
-      setStatusLog('ℹ️ Direct browser NFC tag writing requires Chrome on Android (e.g. your Galaxy S23 Ultra). On PC, click "📋 Copy NDEF URL" or "📱 Phone QR" to write via NFC Tools, or click "⚡ Simulate Physical Tap Now" to launch the live Memecoin Hack task right now!');
+      setStatusLog('ℹ️ Direct browser NFC tag writing requires Chrome on Android (e.g. your Galaxy S23 Ultra). On PC, click "📋 Copy NDEF URL" or "📱 Phone QR" to write via NFC Tools, or click "🚀 Push Task Now" to launch the live Memecoin Hack task right now!');
       return;
     }
     setWritingNfc(true);
@@ -314,7 +316,7 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
 
   const nfcControlGate = evaluateAgentControlAccess({ authUser, agentName: defaultAgent });
 
-  const handleExecuteLiveTapNow = async (hardwareUid = "", tagOverride = null) => {
+  const handleExecuteLiveTapNow = async (hardwareUid = "", tagOverride = null, executionMode = "ask_if_busy") => {
     if (!nfcControlGate.allowed) {
       setStatusLog("🔒 " + nfcControlGate.message);
       return;
@@ -346,13 +348,26 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
             skill: effSkill,
             item: effItem,
             qty: effQty,
-            pinFocus: effPin
+            pinFocus: effPin,
+            executionMode,
+            forcePush: executionMode === "preempt_and_resume"
           })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data?.ok === false) {
           throw new Error(data?.error || ("HTTP " + res.status));
         }
+        if (data.needsConfirmation) {
+          setNfcPreemptModalData({
+            hardwareUid,
+            tagOverride: { tagLabel: effTag, productName: effProduct, presetId: effPreset, skill: effSkill, item: effItem, qty: effQty, pinFocus: effPin },
+            currentTaskLabel: data.currentTaskLabel,
+            incomingTask: data.incomingTask || { tagId: effTag, productName: effProduct, focusSkill: effSkill, targetItem: effItem, repeatQty: effQty }
+          });
+          setStatusLog("⏸️ Active task detected (" + data.currentTaskLabel + ") — confirm whether to stop it & start [" + effProduct + "] (auto-resumes after)!");
+          return;
+        }
+        setNfcPreemptModalData(null);
         setLastExecution({
           ts: new Date().toLocaleTimeString(),
           productName: data.productName || effProduct,
@@ -656,6 +671,13 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
           ))}
         </div>
       )}
+      <OmniNfcPreemptConfirmModal
+        promptData={nfcPreemptModalData}
+        busy={firingTap}
+        onConfirmStopAndStart={() => nfcPreemptModalData && handleExecuteLiveTapNow(nfcPreemptModalData.hardwareUid, nfcPreemptModalData.tagOverride, "preempt_and_resume")}
+        onQueueAfterCurrent={() => nfcPreemptModalData && handleExecuteLiveTapNow(nfcPreemptModalData.hardwareUid, nfcPreemptModalData.tagOverride, "queue_after")}
+        onCancel={() => setNfcPreemptModalData(null)}
+      />
     </div>
   );
 }

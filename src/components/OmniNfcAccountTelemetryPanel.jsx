@@ -1,3 +1,4 @@
+import OmniNfcPreemptConfirmModal from './OmniNfcPreemptConfirmModal.jsx';
 import React, { useEffect, useState, useCallback } from 'react';
 import { subscribeToAuthChanges, signInWithGoogle, ensureRecruitIdToken } from '../firebase';
 import { evaluateAgentControlAccess } from '../utils/agentOwnershipGuard.js';
@@ -73,45 +74,70 @@ export default function OmniNfcAccountTelemetryPanel({
     return () => clearInterval(timer);
   }, [authUser?.email, fetchAccountNfcTaps]);
 
-  const handleTriggerPresetOrRetap = async (presetObj) => {
+  const [pendingPreemptPrompt, setPendingPreemptPrompt] = useState(null);
+
+  const executeNfcDispatchWithMode = async (presetObj, executionMode = "preempt_and_resume") => {
     if (!accessGate.allowed) {
-      setFeedback('🔒 ' + accessGate.message);
+      setFeedback("🔒 " + accessGate.message);
       return;
     }
-    const key = presetObj.id || presetObj.tagId || 'tap';
+    const key = presetObj.id || presetObj.tagId || "tap";
     setBusyId(key);
-    setFeedback('⚡ Dispatching Phygital NFC Task [' + (presetObj.product || presetObj.productName) + ']...');
+    setFeedback("🚀 Pushing Phygital NFC Task [" + (presetObj.product || presetObj.productName) + "]...");
     try {
-      let idTok = '';
+      let idTok = "";
       try { idTok = await ensureRecruitIdToken({ allowInteractiveFallback: false }); } catch {}
-      const res = await fetch('/api/mcity/nfc-trigger-task', {
-        method: 'POST',
+      const isExistingInProgress = presetObj.id && presetObj.status === "in_progress" && Number(presetObj.completedUnits || 0) === 0;
+      const res = await fetch("/api/mcity/nfc-trigger-task", {
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json',
-          ...(idTok ? { Authorization: 'Bearer ' + idTok } : {})
+          "Content-Type": "application/json",
+          ...(idTok ? { Authorization: "Bearer " + idTok } : {})
         },
         body: JSON.stringify({
-          tagId: presetObj.tagId || 'MEMECOIN-SNEK-01',
-          product: presetObj.product || presetObj.productName || 'SNEK Phygital Memecoin',
-          task: presetObj.presetKey || presetObj.id || 'hack_memecoin',
-          skill: presetObj.focusSkill || presetObj.skill || 'hacking',
-          item: presetObj.targetItem || presetObj.item || 'meme_coin',
+          ...(isExistingInProgress ? { existingTapId: presetObj.id } : {}),
+          tagId: presetObj.tagId || "MEMECOIN-SNEK-01",
+          product: presetObj.product || presetObj.productName || "SNEK Phygital Memecoin",
+          task: presetObj.presetKey || presetObj.id || "hack_memecoin",
+          skill: presetObj.focusSkill || presetObj.skill || "hacking",
+          item: presetObj.targetItem || presetObj.item || "meme_coin",
           qty: Number(presetObj.repeatQty || presetObj.qty || 25),
           pinFocus: true,
-          deviceOrigin: detectDeviceLabel(typeof navigator !== 'undefined' ? navigator.userAgent : '')
+          executionMode,
+          forcePush: executionMode === "preempt_and_resume",
+          deviceOrigin: presetObj.deviceOrigin || detectDeviceLabel(typeof navigator !== "undefined" ? navigator.userAgent : "")
         })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.ok === false) {
-        throw new Error(data?.error || ('HTTP ' + res.status));
+        throw new Error(data?.error || ("HTTP " + res.status));
       }
-      setFeedback('🚀 Dispatched [' + (data.productName || presetObj.product) + '] -> ' + (data.tickSummary || 'Task active & synced across all devices!'));
+      if (data.needsConfirmation) {
+        setPendingPreemptPrompt({
+          currentTaskLabel: data.currentTaskLabel,
+          incomingTask: { ...presetObj, ...(data.incomingTask || {}) }
+        });
+        setFeedback("⏸️ Active task detected — confirm whether to stop current task & auto-resume after!");
+        return;
+      }
+      setPendingPreemptPrompt(null);
+      setFeedback("🚀 " + (data.tickSummary || ("Pushed [" + (data.productName || presetObj.product) + "] — auto-resumes previous task on completion!")));
       await fetchAccountNfcTaps();
     } catch (err) {
-      setFeedback('❌ ' + (err?.message || err));
+      setFeedback("❌ " + (err?.message || err));
     } finally {
-      setBusyId('');
+      setBusyId("");
     }
+  };
+
+  // Ask for confirmation if an active task is currently running!
+  const handleTriggerPresetOrRetap = async (presetObj) => {
+    await executeNfcDispatchWithMode(presetObj, "ask_if_busy");
+  };
+
+  // Direct `🚀 Push Task` button: checks if busy -> prompts to stop current & auto-resume!
+  const handlePushTaskButton = async (presetObj) => {
+    await executeNfcDispatchWithMode(presetObj, "ask_if_busy");
   };
 
   const handleMarkCompleted = async (tapDocId) => {
@@ -214,6 +240,21 @@ export default function OmniNfcAccountTelemetryPanel({
               <span>Task: <strong className="text-emerald-300">{String(latestTap.focusSkill || '').toUpperCase()}</strong> • {latestTap.targetItem} ×{latestTap.repeatQty}</span>
               <span className="text-slate-400">{latestTap.deviceOrigin || detectDeviceLabel(latestTap.userAgent)} • {latestTap.createdAt ? new Date(latestTap.createdAt).toLocaleTimeString() : 'Live'}</span>
             </div>
+                        {!latestDone && (
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-amber-300 truncate">
+                  {latestTap.resumeTaskLabel ? ("🔄 Auto-resumes: " + latestTap.resumeTaskLabel) : "⏸️ Waiting to preempt active schedule"}
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(busyId)}
+                  onClick={() => handlePushTaskButton(latestTap)}
+                  className="shrink-0 rounded-lg border border-emerald-400 bg-emerald-500/25 px-2.5 py-1 text-[10px] font-black text-emerald-100 hover:bg-emerald-500/35 cursor-pointer"
+                >
+                  🚀 Push Task
+                </button>
+              </div>
+            )}
             <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className={'h-full transition-all ' + (latestDone ? 'bg-emerald-400' : 'bg-gradient-to-r from-cyan-400 to-fuchsia-400')}
@@ -264,6 +305,13 @@ export default function OmniNfcAccountTelemetryPanel({
             {feedback}
           </div>
         )}
+      <OmniNfcPreemptConfirmModal
+        promptData={pendingPreemptPrompt}
+        busy={Boolean(busyId)}
+        onConfirmStopAndStart={() => pendingPreemptPrompt && executeNfcDispatchWithMode(pendingPreemptPrompt.incomingTask, "preempt_and_resume")}
+        onQueueAfterCurrent={() => pendingPreemptPrompt && executeNfcDispatchWithMode(pendingPreemptPrompt.incomingTask, "queue_after")}
+        onCancel={() => setPendingPreemptPrompt(null)}
+      />
       </div>
     );
   }
@@ -416,11 +464,25 @@ export default function OmniNfcAccountTelemetryPanel({
                       onClick={() => handleTriggerPresetOrRetap(tap)}
                       className="rounded-lg border border-cyan-400/60 bg-cyan-500/15 px-2.5 py-1 text-[10.5px] font-bold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
                     >
-                      ⚡ Re-Tap
+                      🚀 Push Task
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === tap.id}
+                      onClick={() => executeNfcDispatchWithMode(tap, "preempt_and_resume")}
+                      title="Force-push immediately (stops current task & auto-resumes when finished)"
+                      className="rounded-lg border border-fuchsia-400/75 bg-fuchsia-500/20 px-2.5 py-1 text-[10.5px] font-black text-fuchsia-100 hover:bg-fuchsia-500/30 cursor-pointer"
+                    >
+                      ⚡ Force Now
                     </button>
                   </div>
                 </div>
 
+                {tap.resumeTaskLabel && !isDone && (
+                  <div className="mt-1.5 text-[10.5px] text-amber-300 font-bold">
+                    🔄 Auto-Resumes on 100% Completion: <span className="text-white">{tap.resumeTaskLabel}</span>
+                  </div>
+                )}
                 {tap.tickSummary && (
                   <div className="mt-1.5 text-[10.5px] text-slate-400">
                     Dispatch Summary: <span className="text-slate-300">{tap.tickSummary}</span>
@@ -431,6 +493,13 @@ export default function OmniNfcAccountTelemetryPanel({
           })
         )}
       </div>
+      <OmniNfcPreemptConfirmModal
+        promptData={pendingPreemptPrompt}
+        busy={Boolean(busyId)}
+        onConfirmStopAndStart={() => pendingPreemptPrompt && executeNfcDispatchWithMode(pendingPreemptPrompt.incomingTask, "preempt_and_resume")}
+        onQueueAfterCurrent={() => pendingPreemptPrompt && executeNfcDispatchWithMode(pendingPreemptPrompt.incomingTask, "queue_after")}
+        onCancel={() => setPendingPreemptPrompt(null)}
+      />
     </div>
   );
 }

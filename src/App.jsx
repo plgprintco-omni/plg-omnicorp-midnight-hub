@@ -1,3 +1,4 @@
+import OmniNfcPreemptConfirmModal from './components/OmniNfcPreemptConfirmModal.jsx';
 import OmniQtySequencerDeck from './components/OmniQtySequencerDeck.jsx';
 import EventShadowPacer from './components/EventShadowPacer.jsx';
 import OmniNfcAccountTelemetryPanel from './components/OmniNfcAccountTelemetryPanel.jsx';
@@ -118,6 +119,8 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 export default function App() {
   const [omniLiveAuthUser, setOmniLiveAuthUser] = React.useState(null);
   const [incomingNfcTapBanner, setIncomingNfcTapBanner] = React.useState(null);
+  const [coldNfcPreemptPrompt, setColdNfcPreemptPrompt] = React.useState(null);
+  const [coldNfcBusy, setColdNfcBusy] = React.useState(false);
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const onOpenProg = () => {
@@ -964,6 +967,43 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           : '')
       }</style>
 
+      {coldNfcPreemptPrompt && (
+        <OmniNfcPreemptConfirmModal
+          promptData={coldNfcPreemptPrompt}
+          busy={coldNfcBusy}
+          onCancel={() => setColdNfcPreemptPrompt(null)}
+          onQueueAfterCurrent={async () => {
+            setColdNfcBusy(true);
+            try {
+              let tok = "";
+              try { tok = await ensureRecruitIdToken({ allowInteractiveFallback: false }); } catch {}
+              const inc = coldNfcPreemptPrompt.incomingTask;
+              const res = await fetch('/api/mcity/nfc-trigger-task', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
+                body: JSON.stringify({ tagId: inc.tagId, product: inc.productName, task: inc.presetKey, skill: inc.focusSkill, item: inc.targetItem, qty: inc.repeatQty, pinFocus: true, executionMode: 'queue_after', deviceOrigin: '📱 Direct Physical NFC Tap' })
+              }).then((x) => x.json());
+              setColdNfcPreemptPrompt(null);
+              setIncomingNfcTapBanner((prev) => prev ? { ...prev, summary: res?.tickSummary || "Queued behind active task!" } : null);
+            } finally { setColdNfcBusy(false); }
+          }}
+          onConfirmStopAndStart={async () => {
+            setColdNfcBusy(true);
+            try {
+              let tok = "";
+              try { tok = await ensureRecruitIdToken({ allowInteractiveFallback: false }); } catch {}
+              const inc = coldNfcPreemptPrompt.incomingTask;
+              const res = await fetch('/api/mcity/nfc-trigger-task', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
+                body: JSON.stringify({ tagId: inc.tagId, product: inc.productName, task: inc.presetKey, skill: inc.focusSkill, item: inc.targetItem, qty: inc.repeatQty, pinFocus: true, executionMode: 'preempt_and_resume', forcePush: true, deviceOrigin: '📱 Direct Physical NFC Tap' })
+              }).then((x) => x.json());
+              setColdNfcPreemptPrompt(null);
+              setIncomingNfcTapBanner((prev) => prev ? { ...prev, summary: res?.tickSummary || "Stopped previous task & started NFC task (auto-resume armed)!" } : null);
+            } finally { setColdNfcBusy(false); }
+          }}
+        />
+      )}
       {incomingNfcTapBanner && (
         <div className="mx-auto max-w-[1660px] px-3 pt-2 font-mono">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-cyan-400 bg-cyan-950/90 px-4 py-2.5 text-xs text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.35)]">

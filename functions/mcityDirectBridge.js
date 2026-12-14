@@ -4310,7 +4310,59 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const currentFinalTarget = Number(currentCandidate.targetLevel || 99);
     const currentLiveLvl = Number(currentCandidate.currentLevel || 1);
 
-    if (scheduleMode === 'concurrent' && stages.length > 1) {
+      // OMNI_ACTIVE_NFC_OVERRIDE_WATCHDOG: enforce pushed NFC task & auto-resume previous task the moment repeatQty finishes!
+  let nfcForcePreemptNow = Boolean(options && options.forcePreempt);
+  const activeNfcOv = brainState && brainState.activeNfcOverride;
+  if (activeNfcOv && activeNfcOv.status === "in_progress") {
+    const dbForNfc = typeof getDb === "function" ? getDb() : null;
+    const reqUnits = Math.max(1, Number(activeNfcOv.repeatQty || 1));
+    const ovItem = String(activeNfcOv.targetItem || "").toLowerCase();
+    const ovSkill = String(activeNfcOv.focusSkill || "hacking").toLowerCase();
+    const bagLookup = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+    const xpLookup = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+    const curItemQty = bagLookup.has(ovItem) ? bagLookup.get(ovItem) : null;
+    const curSkillXp = xpLookup.has(ovSkill) ? xpLookup.get(ovSkill) : null;
+    const itemGain = (curItemQty !== null && typeof activeNfcOv.baselineItemQty === "number") ? Math.max(0, curItemQty - activeNfcOv.baselineItemQty) : 0;
+    const xpGain = (curSkillXp !== null && typeof activeNfcOv.baselineSkillXp === "number") ? Math.max(0, curSkillXp - activeNfcOv.baselineSkillXp) : 0;
+    const estXpUnits = xpGain > 0 ? Math.floor(xpGain / 140) : 0;
+    const doneUnits = Math.min(reqUnits, Math.max(Number(activeNfcOv.completedUnits || 0), itemGain, estXpUnits));
+    const donePct = Math.min(100, Math.round((doneUnits / reqUnits) * 100));
+
+    if (dbForNfc && activeNfcOv.tapId) {
+      try {
+        await dbForNfc.collection("nfc_tap_executions").doc(activeNfcOv.tapId).set({
+          completedUnits: doneUnits,
+          completionPct: donePct,
+          xpDelta: xpGain,
+          status: doneUnits >= reqUnits ? "completed" : "in_progress",
+          ...(doneUnits >= reqUnits ? { completedAt: new Date().toISOString() } : {}),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } catch {}
+    }
+
+    if (doneUnits >= reqUnits) {
+      // 100% COMPLETE! Restore previous OMNI Leveling schedule / task immediately!
+      const resumed = await restorePreviousTaskAfterNfcComplete(dbForNfc, creds.agentId, creds, activeNfcOv, "completed_100_pct");
+      try { brainState = (await loadHostedBrainState(creds.agentId)) || {}; } catch {}
+      if (resumed && resumed.activeFocusSkill) {
+        focusSkill = resumed.activeFocusSkill;
+        nfcForcePreemptNow = true;
+      }
+    } else {
+      // Keep driving the pushed NFC task exclusively until 100% complete!
+      focusSkill = ovSkill;
+      if (doneUnits !== Number(activeNfcOv.completedUnits || 0)) {
+        try {
+          await saveHostedBrainState(creds.agentId, {
+            activeNfcOverride: { ...activeNfcOv, completedUnits: doneUnits, completionPct: donePct }
+          });
+        } catch {}
+      }
+    }
+  }
+
+  if (scheduleMode === 'concurrent' && stages.length > 1) {
       const anchorStart = Number(
         currentCandidate.sliceStartLevel !== undefined
           ? currentCandidate.sliceStartLevel
@@ -5024,6 +5076,93 @@ async function reconcileAccountNfcTapCompletions(db, ownerEmail, creds, existing
   return rows;
 }
 
+async function inspectCurrentRunningTaskForPreempt(creds) {
+  let snap = null;
+  try { snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+  if (!snap && creds && creds.agentId) {
+    try { snap = await loadLastGoodSnapshotCache(creds.agentId); } catch {}
+  }
+  let directives = {};
+  let brain = {};
+  try { directives = (await loadStandingDirectives(creds)) || {}; } catch {}
+  try { if (creds && creds.agentId) brain = (await loadHostedBrainState(creds.agentId)) || {}; } catch {}
+
+  const activeAct = snap && snap.agent && snap.agent.activeAction;
+  const activeWork = snap && snap.activeWork;
+  const sched = brain && brain.skillSchedule;
+  const activeOverride = brain && brain.activeNfcOverride;
+  const isAgentBusy = Boolean((snap && snap.agent && snap.agent.status === "busy") || activeAct || (sched && sched.enabled) || (activeOverride && activeOverride.status === "in_progress"));
+
+  let currentLabel = "";
+  if (activeOverride && activeOverride.status === "in_progress") {
+    currentLabel = "📲 NFC Task: " + (activeOverride.productName || activeOverride.tagId) + " (" + String(activeOverride.focusSkill || "").toUpperCase() + " -> " + activeOverride.targetItem + " ×" + activeOverride.repeatQty + ")";
+  } else if (sched && sched.enabled && Array.isArray(sched.stages) && sched.stages.length > 0) {
+    const idx = Math.max(0, Math.min(sched.stages.length - 1, Number(sched.currentStageIndex || 0)));
+    const st = sched.stages[idx] || sched.stages[0];
+    currentLabel = "⚡ OMNI Leveling Stage " + (idx + 1) + "/" + sched.stages.length + ": " + String((st && (st.skillName || st.skillId)) || directives.focusSkill || "Active Skill").toUpperCase() + (activeWork && activeWork.source_id ? (" @ " + activeWork.source_id) : "");
+  } else if (activeAct || activeWork) {
+    currentLabel = "⚒️ In-Game Task: " + String((activeAct && (activeAct.activity || activeAct.kind)) || (activeWork && (activeWork.source_id || activeWork.kind)) || directives.focusSkill || "Working").toUpperCase();
+  } else if (directives && directives.focusSkill) {
+    currentLabel = "🎯 Standing Focus: " + String(directives.focusSkill).toUpperCase();
+  }
+
+  return { snap, directives, brain, isAgentBusy: Boolean(isAgentBusy && currentLabel), currentLabel };
+}
+
+async function restorePreviousTaskAfterNfcComplete(db, agentId, creds, overrideObj, reason = "nfc_task_completed") {
+  if (!agentId || !overrideObj) return null;
+  const prev = overrideObj.previousTaskState || null;
+  const nextQueue = Array.isArray(overrideObj.queuedNfcOverrides) ? [...overrideObj.queuedNfcOverrides] : [];
+
+  // If another NFC task was queued behind this one, pop and start it while keeping the original previousTaskState!
+  if (nextQueue.length > 0) {
+    const popped = nextQueue.shift();
+    const promoted = {
+      ...popped,
+      status: "in_progress",
+      previousTaskState: prev,
+      queuedNfcOverrides: nextQueue,
+      promotedAt: new Date().toISOString()
+    };
+    try {
+      if (creds) await saveStandingDirectives(creds, { focusSkill: promoted.focusSkill });
+      await saveHostedBrainState(agentId, {
+        activeNfcOverride: promoted,
+        selectedFocusSkills: [promoted.focusSkill],
+        hostedGoal: "[PHYGITAL NFC QUEUED AUTO-START · " + (promoted.productName || promoted.tagId) + "]: " + String(promoted.focusSkill || "").toUpperCase() + " -> " + promoted.targetItem + " ×" + promoted.repeatQty
+      });
+    } catch {}
+    return { resumedType: "queued_nfc", activeFocusSkill: promoted.focusSkill, label: promoted.productName || promoted.tagId };
+  }
+
+  // Otherwise restore the exact previous OMNI Leveling schedule / standing focus task!
+  const restoredFocus = (prev && prev.focusSkill) || "farming";
+  const restoredPatch = {
+    activeNfcOverride: null,
+    lastCompletedNfcOverride: {
+      tapId: overrideObj.tapId || "",
+      tagId: overrideObj.tagId || "",
+      productName: overrideObj.productName || "",
+      focusSkill: overrideObj.focusSkill || "",
+      targetItem: overrideObj.targetItem || "",
+      repeatQty: overrideObj.repeatQty || 1,
+      completedAt: new Date().toISOString(),
+      resumedTaskLabel: (prev && prev.label) || restoredFocus.toUpperCase(),
+      reason
+    }
+  };
+  if (prev) {
+    if (prev.hostedGoal !== undefined) restoredPatch.hostedGoal = prev.hostedGoal;
+    if (Array.isArray(prev.selectedFocusSkills)) restoredPatch.selectedFocusSkills = prev.selectedFocusSkills;
+    if (prev.skillSchedule !== undefined) restoredPatch.skillSchedule = prev.skillSchedule;
+  }
+  try {
+    if (creds) await saveStandingDirectives(creds, { focusSkill: restoredFocus });
+    await saveHostedBrainState(agentId, restoredPatch);
+  } catch {}
+  return { resumedType: "previous_task", activeFocusSkill: restoredFocus, label: (prev && prev.label) || restoredFocus.toUpperCase() };
+}
+
 async function handlePhygitalNfcTriggerTaskRequest(req, res) {
   try {
     const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
@@ -5050,49 +5189,40 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
     const ownerUid = String((accessCheck.authUser && accessCheck.authUser.uid) || accessCheck.ownerUid || "").trim();
     const userAgent = String((req && req.headers && req.headers["user-agent"]) || "").slice(0, 180);
     const deviceOrigin = String(params.deviceOrigin || "").trim().slice(0, 60);
+    const existingTapId = String(params.existingTapId || params.tapId || "").trim();
+    // executionMode: "ask_if_busy" | "preempt_and_resume" | "queue_after"
+    const executionMode = String(params.executionMode || (params.forcePush ? "preempt_and_resume" : "preempt_and_resume")).trim().toLowerCase();
 
     const creds = await resolveMcityCredentials(req, params);
+    const runningState = await inspectCurrentRunningTaskForPreempt(creds);
 
-    // Capture live baseline inventory & skill XP BEFORE starting so Daily Review & OMNIscan track exact completion %!
-    let baselineSnap = null;
-    try { baselineSnap = await loadLastGoodSnapshotCache(creds.agentId); } catch {}
-    if (!baselineSnap) {
-      try { baselineSnap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+    // If scanner asked to check for active task conflict BEFORE starting (`executionMode === "ask_if_busy"`):
+    if (executionMode === "ask_if_busy" && runningState.isAgentBusy) {
+      return res.status(200).json({
+        ok: true,
+        needsConfirmation: true,
+        triggered: false,
+        currentTaskLabel: runningState.currentLabel,
+        incomingTask: { tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty, deviceOrigin }
+      });
     }
+
+    const baselineSnap = runningState.snap;
     const baseBagMap = new Map(((baselineSnap && baselineSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
     const baseSkillMap = new Map(((baselineSnap && baselineSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
     const baselineItemQty = baseBagMap.get(targetItem) ?? 0;
     const baselineSkillXp = baseSkillMap.get(focusSkill) ?? 0;
+    const db = typeof getDb === "function" ? getDb() : null;
+    const nowIso = new Date().toISOString();
 
-    if (pinFocus && creds && creds.agentId) {
+    // Create or update the Firestore `nfc_tap_executions` row
+    let tapDocId = existingTapId;
+    const previousLabelToResume = (runningState.brain && runningState.brain.activeNfcOverride && runningState.brain.activeNfcOverride.previousTaskState && runningState.brain.activeNfcOverride.previousTaskState.label)
+      || runningState.currentLabel || "Previous Task";
+
+    if (db && ownerEmail) {
       try {
-        await saveStandingDirectives(creds, { focusSkill });
-        await saveHostedBrainState(creds.agentId, {
-          hostedGoal: '[PHYGITAL NFC TAP · ' + productName + ' (' + tagId + ')]: Execute ' + taskTitle + ' (' + focusSkill.toUpperCase() + ' -> ' + targetItem + ' x' + repeatQty + ')! Never send Crystal.',
-          selectedFocusSkills: [focusSkill],
-          lastNfcTapTrigger: {
-            tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty,
-            triggeredByEmail: ownerEmail,
-            triggeredAt: new Date().toISOString()
-          }
-        });
-      } catch {}
-    }
-
-    const stepResult = await executeAutonomousHostedStep(creds, {
-      focusSkill,
-      triggerSource: 'phygital_nfc_tap:' + tagId
-    });
-
-    const tickSummary = (stepResult && (stepResult.summary || stepResult.actionLabel || stepResult.message)) || ('Started live ' + focusSkill.toUpperCase() + ' (' + targetItem + ') task on Midnight City!');
-
-    // Persist cross-device account-bound NFC tap execution record in Firestore!
-    let tapDocId = "";
-    try {
-      const db = typeof getDb === "function" ? getDb() : null;
-      if (db && ownerEmail) {
-        const nowIso = new Date().toISOString();
-        const docRef = await db.collection("nfc_tap_executions").add({
+        const payloadRow = {
           ownerEmail,
           ownerUid,
           agentId: (creds && creds.agentId) || "",
@@ -5106,19 +5236,132 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
           pinFocus,
           baselineItemQty,
           baselineSkillXp,
-          completedUnits: 0,
-          completionPct: 0,
-          xpDelta: 0,
-          status: "in_progress",
-          tickSummary,
-          deviceOrigin,
-          userAgent,
-          createdAt: nowIso,
+          resumeTaskLabel: previousLabelToResume,
+          autoResumeArmed: true,
+          status: executionMode === "queue_after" ? "queued" : "in_progress",
+          ...(deviceOrigin ? { deviceOrigin } : {}),
+          ...(userAgent ? { userAgent } : {}),
           updatedAt: nowIso
+        };
+        if (tapDocId) {
+          await db.collection("nfc_tap_executions").doc(tapDocId).set(payloadRow, { merge: true });
+        } else {
+          const docRef = await db.collection("nfc_tap_executions").add({
+            ...payloadRow,
+            completedUnits: 0,
+            completionPct: 0,
+            xpDelta: 0,
+            createdAt: nowIso
+          });
+          tapDocId = docRef.id;
+        }
+      } catch {}
+    }
+
+    // Preserve the ORIGINAL non-NFC task state so even if 2 NFC tags are scanned back-to-back, it resumes the real underlying OMNI Leveling schedule!
+    const existingOverride = runningState.brain && runningState.brain.activeNfcOverride;
+    const preservedPrevState = (existingOverride && existingOverride.previousTaskState) ? existingOverride.previousTaskState : {
+      label: runningState.currentLabel || ((runningState.directives && runningState.directives.focusSkill) ? String(runningState.directives.focusSkill).toUpperCase() : "FARMING"),
+      focusSkill: (runningState.directives && runningState.directives.focusSkill) || "farming",
+      hostedGoal: (runningState.brain && runningState.brain.hostedGoal) || "",
+      selectedFocusSkills: Array.isArray(runningState.brain && runningState.brain.selectedFocusSkills) ? runningState.brain.selectedFocusSkills : [],
+      skillSchedule: (runningState.brain && runningState.brain.skillSchedule) ? JSON.parse(JSON.stringify(runningState.brain.skillSchedule)) : null,
+      savedAt: nowIso
+    };
+
+    // Mode B: Queue After Current Task without stopping current action
+    if (executionMode === "queue_after" && existingOverride && existingOverride.status === "in_progress") {
+      const nextQ = Array.isArray(existingOverride.queuedNfcOverrides) ? [...existingOverride.queuedNfcOverrides] : [];
+      nextQ.push({ tapId: tapDocId, tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty, baselineItemQty, baselineSkillXp, ownerEmail });
+      await saveHostedBrainState(creds.agentId, {
+        activeNfcOverride: { ...existingOverride, queuedNfcOverrides: nextQ }
+      });
+      return res.status(200).json({
+        ok: true,
+        triggered: false,
+        queued: true,
+        tapId: tapDocId,
+        tagId,
+        productName,
+        focusSkill,
+        targetItem,
+        repeatQty,
+        resumeTaskLabel: preservedPrevState.label,
+        tickSummary: "📥 Queued [" + productName + "] behind current task — will auto-start next & resume [" + preservedPrevState.label + "] after!"
+      });
+    }
+
+    // Mode A (`preempt_and_resume` / `🚀 Push Task`):
+    // 1) Pause `skillSchedule.enabled = false` temporarily (while full copy is safe in `preservedPrevState.skillSchedule`!)
+    // 2) Set `activeNfcOverride` as forefront task
+    // 3) Send `stop_job` / cancel active gather if agent is currently busy on a DIFFERENT skill so it pivots IMMEDIATELY!
+    const pausedSchedule = (runningState.brain && runningState.brain.skillSchedule)
+      ? { ...runningState.brain.skillSchedule, enabled: false, pausedForNfcTag: tagId }
+      : null;
+
+    const newOverride = {
+      status: "in_progress",
+      tapId: tapDocId,
+      tagId,
+      productName,
+      presetKey,
+      taskTitle,
+      focusSkill,
+      targetItem,
+      repeatQty,
+      baselineItemQty,
+      baselineSkillXp,
+      completedUnits: 0,
+      completionPct: 0,
+      ownerEmail,
+      previousTaskState: preservedPrevState,
+      queuedNfcOverrides: (existingOverride && Array.isArray(existingOverride.queuedNfcOverrides)) ? existingOverride.queuedNfcOverrides : [],
+      startedAt: nowIso
+    };
+
+    if (creds && creds.agentId) {
+      try {
+        await saveStandingDirectives(creds, { focusSkill });
+        await saveHostedBrainState(creds.agentId, {
+          activeNfcOverride: newOverride,
+          ...(pausedSchedule ? { skillSchedule: pausedSchedule } : {}),
+          hostedGoal: '[📲 NFC PUSHED TASK · ' + productName + ' (' + tagId + ')]: ' + focusSkill.toUpperCase() + ' -> ' + targetItem + ' ×' + repeatQty + ' (Auto-resumes ' + preservedPrevState.label + ' on completion!)',
+          selectedFocusSkills: [focusSkill],
+          lastNfcTapTrigger: {
+            tapId: tapDocId, tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty,
+            resumesOnComplete: preservedPrevState.label,
+            triggeredByEmail: ownerEmail,
+            triggeredAt: nowIso
+          }
         });
-        tapDocId = docRef.id;
+      } catch {}
+    }
+
+    // Preempt current in-game job/action if currently busy on another skill!
+    try {
+      const workingSame = typeof detectCurrentWorkMatchesSkill === "function" && baselineSnap
+        ? detectCurrentWorkMatchesSkill(baselineSnap, focusSkill)
+        : false;
+      if (!workingSame && baselineSnap && baselineSnap.agent && (baselineSnap.agent.status === "busy" || baselineSnap.agent.activeAction || baselineSnap.agent.isPerformingJob)) {
+        if (typeof postMcityAction === "function") {
+          try { await postMcityAction(creds, { type: "stop_job" }); } catch {}
+          try { await postMcityAction(creds, { type: "cancel_action" }); } catch {}
+        }
       }
     } catch {}
+
+    const stepResult = await executeAutonomousHostedStep(creds, {
+      focusSkill,
+      forcePreempt: true,
+      triggerSource: 'phygital_nfc_push:' + tagId
+    });
+
+    const rawSummary = (stepResult && (stepResult.summary || stepResult.actionLabel || stepResult.message)) || ('Started live ' + focusSkill.toUpperCase() + ' (' + targetItem + ') task!');
+    const tickSummary = rawSummary + " • Auto-resumes [" + preservedPrevState.label + "] when " + repeatQty + "× finishes!";
+
+    if (db && tapDocId) {
+      try { await db.collection("nfc_tap_executions").doc(tapDocId).set({ tickSummary, status: "in_progress", updatedAt: new Date().toISOString() }, { merge: true }); } catch {}
+    }
 
     if (req.method === 'GET' && String((req.headers && req.headers.accept) || '').includes('text/html') && params.json !== '1') {
       const redir = '/?nfc_executed=1&tag=' + encodeURIComponent(tagId) +
@@ -5133,6 +5376,8 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
     return res.status(200).json({
       ok: true,
       triggered: true,
+      preemptedTaskLabel: preservedPrevState.label,
+      autoResumeArmed: true,
       tapId: tapDocId,
       tagId,
       productName,
@@ -5144,6 +5389,21 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
       pinFocus,
       tickSummary,
       stepResult
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+async function handleNfcActiveConflictCheckGetRequest(req, res) {
+  try {
+    const creds = await resolveMcityCredentials(req, req.query || {});
+    const state = await inspectCurrentRunningTaskForPreempt(creds);
+    return res.status(200).json({
+      ok: true,
+      isAgentBusy: state.isAgentBusy,
+      currentTaskLabel: state.currentLabel,
+      activeNfcOverride: (state.brain && state.brain.activeNfcOverride) || null
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
@@ -5200,6 +5460,17 @@ async function handleAccountNfcTapStatusPostRequest(req, res) {
       ...(nextStatus === "completed" ? { completedUnits: reqQty, completionPct: 100, completedAt: new Date().toISOString() } : {}),
       updatedAt: new Date().toISOString()
     }, { merge: true });
+    // restoreOnManualMarkDone: if user manually marks the active NFC override done, auto-resume previous task immediately!
+    if (nextStatus === "completed") {
+      try {
+        const creds = await resolveMcityCredentials(req, params);
+        const bState = creds && creds.agentId ? await loadHostedBrainState(creds.agentId) : null;
+        if (bState && bState.activeNfcOverride && (bState.activeNfcOverride.tapId === tapId || bState.activeNfcOverride.tagId === row.tagId)) {
+          await restorePreviousTaskAfterNfcComplete(db, creds.agentId, creds, bState.activeNfcOverride, "manual_mark_done");
+          await executeAutonomousHostedStep(creds, { forcePreempt: true, triggerSource: "nfc_manual_complete_resume" });
+        }
+      } catch {}
+    }
     return res.status(200).json({ ok: true, tapId, status: nextStatus });
   } catch (err) {
     return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
@@ -5259,6 +5530,7 @@ export function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-taps', handleAccountNfcTapsGetRequest);
+  app.get('/api/mcity/nfc-active-check', handleNfcActiveConflictCheckGetRequest);
   app.post('/api/mcity/nfc-taps/status', handleAccountNfcTapStatusPostRequest);
   app.post('/api/mcity/nfc-profiles', handleAccountNfcProfilesPostRequest);
   app.get('/api/mcity/command-bible', async (req, res) => {
@@ -6649,6 +6921,9 @@ export async function handleMcityDirectRequest(req, res) {
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps/status')) {
     return handleAccountNfcTapStatusPostRequest(req, res);
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-active-check')) {
+    return handleNfcActiveConflictCheckGetRequest(req, res);
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps')) {
     return handleAccountNfcTapsGetRequest(req, res);
