@@ -1,3 +1,4 @@
+import { evaluateAgentControlAccess } from '../utils/agentOwnershipGuard.js';
 import React, { useEffect, useState } from 'react';
 import { subscribeToAuthChanges, subscribeToTenantNfcQueue, ensureRecruitIdToken } from '../firebase';
 
@@ -230,7 +231,13 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
     }
   };
 
+  const nfcControlGate = evaluateAgentControlAccess({ authUser, agentName: defaultAgent });
+
   const handleExecuteLiveTapNow = async (hardwareUid = '') => {
+    if (!nfcControlGate.allowed) {
+      setStatusLog('🔒 ' + nfcControlGate.message);
+      return;
+    }
     setFiringTap(true);
     setStatusLog('⚡ Tapping "' + productName + '" (' + tagLabel + ') -> dispatching live ' + taskSkill.toUpperCase() + ' (' + targetItem + ' ×' + cleanQty + ') task to ' + defaultAgent + '...');
     try {

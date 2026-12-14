@@ -1,3 +1,4 @@
+import { evaluateAgentControlAccess, FOUNDER_PRINCIPAL_EMAIL } from './agentOwnershipGuard.js';
 import { ALL_20_SKILLS_COMPLETION_MATRIX, PARTNER_TEST_SKU_ALIASES, resolveBuildingEntryStep, resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 
 import { MCITY_COMMAND_BIBLE, lookupCommandAndRecipeBlueprint, formatCommandBlueprintForPrompt } from './mcityCommandAndRecipeBible.js';
@@ -4828,8 +4829,142 @@ const NFC_PHYGITAL_PRESETS = {
   }
 };
 
+
+async function enforceRequestAgentOwnership(req, params = {}, explicitAgentId = "") {
+  let decodedUser = null;
+  try {
+    if (typeof verifyOptionalUser === "function") {
+      decodedUser = await verifyOptionalUser(req);
+    }
+  } catch {}
+
+  // STRICT CRYPTOGRAPHIC CHECK: never trust unverified email/uid in body or headers!
+  if (!decodedUser || !decodedUser.email) {
+    return {
+      allowed: false,
+      code: "GOOGLE_SIGN_IN_REQUIRED",
+      message: "You must be signed in with Google to control an agent."
+    };
+  }
+
+  const signInProvider = String((decodedUser.firebase && decodedUser.firebase.sign_in_provider) || "google.com").toLowerCase();
+  if (signInProvider && signInProvider !== "google.com" && !signInProvider.includes("google")) {
+    return {
+      allowed: false,
+      code: "GOOGLE_PROVIDER_REQUIRED",
+      message: "Google Sign-In is required to control an agent."
+    };
+  }
+
+  const authUser = {
+    uid: String(decodedUser.uid || "").trim(),
+    email: String(decodedUser.email || "").trim().toLowerCase(),
+    providerData: [{ providerId: "google.com" }]
+  };
+
+  // Resolve which agent this request is attempting to control:
+  // If no custom agentId/apiKey was supplied, it defaults to Founder Principal Agent (DigiWonka -> user-agent-6rkqlez4ugh1csq)!
+  let resolvedCreds = null;
+  try {
+    if (typeof resolveMcityCredentials === "function") {
+      resolvedCreds = await resolveMcityCredentials(req, params);
+    }
+  } catch {}
+
+  const targetAgentId = String(
+    explicitAgentId ||
+    params.agentId ||
+    (req && req.body && req.body.agentId) ||
+    (req && req.query && req.query.agentId) ||
+    (resolvedCreds && resolvedCreds.agentId) ||
+    "user-agent-6rkqlez4ugh1csq"
+  ).trim();
+
+  const targetAgentName = String(
+    params.agentName ||
+    (req && req.body && req.body.agentName) ||
+    (resolvedCreds && resolvedCreds.agentName) ||
+    ""
+  ).trim();
+
+  let agentRecord = null;
+  const db = typeof getDb === "function" ? getDb() : null;
+  if (db && targetAgentId) {
+    try {
+      const bindSnap = await db.collection("omni_agent_bindings").doc(targetAgentId).get();
+      if (bindSnap && bindSnap.exists) agentRecord = bindSnap.data();
+    } catch {}
+  }
+
+  const decision = evaluateAgentControlAccess({
+    authUser,
+    agentId: targetAgentId,
+    agentName: targetAgentName,
+    agentRecord
+  });
+
+  if (!decision.allowed) {
+    return decision;
+  }
+
+  // Lock/persist ownership binding on first verified control so no other user can ever hijack this agentId!
+  if (db && targetAgentId && decision.ownerEmail) {
+    try {
+      if (!agentRecord || !agentRecord.ownerEmail) {
+        await db.collection("omni_agent_bindings").doc(targetAgentId).set({
+          agentId: targetAgentId,
+          agentName: targetAgentName || (targetAgentId === "user-agent-6rkqlez4ugh1csq" ? "DigiWonka" : ""),
+          ownerEmail: decision.ownerEmail,
+          ownerUid: decision.ownerUid || authUser.uid,
+          lockedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
+    } catch {}
+  }
+
+  return { ...decision, targetAgentId, authUser };
+}
+
+// Express middleware protecting all human-initiated /api/mcity/* agent-control mutations
+// (Exempts signed B2B Tempest Federation external webhooks that authenticate via HMAC signature)
+async function requireMcityAgentOwnerMiddleware(req, res, next) {
+  try {
+    const method = String(req.method || "GET").toUpperCase();
+    const pathStr = String(req.path || req.url || "");
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
+    if (!pathStr.includes("/api/mcity/")) return next();
+    // Allow external B2B Tempest webhook ingestion route (uses its own webhook secret / HMAC)
+    if (pathStr.includes("tempest-webhook") || pathStr.includes("tempest/webhook")) return next();
+
+    const mergedParams = { ...(req.query || {}), ...(req.body || {}) };
+    const access = await enforceRequestAgentOwnership(req, mergedParams);
+    if (!access.allowed) {
+      return res.status(403).json({
+        ok: false,
+        blocked: true,
+        code: access.code,
+        error: access.message
+      });
+    }
+    req.omniVerifiedOwner = access;
+    return next();
+  } catch (err) {
+    return res.status(403).json({
+      ok: false,
+      code: "AUTH_CHECK_FAILED",
+      error: "Google Sign-In verification failed: " + String((err && err.message) || err)
+    });
+  }
+}
+
 async function handlePhygitalNfcTriggerTaskRequest(req, res) {
   try {
+    const accessCheck = await enforceRequestAgentOwnership(req, params);
+    if (!accessCheck.allowed) {
+      return res.status(403).json({ ok: false, error: accessCheck.message, code: accessCheck.code });
+    }
+
     const params = { ...(req.query || {}), ...(req.body || {}) };
     const presetKey = String(params.task || params.preset || 'hack_memecoin').trim().toLowerCase();
     const preset = NFC_PHYGITAL_PRESETS[presetKey] || null;
@@ -4891,6 +5026,7 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
 }
 
 export function registerMcityDirectRoutes(app) {
+  app.use(requireMcityAgentOwnerMiddleware);
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/command-bible', async (req, res) => {

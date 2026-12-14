@@ -1,3 +1,5 @@
+import { subscribeToAuthChanges, signInWithGoogle } from '../firebase';
+import { evaluateAgentControlAccess, FOUNDER_PRINCIPAL_EMAIL } from '../utils/agentOwnershipGuard.js';
 import { buildFusedSynergyPlan, evaluateAndAdvanceSkillSchedule } from '../utils/fusedSkillSynergyAtlas.js';
 import { resolveScrapedMcityAssetUrl, generateItemPixelSvgDataUri } from '../utils/mcityItemIcons';
 import MidnightCitySandboxScreen from './MidnightCitySandboxScreen';
@@ -2018,7 +2020,7 @@ export default function MidnightGeminiConsole({
   useEffect(() => {
     const agStatus = String((snapshot && snapshot.agent && snapshot.agent.status) || '').toLowerCase();
     const hasActiveAct = Boolean(snapshot && snapshot.agent && snapshot.agent.activeAction);
-    if (!skillSchedule?.enabled || agStatus !== 'idle' || hasActiveAct) return;
+    if (!agentControlGate?.allowed || !skillSchedule?.enabled || agStatus !== 'idle' || hasActiveAct) return;
     const now = Date.now();
     if (now - lastAutoIdleKickRef.current < 12000) return;
     lastAutoIdleKickRef.current = now;
@@ -2118,6 +2120,24 @@ export default function MidnightGeminiConsole({
       return touched ? next : prev;
     });
   }, []);
+
+    // OMNI_AGENT_CONTROL_GUARD_HOOK
+  const [omniGoogleUser, setOmniGoogleUser] = React.useState(() => {
+    try {
+      const authObj = typeof window !== 'undefined' && window.__OMNI_AUTH_CURRENT_USER__;
+      return authObj || null;
+    } catch { return null; }
+  });
+  React.useEffect(() => {
+    const unsub = subscribeToAuthChanges((u) => setOmniGoogleUser(u || null));
+    return () => { if (typeof unsub === 'function') unsub(); };
+  }, []);
+  const agentControlGate = React.useMemo(() => {
+    const curId = (snapshot && snapshot.agent && snapshot.agent.id) || (typeof agent !== 'undefined' && agent && agent.id) || '';
+    const curName = (snapshot && snapshot.agent && snapshot.agent.name) || (typeof agent !== 'undefined' && agent && agent.name) || '';
+    const curRec = (snapshot && snapshot.agent) || (typeof agent !== 'undefined' && agent) || null;
+    return evaluateAgentControlAccess({ authUser: omniGoogleUser, agentId: curId, agentName: curName, agentRecord: curRec });
+  }, [omniGoogleUser, snapshot, typeof agent !== 'undefined' ? agent : null]);
 
   const renderInGameAgentWindow = () => (
     <div className="flex flex-col h-full bg-[#06080f] text-zinc-100 font-mono">
@@ -2312,6 +2332,26 @@ export default function MidnightGeminiConsole({
                       title="Click to inspect / trade / craft in full Bag & Vault"
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 hover:border-emerald-500/50 hover:bg-slate-900 cursor-pointer"
                     >
+        {/* OMNI_DOCK_OWNERSHIP_LOCK_BANNER */}
+        {!agentControlGate?.allowed && (
+          <div className="m-2.5 rounded-xl border-2 border-amber-400/80 bg-amber-950/90 p-3 font-mono text-xs text-amber-100 shadow-[0_0_24px_rgba(251,191,36,0.25)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-black text-amber-300">🔒 AGENT CONTROL LOCKED</div>
+                <div className="mt-0.5 text-[11px] text-slate-200">{agentControlGate?.message || "Sign in with Google to control your operative."}</div>
+              </div>
+              {agentControlGate?.code === 'GOOGLE_SIGN_IN_REQUIRED' && (
+                <button
+                  type="button"
+                  onClick={() => { try { signInWithGoogle(); } catch {} }}
+                  className="rounded-lg border border-emerald-400 bg-emerald-500/25 px-3 py-1.5 text-[11px] font-black text-emerald-100 hover:bg-emerald-500/35 cursor-pointer"
+                >
+                  🔑 Sign In with Google
+                </button>
+              )}
+            </div>
+          </div>
+        )}
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-bold text-slate-100 text-[11.5px]">{prettyName}</div>
                         <div className="truncate text-[10px] text-slate-500">{rawId}</div>

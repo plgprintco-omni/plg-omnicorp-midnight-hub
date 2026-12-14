@@ -223,3 +223,31 @@ export async function deleteRecruitFromFirestore(recruitId) {
   }
   await deleteDoc(doc(db, 'omnicorp_recruits', recruitId));
 }
+
+
+// OMNI_STRICT_MCITY_FETCH_GUARD: attach verified Firebase Google ID token to every /api/mcity/* & /api/tenant/* mutation request
+if (typeof window !== 'undefined' && !window.__OMNI_MCITY_AUTH_FETCH_INSTALLED__) {
+  window.__OMNI_MCITY_AUTH_FETCH_INSTALLED__ = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const urlStr = typeof input === 'string' ? input : String((input && input.url) || '');
+    const method = String((init && init.method) || (typeof input === 'object' && input && input.method) || 'GET').toUpperCase();
+    const isProtectedApi = urlStr.includes('/api/mcity/') || urlStr.includes('/api/tenant/');
+    if (isProtectedApi && method !== 'GET' && method !== 'HEAD') {
+      const curUser = auth && auth.currentUser;
+      if (curUser && typeof curUser.getIdToken === "function") {
+        try {
+          const idTok = await curUser.getIdToken();
+          const nextHeaders = new Headers((init && init.headers) || {});
+          if (!nextHeaders.has("Authorization")) {
+            nextHeaders.set("Authorization", "Bearer " + idTok);
+          }
+          init = { ...init, headers: nextHeaders };
+        } catch {}
+      }
+    }
+    return origFetch(input, init);
+  };
+}
+
+export const signInWithGoogle = startOmniGoogleSignIn;
