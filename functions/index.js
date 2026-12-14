@@ -1,3 +1,4 @@
+import { handleOmniSaasAndAdminRoutes, verifyRequestGoogleUser } from './omniSaasMultiTenantVault.js';
 import { fetchAndPersistFullAgentThreads, syncPermanentTempestVault, recordGrowthSnapshot, buildGrowthReviewReport } from './omniPermanentVaultAndReview.js';
 import { resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 import __omniCryptoImport from 'node:crypto';
@@ -806,7 +807,15 @@ export const omniApi = onRequest(
     return;
   }
 
-    // === OMNICORP V3: FULL MULTI-TURN AGENT COMMS, PERMANENT TEMPEST VAULT & DAILY GROWTH REVIEW ===
+    
+  // === OMNICORP MULTI-TENANT CO-OP SAAS, AES-256 KEY VAULT & SUPER ADMIN ROUTER ===
+  const _saasPath = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
+  if (/^\/api\/(saas|admin)\//i.test(_saasPath)) {
+    await handleOmniSaasAndAdminRoutes(req, res, _saasPath);
+    return;
+  }
+
+  // === OMNICORP V3: FULL MULTI-TURN AGENT COMMS, PERMANENT TEMPEST VAULT & DAILY GROWTH REVIEW ===
   const _v3Path = String(req.originalUrl || req.url || req.path || '').split('?')[0].replace(/\/+$/, '');
   if (req.method === 'GET' && /\/api\/mcity\/social-threads$/i.test(_v3Path)) {
     res.setHeader('Access-Control-Allow-Origin', '*');

@@ -15,3 +15,8 @@ account-session.json
 *.local
 
 .mcity-skill/
+*.pem
+*service-account*.json
+*firebase-adminsdk*.json
+.runtimeconfig.json
+omni-master-completion-atlas.json

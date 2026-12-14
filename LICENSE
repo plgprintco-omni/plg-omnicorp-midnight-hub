@@ -1,37 +1,38 @@
-PLG OMNIcorp Inc. Source-Available & Security Audit License v1.0
-Copyright (c) 2026 PLG OMNIcorp Inc. (Rondu A. Bethea II / DigiWonka — www.plgomni.com)
-All Rights Reserved.
+PLG OMNICORP INC. — PROPRIETARY COMMERCIAL SAAS & TRUSTED PEER-REVIEW LICENSE
+Copyright (c) 2026 PLG OMNIcorp Inc. (Pennsylvania C-Corporation). All Rights Reserved.
+Author & Founder: Rondu Bethea (PLG OMNIcorp Inc. / www.plgomni.com)
 
-1. GRANT OF LIMITED AUDIT & PERSONAL EVALUATION LICENSE
-Subject to the restrictions below, PLG OMNIcorp Inc. ("Licensor") grants you a
-revocable, non-exclusive, non-transferable, royalty-free license strictly to:
-  (a) View, clone, and build the source code locally for security auditing,
-      code review, bench testing, and personal single-user evaluation; and
-  (b) Submit bug reports, security disclosures, or pull requests back to the
-      official upstream repository owned by Licensor.
+1. OWNERSHIP & PROPRIETARY RIGHTS
+All source code, cloud functions, autonomous AI agent orchestration engines, OMNImd (.md)
+behavioral schemas, deterministic completion atlases, phygital NFC HMAC-nonce bridges,
+UI/UX layouts, holographic SVG assets, and OMNIverse Theme Mods contained in this repository
+(collectively, the "Software") are the exclusive proprietary intellectual property and trade
+secrets of PLG OMNIcorp Inc.
 
-2. STRICT PROHIBITIONS (PROPRIETARY OMNIVERSE & SAAS PROTECTION)
-You may NOT, without a separate written commercial license executed by
-PLG OMNIcorp Inc. (contact: plgprintco@gmail.com):
-  (a) Host, offer, or operate the Software (or any derivative work) as a
-      managed service, SaaS, multi-tenant portal, guild/group hub, or public
-      web application;
-  (b) Remove, bypass, disable, or redirect the OMNICorp in-game group gate,
-      DigiWonka Crystal treasury settlement logic, or PLG OMNIcorp Inc.
-      branding, copyright notices, and attribution;
-  (c) Use, extract, or redistribute the OMNIverse / OMNIhub / OMNImd / Phygital
-      NFC Bridge architecture for any commercial purpose, competing product,
-      monetized community tool, or paid service; or
-  (d) Sublicense, sell, lease, or redistribute modified or unmodified copies
-      of the Software to third parties.
+This Software is NOT open-source. No license is granted under MIT, Apache, GPL, or any
+open-source or public-domain license.
 
-3. OWNERSHIP & TRADEMARKS
-All title, ownership rights, and intellectual property rights in and to the
-Software, the OMNIverse modular software architecture, OMNIhub, OMNImd, and
-PLG OMNIcorp Inc. marks remain the exclusive property of PLG OMNIcorp Inc.
+2. LIMITED TRUSTED PEER-REVIEW ACCESS ONLY
+Individuals explicitly granted temporary read access to this repository by PLG OMNIcorp Inc.
+("Authorized Peer Reviewers") may inspect the Software solely for technical peer review,
+security auditing, or authorized partner integration verification.
 
-4. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL LICENSOR BE
-LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE.
+Authorized Peer Reviewers SHALL NOT:
+  (a) Copy, fork, clone for external use, redistribute, publish, or mirror any portion of the Software;
+  (b) Use any portion of the Software to build, train, or operate a competing service, bot, or SaaS product;
+  (c) Extract, share, or disclose API schemas, prompt architectures, completion atlases, or business logic;
+  (d) Remove or alter any copyright, trademark, or proprietary notices of PLG OMNIcorp Inc.
+
+3. COMMERCIAL SAAS TENANCY
+Access to the hosted Software-as-a-Service platform (OMNIhub) requires an authorized account
+issued by PLG OMNIcorp Inc. Tenant accounts receive a revocable, non-exclusive, non-transferable
+right to use their isolated Operative Workspace and assigned Theme Mods in accordance with
+PLG OMNIcorp Inc. Terms of Service.
+
+4. ENFORCEMENT
+Unauthorized reproduction, distribution, reverse engineering, or commercial exploitation of
+this Software violates United States Copyright Law, the Defend Trade Secrets Act (18 U.S.C. § 1836),
+and applicable international treaties, and will be prosecuted to the fullest extent of the law.
+
+For commercial licensing, enterprise OmniHub deployments, or partner inquiries:
+PLG OMNIcorp Inc. • plgprintco@gmail.com • https://www.plgomni.com

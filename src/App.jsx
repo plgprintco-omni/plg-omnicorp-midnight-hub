@@ -1,3 +1,6 @@
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
+import OmniSuperAdminPage from './components/OmniSuperAdminPage';
+import OmniSaasAuthAndKeyModal from './components/OmniSaasAuthAndKeyModal';
 import OmniDailyGrowthReview from './components/OmniDailyGrowthReview';
 import OmniAgentMultiTurnComms from './components/OmniAgentMultiTurnComms';
 import OmniAgentMiniBriefPopup from './components/OmniAgentMiniBriefPopup';
@@ -113,6 +116,77 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 export default function App() {
   const [omniTopPage, setOmniTopPage] = React.useState('digiwonka');
   const [digiSubSection, setDigiSubSection] = React.useState('skills_system');
+  const [saasTenantState, setSaasTenantState] = React.useState(null);
+  const [showKeyVaultModal, setShowKeyVaultModal] = React.useState(false);
+  const isSuperAdmin = Boolean(
+    (typeof user !== 'undefined' && user?.email && user.email.toLowerCase() === 'plgprintco@gmail.com') ||
+    saasTenantState?.authUser?.isSuperAdmin
+  );
+  const activeOperativeLabel = isSuperAdmin
+    ? '🤖 DIGIWONKA'
+    : '🤖 ' + String(saasTenantState?.keyVaultStatus?.agentName || user?.displayName || 'MY OPERATIVE').toUpperCase();
+
+  const refreshSaasProfile = React.useCallback(async (u = typeof user !== 'undefined' ? user : null) => {
+    if (!u || typeof u.getIdToken !== 'function') {
+      setSaasTenantState(null);
+      return;
+    }
+    try {
+      const tok = await u.getIdToken();
+      const r = await window.fetch('/api/saas/me', { headers: { Authorization: 'Bearer ' + tok } });
+      const d = await r.json();
+      if (d?.ok) {
+        setSaasTenantState(d);
+        if (!d.authUser?.isSuperAdmin && (!d.keyVaultStatus?.configured || d.profile?.status !== 'active')) {
+          setShowKeyVaultModal(true);
+        }
+      }
+    } catch {}
+  }, [typeof user !== 'undefined' ? user : null]);
+
+  React.useEffect(() => {
+    const curU = typeof user !== 'undefined' ? user : null;
+    if (!curU) {
+      setSaasTenantState(null);
+      return;
+    }
+    // Automatically attach verified Firebase ID token to same-origin /api/* calls for seamless multi-tenant isolation!
+    const origFetch = window.__omniOrigFetch || window.fetch.bind(window);
+    window.__omniOrigFetch = origFetch;
+    window.fetch = async (input, init = {}) => {
+      const urlStr = typeof input === 'string' ? input : input?.url || '';
+      if (urlStr.startsWith('/api/') && curU && typeof curU.getIdToken === 'function') {
+        const tok = await curU.getIdToken().catch(() => '');
+        if (tok) {
+          const mergedHeaders = new Headers(init.headers || {});
+          if (!mergedHeaders.has('Authorization')) mergedHeaders.set('Authorization', 'Bearer ' + tok);
+          return origFetch(input, { ...init, headers: mergedHeaders });
+        }
+      }
+      return origFetch(input, init);
+    };
+    refreshSaasProfile(curU);
+  }, [typeof user !== 'undefined' ? user : null, refreshSaasProfile]);
+
+  const handleOmniGoogleSignIn = async () => {
+    try {
+      const authInst = getAuth();
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(authInst, provider);
+    } catch (e) {
+      alert('Google Sign-In note: ' + e.message + ' (Ensure Google provider is enabled in Firebase Console -> Authentication -> Sign-in method)');
+    }
+  };
+
+  const handleOmniSignOut = async () => {
+    try {
+      await firebaseSignOut(getAuth());
+      setSaasTenantState(null);
+      setOmniTopPage('digiwonka');
+    } catch {}
+  };
+
   const omniWorkspaceTab =
     omniTopPage === 'tempest' ? 'tempest_desk'
     : omniTopPage === 'trade_hall' ? 'trade_bag_vault'
@@ -749,8 +823,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
     <div className="min-h-screen flex flex-col">
       {/* ==================== UNIFIED STICKY TOP BANNER NAVIGATION (ZERO DUPLICATE TABS) ==================== */}
       <style id="omni-page-visibility-styles">{
-        (omniTopPage !== 'digiwonka' ? '.omni-digi-hero-only, [data-digi-only="true"] { display: none !important; } ' : '') +
-        (omniTopPage === 'tempest' || omniTopPage === 'daily_review' || omniTopPage === 'casino' || omniTopPage === 'agent_comms'
+        ((omniTopPage !== 'digiwonka' || (typeof user !== 'undefined' && user && !isSuperAdmin && saasTenantState && !saasTenantState.keyVaultStatus?.configured)) ? '.omni-digi-hero-only, [data-digi-only="true"] { display: none !important; } ' : '') +
+        (omniTopPage === 'super_admin' || omniTopPage === 'tempest' || omniTopPage === 'daily_review' || omniTopPage === 'casino' || omniTopPage === 'agent_comms'
           ? '.omni-legacy-header-strip, .omni-trade-liquidator-section { display: none !important; } '
           : '') +
         (omniTopPage !== 'trade_hall' ? '.omni-trade-only-block { display: none !important; } ' : '') +
@@ -771,12 +845,17 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
 
             <div className="flex flex-wrap items-center gap-1.5">
               {[
-                { id: 'digiwonka', label: '🤖 DIGIWONKA', cls: 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(34,211,238,0.35)]' },
-                { id: 'tempest', label: '⚡ Autonomous Ultra Instinct Temp Fed Fulfillment', cls: 'border-rose-400 bg-gradient-to-r from-rose-600/40 to-amber-500/35 text-white shadow-[0_0_18px_rgba(244,63,94,0.45)]' },
+                { id: 'digiwonka', label: activeOperativeLabel, cls: 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(34,211,238,0.35)]' },
+                ...(isSuperAdmin
+                  ? [{ id: 'tempest', label: '⚡ Autonomous Ultra Instinct Temp Fed Fulfillment', cls: 'border-rose-400 bg-gradient-to-r from-rose-600/40 to-amber-500/35 text-white shadow-[0_0_18px_rgba(244,63,94,0.45)]' }]
+                  : []),
                 { id: 'trade_hall', label: '💎 LIVE TRADE HALL', cls: 'border-amber-400 bg-amber-500/25 text-white shadow-[0_0_16px_rgba(245,158,11,0.35)]' },
-                { id: 'agent_comms', label: '💬 AGENT COMMS & TANDEM', cls: 'border-violet-400 bg-violet-500/25 text-white shadow-[0_0_16px_rgba(167,139,250,0.35)]' },
+                { id: 'agent_comms', label: '💬 AGENT COMMS & CO-OP', cls: 'border-violet-400 bg-violet-500/25 text-white shadow-[0_0_16px_rgba(167,139,250,0.35)]' },
                 { id: 'daily_review', label: '📈 DAILY REVIEW', cls: 'border-emerald-400 bg-emerald-500/25 text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]' },
-                { id: 'casino', label: '🎰 NIGHTCASINO', cls: 'border-fuchsia-400 bg-fuchsia-500/25 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]' }
+                { id: 'casino', label: '🎰 NIGHTCASINO', cls: 'border-fuchsia-400 bg-fuchsia-500/25 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]' },
+                ...(isSuperAdmin
+                  ? [{ id: 'super_admin', label: '👑 SUPER ADMIN', cls: 'border-amber-300 bg-gradient-to-r from-amber-500/40 to-rose-500/35 text-amber-50 shadow-[0_0_20px_rgba(245,158,11,0.5)]' }]
+                  : [])
               ].map((pg) => (
                 <button
                   key={pg.id}
@@ -883,6 +962,55 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           )}
         </div>
       </div>
+
+      
+      {/* ACTIVE OMNIVERSE THEME MOD & CO-OP TANDEM PARTY STRIP */}
+      {saasTenantState?.activeThemeMod && omniTopPage !== 'super_admin' && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 pt-3 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-500/35 bg-[#08061a]/90 px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded border border-violet-400/60 bg-violet-500/20 px-2 py-0.5 text-[10px] font-black text-violet-100">
+                {saasTenantState.activeThemeMod.badgeLabel}
+              </span>
+              <span className="font-black text-white">{saasTenantState.activeThemeMod.title}</span>
+              <span className="hidden lg:inline text-[11px] text-zinc-400">
+                — {saasTenantState.activeThemeMod.storyline.slice(0, 105)}...
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="text-emerald-300 font-bold">
+                🤝 Co-Op Party Active: {(saasTenantState.coopParty || []).length} Operatives
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowKeyVaultModal(true)}
+                className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-black text-cyan-100 hover:bg-cyan-500/30"
+              >
+                📜 Quests &amp; Key Vault
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {omniTopPage === 'super_admin' && isSuperAdmin && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
+          <OmniSuperAdminPage
+            user={typeof user !== 'undefined' ? user : null}
+            onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
+          />
+        </div>
+      )}
+
+      <OmniSaasAuthAndKeyModal
+        open={showKeyVaultModal}
+        onClose={() => setShowKeyVaultModal(false)}
+        user={typeof user !== 'undefined' ? user : null}
+        saasState={saasTenantState}
+        onGoogleSignIn={handleOmniGoogleSignIn}
+        onSignOut={handleOmniSignOut}
+        onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
+      />
 
       {omniTopPage === 'daily_review' && (
         <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">

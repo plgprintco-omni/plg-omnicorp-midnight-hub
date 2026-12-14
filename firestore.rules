@@ -1,103 +1,76 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isVerifiedGoogleUser() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'plgprintco@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isVerifiedGoogleAdmin() {
-      return isVerifiedGoogleUser()
-        && request.auth.token.email == 'plgprintco@gmail.com';
-    }
-
-    function isTenantOwner(uid) {
-      return isVerifiedGoogleUser() && request.auth.uid == uid;
-    }
-
-    function isValidRecruitCreate() {
-      let data = request.resource.data;
-      return request.auth != null
-        && data.keys().hasOnly([
-          'handle',
-          'agentName',
-          'timezone',
-          'trackId',
-          'trackLabel',
-          'experience',
-          'bandwidth',
-          'hackingLvl',
-          'infiltrationLvl',
-          'engineeringLvl',
-          'techStack',
-          'customGoal',
-          'isAiEnhanced',
-          'createdAt'
-        ])
-        && (!('handle' in data) || (data.handle is string && data.handle.size() <= 40))
-        && (!('agentName' in data) || (data.agentName is string && data.agentName.size() <= 40))
-        && (!('customGoal' in data) || (data.customGoal is string && data.customGoal.size() <= 200))
-        && (!('techStack' in data) || (data.techStack is string && data.techStack.size() <= 140));
-    }
-
-    // Encrypted SaaS tenant root doc + paywall status: strictly Cloud Functions Admin SDK only
-    match /omni_saas_tenants/{uid} {
-      allow read, write: if false;
-
-      match /nfc_offer_queue/{queueId} {
-        allow read: if isTenantOwner(uid) || isVerifiedGoogleAdmin();
-        allow write: if false;
-      }
-
-      match /trade_logs/{logId} {
-        allow read: if isTenantOwner(uid) || isVerifiedGoogleAdmin();
-        allow write: if false;
-      }
-
-      match /nfc_events/{eventId} {
-        allow read: if isTenantOwner(uid) || isVerifiedGoogleAdmin();
-        allow write: if false;
-      }
-    }
-
-    match /omnicorp_dues_ledger/{txId} {
-      allow read: if isVerifiedGoogleAdmin();
-      allow write: if false;
-    }
-
-    match /omnicorp_recruits/{recruitId} {
-      allow create: if isValidRecruitCreate();
-      allow read, update, delete: if isVerifiedGoogleAdmin();
-    }
-
-    match /omnicorp_nfc_offer_queue/{queueId} {
-      allow read: if isVerifiedGoogleAdmin();
-      allow write: if false;
-    }
-
-    match /omnicorp_trade_logs/{docId} {
-      allow read: if isVerifiedGoogleAdmin();
-      allow write: if false;
-    }
-
-    match /omnicorp_nfc_events/{docId} {
-      allow read: if isVerifiedGoogleAdmin();
-      allow write: if false;
-    }
-
-    match /omnicorp_nfc_nonces/{nonceId} {
+    // SERVER-ONLY ENCRYPTED API KEY VAULT — ZERO CLIENT READ/WRITE EVER!
+    match /omniUserKeyVault/{uid} {
       allow read, write: if false;
     }
 
-    match /omnicorp_rate_limits/{bucketId} {
-      allow read, write: if false;
+    // SERVER-ONLY SECURITY AUDIT LOG — SUPER ADMIN READ ONLY
+    match /omniAdminAuditLog/{logId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
     }
 
+    // SAAS TENANT PROFILES (user can read own profile; role/status mutations are server/admin only)
+    match /omniSaasTenants/{uid} {
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+
+    // CO-OP INVITE CODES — SUPER ADMIN ONLY
+    match /omniSaasInvites/{code} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // OMNIVERSE THEME MODS & CO-OP OMNIQUESTS — READABLE BY SIGNED-IN OPERATIVES, EDITABLE BY SUPER ADMIN
+    match /omniThemeMods/{modId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // PER-USER ISOLATED WORKSPACE COLLECTIONS
+    match /users/{uid}/{document=**} {
+      allow read, write: if isOwner(uid) || isSuperAdmin();
+    }
+
+    // FOUNDER & PERMANENT LEDGERS (READABLE BY SUPER ADMIN, WRITTEN BY ADMIN SDK)
+    match /omniTempestOrders/{docId} {
+      allow read: if isSuperAdmin();
+      allow write: if isSuperAdmin();
+    }
+    match /omniTempestLedgerEvents/{docId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+    match /omniTempestVault/{docId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+    match /omniAgentChatHistory/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+    match /omniGrowthSnapshots/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // DEFAULT DENY EVERYTHING ELSE FROM UNTRUSTED CLIENTS
     match /{document=**} {
-      allow read, write: if false;
+      allow read, write: if isSuperAdmin();
     }
   }
 }
