@@ -362,6 +362,16 @@ export default function OmniAgentMiniBriefPopup({
           </div>
 
           {/* 3. MANUAL TEMPEST FEDERATION FOREFRONT OVERRIDE CONTROL */}
+          {/* OMNISCAN_NFC_CLOUD_MODULE */}
+          <OmniNfcAccountTelemetryPanel
+            mode="omniscan"
+            defaultAgent="DigiWonka"
+            onOpenTagProgrammer={() => {
+              if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('omni:open-nfc-programmer'));
+              if (typeof onToggleOpen === 'function') onToggleOpen();
+            }}
+          />
+
           <div className="rounded-2xl border-2 border-rose-500/55 bg-gradient-to-r from-[#1c0713] via-[#17091e] to-[#0b0f24] p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

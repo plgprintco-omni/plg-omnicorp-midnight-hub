@@ -16,6 +16,7 @@
     }
   ],
   "hosting": {
+    "site": "mc-omnihub",
     "public": "dist",
     "ignore": [
       "firebase.json",
