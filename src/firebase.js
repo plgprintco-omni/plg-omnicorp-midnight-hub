@@ -15,7 +15,6 @@ import {
   GoogleAuthProvider,
   browserLocalPersistence,
   setPersistence,
-  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInAnonymously,
@@ -25,8 +24,12 @@ import {
 
 export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 
+// Same-origin authDomain (`mc-omnihub.web.app`) prevents Chrome 3rd-party cookie blocking
+// AND `signInWithRedirect` prevents all COOP `window.closed` popup errors!
 const resolvedAuthDomain =
-  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mc-omnihub.firebaseapp.com';
+  typeof window !== 'undefined' && /\.(web\.app|firebaseapp\.com)$/i.test(window.location.hostname)
+    ? window.location.hostname
+    : (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mc-omnihub.firebaseapp.com');
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -56,33 +59,31 @@ if (isFirebaseConfigured) {
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
     getRedirectResult(auth).catch((err) => {
-      console.warn('[OMNIhub] Redirect auth check:', err?.message || err);
+      console.warn('[OMNIhub] Redirect auth result check:', err?.message || err);
     });
   } catch (err) {
     console.warn('[OMNIhub] Firebase init skipped:', err.message);
   }
 }
 
-// Keep zero pre-await before signInWithPopup so Chrome preserves the trusted click gesture
+async function clearLegacySwBeforeRedirect() {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const r of regs) await r.unregister();
+    } catch {}
+  }
+}
+
 export async function startOmniGoogleSignIn(authInst = auth, providerInst = googleProvider) {
   const targetAuth = authInst || auth;
   const targetProvider = providerInst || googleProvider;
   if (!targetAuth || !targetProvider) {
     throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
   }
-  try {
-    const cred = await signInWithPopup(targetAuth, targetProvider);
-    return cred?.user || null;
-  } catch (err) {
-    if (err?.code === 'auth/popup-blocked') {
-      await signInWithRedirect(targetAuth, targetProvider);
-      return null;
-    }
-    if (err?.code === 'auth/cancelled-popup-request' || err?.code === 'auth/popup-closed-by-user') {
-      return null;
-    }
-    throw err;
-  }
+  await clearLegacySwBeforeRedirect();
+  await signInWithRedirect(targetAuth, targetProvider);
+  return null;
 }
 
 export const popupOrRedirectSignIn = startOmniGoogleSignIn;
@@ -129,18 +130,13 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
     const anonCred = await signInAnonymously(auth);
     return anonCred.user.getIdToken();
   }
-  const user = await startOmniGoogleSignIn(auth, googleProvider);
-  return user ? user.getIdToken() : '';
+  await startOmniGoogleSignIn(auth, googleProvider);
+  return '';
 }
 
 export async function signInOmniOperator() {
-  const user = await startOmniGoogleSignIn(auth, googleProvider);
-  if (!user) return null;
-  if (!isVerifiedGoogleOperator(user)) {
-    await signOut(auth);
-    throw new Error('Sign-in requires a verified Google account.');
-  }
-  return user;
+  await startOmniGoogleSignIn(auth, googleProvider);
+  return null;
 }
 
 export const signInOmniAdmin = signInOmniOperator;
@@ -159,7 +155,6 @@ export async function logRecruitToFirestore(recruitPayload) {
   } catch {
     return { logged: false, reason: 'Skipped remote log (unauthenticated client)' };
   }
-
   const boundedPayload = {
     handle: String(recruitPayload.handle || '@Recruit').slice(0, 40),
     agentName: String(recruitPayload.agentName || 'OMNI_Operative').slice(0, 40),
@@ -176,7 +171,6 @@ export async function logRecruitToFirestore(recruitPayload) {
     isAiEnhanced: Boolean(recruitPayload.isAiEnhanced),
     createdAt: serverTimestamp()
   };
-
   const docRef = await addDoc(collection(db, 'omnicorp_recruits'), boundedPayload);
   return { logged: true, id: docRef.id };
 }
@@ -195,16 +189,12 @@ export function subscribeToRecruitRoster(onData, onError) {
         return {
           id: d.id,
           ...data,
-          createdAtIso: data.createdAt?.toDate
-            ? data.createdAt.toDate().toLocaleString()
-            : 'Just now'
+          createdAtIso: data.createdAt?.toDate ? data.createdAt.toDate().toLocaleString() : 'Just now'
         };
       });
       onData(rows);
     },
-    (err) => {
-      if (onError) onError(err);
-    }
+    (err) => { if (onError) onError(err); }
   );
 }
 
@@ -220,15 +210,10 @@ export function subscribeToTenantNfcQueue(uid, onData, onError) {
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...d.data()
-      }));
+      const rows = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       onData(rows);
     },
-    (err) => {
-      if (onError) onError(err);
-    }
+    (err) => { if (onError) onError(err); }
   );
 }
 
