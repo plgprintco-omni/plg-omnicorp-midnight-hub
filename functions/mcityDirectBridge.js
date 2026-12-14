@@ -4110,7 +4110,7 @@ export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) 
   const activeBrainSkills = brainStages.filter((s) => s && s.status !== 'completed').map((s) => String(s.skillId || '').toLowerCase());
   const farmingSelectedInBrain = activeBrainSkills.includes('farming') && !activeBrainSkills.includes('fishing');
   if (String(targetSkillId || '').toLowerCase() === 'cooking' && farmingSelectedInBrain) {
-    return null;
+    return { active: false, completedRestock: false, brainPatch: null, action: null, summary: null };
   }
   const cleanSkill = String(targetSkillId || '').toLowerCase();
   const minBatchTarget = Math.max(100, Math.min(2000, Math.round(Number(brain?.minIngredientRestockQty || 100))));
