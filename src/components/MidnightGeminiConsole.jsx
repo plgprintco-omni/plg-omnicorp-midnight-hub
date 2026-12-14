@@ -2136,7 +2136,7 @@ export default function MidnightGeminiConsole({
               : 'border-transparent text-zinc-400 hover:text-zinc-200'
           }`}
         >
-              🎒 Bag ({(Array.isArray(inventory) ? inventory : []).length})
+              🎒 Bag ({(Array.isArray(snapshot?.inventory) ? snapshot.inventory : []).length})
             </button>
       </div>
 
@@ -2149,7 +2149,7 @@ export default function MidnightGeminiConsole({
               <div>
                 <span className="font-black text-emerald-300">🎒 POCKET BAG</span>
                 <span className="ml-2 text-[11px] text-slate-300">
-                  {(Array.isArray(inventory) ? inventory : []).length} stacks • {(Array.isArray(inventory) ? inventory : []).reduce((s, it) => s + Number(it?.quantity ?? it?.qty ?? 0), 0).toLocaleString()} units
+                  {(Array.isArray(snapshot?.inventory) ? snapshot.inventory : []).length} stacks • {(Array.isArray(snapshot?.inventory) ? snapshot.inventory : []).reduce((s, it) => s + Number(it?.quantity ?? it?.qty ?? 0), 0).toLocaleString()} units
                 </span>
               </div>
               {typeof onOpenFullBag === 'function' && (
@@ -2170,7 +2170,7 @@ export default function MidnightGeminiConsole({
               className="w-full rounded-lg border border-slate-700 bg-slate-950/90 px-2.5 py-1.5 text-[11.5px] text-slate-100 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
             />
             <div className="max-h-[280px] space-y-1 overflow-y-auto pr-1">
-              {(Array.isArray(inventory) ? inventory : [])
+              {(Array.isArray(snapshot?.inventory) ? snapshot.inventory : [])
                 .filter((it) => {
                   if (!dockBagQuery.trim()) return true;
                   const q = dockBagQuery.trim().toLowerCase();
