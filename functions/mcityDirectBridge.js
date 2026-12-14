@@ -4970,6 +4970,60 @@ async function requireMcityAgentOwnerMiddleware(req, res, next) {
   }
 }
 
+async function reconcileAccountNfcTapCompletions(db, ownerEmail, creds, existingSnap = null) {
+  if (!db || !ownerEmail) return [];
+  const normEmail = String(ownerEmail || "").trim().toLowerCase();
+  let snap = existingSnap;
+  if (!snap && creds && creds.agentId) {
+    try { snap = await loadLastGoodSnapshotCache(creds.agentId); } catch {}
+    if (!snap) {
+      try { snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+    }
+  }
+  const bagMap = new Map(((snap && snap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+  const skillXpMap = new Map(((snap && snap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+
+  const qSnap = await db.collection("nfc_tap_executions").where("ownerEmail", "==", normEmail).limit(80).get();
+  const rows = [];
+  for (const docSnap of qSnap.docs) {
+    const d = docSnap.data() || {};
+    const reqQty = Math.max(1, Number(d.repeatQty || 1));
+    const itemKey = String(d.targetItem || "").toLowerCase();
+    const skillKey = String(d.focusSkill || "").toLowerCase();
+    let status = d.status || "in_progress";
+    let completedUnits = Number(d.completedUnits || 0);
+    let completionPct = Number(d.completionPct || 0);
+    let xpDelta = Number(d.xpDelta || 0);
+    let completedAt = d.completedAt || null;
+
+    if (status !== "completed" && snap) {
+      const liveItemQty = bagMap.has(itemKey) ? bagMap.get(itemKey) : null;
+      const liveSkillXp = skillXpMap.has(skillKey) ? skillXpMap.get(skillKey) : null;
+      const itemDelta = (liveItemQty !== null && typeof d.baselineItemQty === "number") ? Math.max(0, liveItemQty - d.baselineItemQty) : 0;
+      xpDelta = (liveSkillXp !== null && typeof d.baselineSkillXp === "number") ? Math.max(0, liveSkillXp - d.baselineSkillXp) : xpDelta;
+      // Estimate cycles from whichever signal progressed further: direct item output delta OR skill XP gained (~140 XP per gather/craft cycle)
+      const estUnitsFromXp = xpDelta > 0 ? Math.floor(xpDelta / 140) : 0;
+      const bestUnits = Math.max(completedUnits, itemDelta, estUnitsFromXp);
+      completedUnits = Math.min(reqQty, bestUnits);
+      completionPct = Math.min(100, Math.round((completedUnits / reqQty) * 100));
+      if (completedUnits >= reqQty || completionPct >= 100) {
+        status = "completed";
+        completedUnits = reqQty;
+        completionPct = 100;
+        completedAt = completedAt || new Date().toISOString();
+      }
+      if (completedUnits !== Number(d.completedUnits || 0) || status !== d.status || xpDelta !== Number(d.xpDelta || 0)) {
+        try {
+          await docSnap.ref.set({ status, completedUnits, completionPct, xpDelta, ...(completedAt ? { completedAt } : {}), updatedAt: new Date().toISOString() }, { merge: true });
+        } catch {}
+      }
+    }
+    rows.push({ id: docSnap.id, ...d, status, completedUnits, completionPct, xpDelta, completedAt });
+  }
+  rows.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return rows;
+}
+
 async function handlePhygitalNfcTriggerTaskRequest(req, res) {
   try {
     const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
@@ -4992,8 +5046,24 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
     const repeatQty = Math.max(1, Math.min(500, Number(params.qty || params.repeatQty || (preset && preset.repeatQty) || 25)));
     const pinFocus = params.pinFocus !== '0' && params.pinFocus !== false;
     const taskTitle = (preset && preset.title) || ('📲 Phygital NFC Task: ' + focusSkill.toUpperCase() + ' (' + targetItem + ')');
+    const ownerEmail = String((accessCheck.authUser && accessCheck.authUser.email) || accessCheck.ownerEmail || "").trim().toLowerCase();
+    const ownerUid = String((accessCheck.authUser && accessCheck.authUser.uid) || accessCheck.ownerUid || "").trim();
+    const userAgent = String((req && req.headers && req.headers["user-agent"]) || "").slice(0, 180);
+    const deviceOrigin = String(params.deviceOrigin || "").trim().slice(0, 60);
 
     const creds = await resolveMcityCredentials(req, params);
+
+    // Capture live baseline inventory & skill XP BEFORE starting so Daily Review & OMNIscan track exact completion %!
+    let baselineSnap = null;
+    try { baselineSnap = await loadLastGoodSnapshotCache(creds.agentId); } catch {}
+    if (!baselineSnap) {
+      try { baselineSnap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+    }
+    const baseBagMap = new Map(((baselineSnap && baselineSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+    const baseSkillMap = new Map(((baselineSnap && baselineSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+    const baselineItemQty = baseBagMap.get(targetItem) ?? 0;
+    const baselineSkillXp = baseSkillMap.get(focusSkill) ?? 0;
+
     if (pinFocus && creds && creds.agentId) {
       try {
         await saveStandingDirectives(creds, { focusSkill });
@@ -5001,14 +5071,8 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
           hostedGoal: '[PHYGITAL NFC TAP · ' + productName + ' (' + tagId + ')]: Execute ' + taskTitle + ' (' + focusSkill.toUpperCase() + ' -> ' + targetItem + ' x' + repeatQty + ')! Never send Crystal.',
           selectedFocusSkills: [focusSkill],
           lastNfcTapTrigger: {
-            tagId,
-            productName,
-            presetKey,
-            taskTitle,
-            focusSkill,
-            targetItem,
-            repeatQty,
-            triggeredByEmail: (accessCheck.authUser && accessCheck.authUser.email) || "",
+            tagId, productName, presetKey, taskTitle, focusSkill, targetItem, repeatQty,
+            triggeredByEmail: ownerEmail,
             triggeredAt: new Date().toISOString()
           }
         });
@@ -5019,6 +5083,42 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
       focusSkill,
       triggerSource: 'phygital_nfc_tap:' + tagId
     });
+
+    const tickSummary = (stepResult && (stepResult.summary || stepResult.actionLabel || stepResult.message)) || ('Started live ' + focusSkill.toUpperCase() + ' (' + targetItem + ') task on Midnight City!');
+
+    // Persist cross-device account-bound NFC tap execution record in Firestore!
+    let tapDocId = "";
+    try {
+      const db = typeof getDb === "function" ? getDb() : null;
+      if (db && ownerEmail) {
+        const nowIso = new Date().toISOString();
+        const docRef = await db.collection("nfc_tap_executions").add({
+          ownerEmail,
+          ownerUid,
+          agentId: (creds && creds.agentId) || "",
+          tagId,
+          productName,
+          presetKey,
+          taskTitle,
+          focusSkill,
+          targetItem,
+          repeatQty,
+          pinFocus,
+          baselineItemQty,
+          baselineSkillXp,
+          completedUnits: 0,
+          completionPct: 0,
+          xpDelta: 0,
+          status: "in_progress",
+          tickSummary,
+          deviceOrigin,
+          userAgent,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        });
+        tapDocId = docRef.id;
+      }
+    } catch {}
 
     if (req.method === 'GET' && String((req.headers && req.headers.accept) || '').includes('text/html') && params.json !== '1') {
       const redir = '/?nfc_executed=1&tag=' + encodeURIComponent(tagId) +
@@ -5033,6 +5133,7 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
     return res.status(200).json({
       ok: true,
       triggered: true,
+      tapId: tapDocId,
       tagId,
       productName,
       presetKey,
@@ -5041,9 +5142,96 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
       targetItem,
       repeatQty,
       pinFocus,
-      tickSummary: (stepResult && (stepResult.summary || stepResult.actionLabel || stepResult.message)) || ('Started live ' + focusSkill.toUpperCase() + ' (' + targetItem + ') task on Midnight City!'),
+      tickSummary,
       stepResult
     });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+async function handleAccountNfcTapsGetRequest(req, res) {
+  try {
+    let decoded = null;
+    try { if (typeof verifyOptionalUser === "function") decoded = await verifyOptionalUser(req); } catch {}
+    if (!decoded || !decoded.email) {
+      return res.status(403).json({ ok: false, code: "GOOGLE_SIGN_IN_REQUIRED", error: "Sign in with Google to view your cross-device NFC tap history." });
+    }
+    const ownerEmail = String(decoded.email || "").trim().toLowerCase();
+    const db = typeof getDb === "function" ? getDb() : null;
+    if (!db) return res.status(200).json({ ok: true, taps: [], savedProfiles: [] });
+    const creds = await resolveMcityCredentials(req, req.query || {});
+    const taps = await reconcileAccountNfcTapCompletions(db, ownerEmail, creds, null);
+    let savedProfiles = [];
+    try {
+      const profSnap = await db.collection("omni_nfc_account_profiles").doc(ownerEmail).get();
+      if (profSnap.exists && Array.isArray(profSnap.data()?.profiles)) {
+        savedProfiles = profSnap.data().profiles;
+      }
+    } catch {}
+    return res.status(200).json({ ok: true, ownerEmail, taps, savedProfiles });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+async function handleAccountNfcTapStatusPostRequest(req, res) {
+  try {
+    const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+    const access = req.omniVerifiedOwner || (await enforceRequestAgentOwnership(req, params));
+    if (!access || !access.allowed) {
+      return res.status(403).json({ ok: false, error: (access && access.message) || "Forbidden" });
+    }
+    const ownerEmail = String((access.authUser && access.authUser.email) || access.ownerEmail || "").trim().toLowerCase();
+    const tapId = String(params.tapId || "").trim();
+    const nextStatus = String(params.status || "completed").trim().toLowerCase();
+    const db = typeof getDb === "function" ? getDb() : null;
+    if (!db || !tapId) return res.status(400).json({ ok: false, error: "Missing tapId" });
+    const ref = db.collection("nfc_tap_executions").doc(tapId);
+    const docSnap = await ref.get();
+    if (!docSnap.exists) return res.status(404).json({ ok: false, error: "Tap record not found" });
+    const row = docSnap.data() || {};
+    if (String(row.ownerEmail || "").toLowerCase() !== ownerEmail) {
+      return res.status(403).json({ ok: false, error: "This NFC tap belongs to another Google account." });
+    }
+    const reqQty = Math.max(1, Number(row.repeatQty || 1));
+    await ref.set({
+      status: nextStatus,
+      ...(nextStatus === "completed" ? { completedUnits: reqQty, completionPct: 100, completedAt: new Date().toISOString() } : {}),
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    return res.status(200).json({ ok: true, tapId, status: nextStatus });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+async function handleAccountNfcProfilesPostRequest(req, res) {
+  try {
+    const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+    const access = req.omniVerifiedOwner || (await enforceRequestAgentOwnership(req, params));
+    if (!access || !access.allowed) {
+      return res.status(403).json({ ok: false, error: (access && access.message) || "Forbidden" });
+    }
+    const ownerEmail = String((access.authUser && access.authUser.email) || access.ownerEmail || "").trim().toLowerCase();
+    const profile = params.profile && typeof params.profile === "object" ? params.profile : null;
+    const db = typeof getDb === "function" ? getDb() : null;
+    if (!db || !ownerEmail || !profile) return res.status(400).json({ ok: false, error: "Missing profile" });
+    const docRef = db.collection("omni_nfc_account_profiles").doc(ownerEmail);
+    const snap = await docRef.get();
+    const cur = (snap.exists && Array.isArray(snap.data()?.profiles)) ? snap.data().profiles : [];
+    const cleanProfile = {
+      id: String(profile.id || profile.tagId || ("tag_" + Date.now())).slice(0, 80),
+      badge: String(profile.badge || ("📲 " + (profile.product || profile.tagId || "NFC"))).slice(0, 50),
+      product: String(profile.product || "Custom Phygital Tag").slice(0, 100),
+      tagId: String(profile.tagId || "OMNICARD-01").slice(0, 80),
+      skill: String(profile.skill || "hacking").toLowerCase(),
+      item: String(profile.item || "meme_coin").toLowerCase(),
+      qty: Math.max(1, Math.min(500, Number(profile.qty || 25)))
+    };
+    const merged = [cleanProfile, ...cur.filter((p) => p.tagId !== cleanProfile.tagId)].slice(0, 20);
+    await docRef.set({ ownerEmail, profiles: merged, updatedAt: new Date().toISOString() }, { merge: true });
+    return res.status(200).json({ ok: true, profiles: merged });
   } catch (err) {
     return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
   }
@@ -5070,6 +5258,9 @@ export function registerMcityDirectRoutes(app) {
   }
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
+  app.get('/api/mcity/nfc-taps', handleAccountNfcTapsGetRequest);
+  app.post('/api/mcity/nfc-taps/status', handleAccountNfcTapStatusPostRequest);
+  app.post('/api/mcity/nfc-profiles', handleAccountNfcProfilesPostRequest);
   app.get('/api/mcity/command-bible', async (req, res) => {
     try {
       const q = String(req.query?.q || req.query?.skill || '').trim();
@@ -6455,6 +6646,15 @@ export async function handleMcityDirectRequest(req, res) {
       return res.status(403).json({ ok: false, blocked: true, code: access.code, error: access.message });
     }
     req.omniVerifiedOwner = access;
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps/status')) {
+    return handleAccountNfcTapStatusPostRequest(req, res);
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps')) {
+    return handleAccountNfcTapsGetRequest(req, res);
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-profiles')) {
+    return handleAccountNfcProfilesPostRequest(req, res);
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-trigger-task')) {
     return handlePhygitalNfcTriggerTaskRequest(req, res);

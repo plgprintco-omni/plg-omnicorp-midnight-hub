@@ -170,6 +170,39 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
     }
   };
 
+  const handleSaveCloudProfile = async () => {
+    if (!nfcControlGate.allowed) {
+      setStatusLog("🔒 " + nfcControlGate.message);
+      return;
+    }
+    try {
+      let idTok = "";
+      try { idTok = await ensureRecruitIdToken({ allowInteractiveFallback: false }); } catch {}
+      const res = await fetch("/api/mcity/nfc-profiles", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idTok ? { Authorization: "Bearer " + idTok } : {})
+        },
+        body: JSON.stringify({
+          profile: {
+            id: selectedPresetId + "_" + tagLabel,
+            badge: "📲 " + productName.slice(0, 22),
+            product: productName,
+            tagId: tagLabel,
+            skill: taskSkill,
+            item: targetItem,
+            qty: cleanQty
+          }
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) throw new Error(data?.error || ("HTTP " + res.status));
+      setStatusLog("☁️ Saved [" + productName + " / " + tagLabel + "] to your Google account — now accessible inside OMNIscan & Daily Review on every device!");
+    } catch (err) {
+      setStatusLog("❌ Cloud save failed: " + (err?.message || err));
+    }
+  };
   const handleDownloadTagSpec = () => {
     const spec = {
       schema: 'plg-omnicorp-phygital-ndef-v2',
@@ -559,6 +592,10 @@ export default function OmniWebNfcHardwareBridge({ defaultAgent = 'DigiWonka', o
 
           <button type="button" onClick={handleDownloadTagSpec} className="rounded-xl border border-slate-600 bg-slate-800/80 px-3 py-2 text-[11px] font-bold text-slate-200 hover:border-cyan-400 cursor-pointer">
             💾 Export .ndef.json
+          </button>
+
+          <button type="button" onClick={handleSaveCloudProfile} className="rounded-xl border border-emerald-400/70 bg-emerald-500/20 px-3 py-2 text-[11px] font-black text-emerald-100 hover:bg-emerald-500/30 cursor-pointer">
+            ☁️ Save Tag to Account (All Devices)
           </button>
         </div>
 

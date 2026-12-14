@@ -1,3 +1,4 @@
+import OmniNfcAccountTelemetryPanel from './OmniNfcAccountTelemetryPanel.jsx';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
 
@@ -444,4 +445,9 @@ export default function OmniAgentMiniBriefPopup({
       </div>
     </div>
   );
-}
+{/* OMNISCAN_NFC_CLOUD_MODULE */}
+            <OmniNfcAccountTelemetryPanel
+              mode="omniscan"
+              defaultAgent="DigiWonka"
+            />
+            }

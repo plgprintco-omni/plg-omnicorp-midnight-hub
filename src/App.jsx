@@ -1,3 +1,4 @@
+import OmniNfcAccountTelemetryPanel from './components/OmniNfcAccountTelemetryPanel.jsx';
 import OmniWebNfcHardwareBridge from './components/OmniWebNfcHardwareBridge.jsx';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 import OmniSuperAdminPage from './components/OmniSuperAdminPage';
@@ -1123,6 +1124,17 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           )}
         </div>
       </div>
+      {/* DAILY_REVIEW_NFC_LEDGER_MOUNT */}
+      {omniTopPage === 'daily_review' && (
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
+          <OmniNfcAccountTelemetryPanel
+            mode="daily_review"
+            defaultAgent="DigiWonka"
+            onOpenTagProgrammer={() => { setOmniTopPage('digiwonka'); setDigiSubSection('omnimd_vault'); }}
+          />
+        </div>
+      )}
+
       {/* VISIBLE_PHYGITAL_NFC_STUDIO */}
       {omniTopPage === 'digiwonka' && digiSubSection === 'omnimd_vault' && (
         <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3">
