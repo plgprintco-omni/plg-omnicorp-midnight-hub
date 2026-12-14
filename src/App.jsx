@@ -1,4 +1,4 @@
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 import OmniSuperAdminPage from './components/OmniSuperAdminPage';
 import OmniSaasAuthAndKeyModal from './components/OmniSaasAuthAndKeyModal';
 import OmniDailyGrowthReview from './components/OmniDailyGrowthReview';
@@ -214,7 +214,7 @@ export default function App() {
       const authInst = getAuth();
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(authInst, provider);
+      await signInWithPopup(authInst, provider).catch(async (e) => { if (e?.code === "auth/popup-blocked") { await signInWithRedirect(authInst, provider); return null; } throw e; });
     } catch (e) {
       alert('Google Sign-In note: ' + e.message + ' (Ensure Google provider is enabled in Firebase Console -> Authentication -> Sign-in method)');
     }

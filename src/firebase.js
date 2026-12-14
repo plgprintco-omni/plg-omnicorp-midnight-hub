@@ -10,12 +10,16 @@ import {
   onSnapshot,
   serverTimestamp
 } from 'firebase/firestore';
-import { getAuth,
+import {
+  getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInAnonymously,
   signOut,
-  onAuthStateChanged, signInWithRedirect, getRedirectResult } from 'firebase/auth';
+  onAuthStateChanged
+} from 'firebase/auth';
 
 export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 
@@ -45,8 +49,31 @@ if (isFirebaseConfigured) {
     auth = getAuth(app);
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
+    getRedirectResult(auth).catch((err) => {
+      console.warn('[OMNIhub] Redirect auth check:', err?.message || err);
+    });
   } catch (err) {
     console.warn('[OMNIhub] Firebase init skipped:', err.message);
+  }
+}
+
+export async function popupOrRedirectSignIn(authInst = auth, providerInst = googleProvider) {
+  const targetAuth = authInst || auth;
+  const targetProvider = providerInst || googleProvider;
+  if (!targetAuth || !targetProvider) {
+    throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
+  }
+  try {
+    return await signInWithPopup(targetAuth, targetProvider);
+  } catch (err) {
+    if (
+      err?.code === 'auth/popup-blocked' ||
+      err?.code === 'auth/cancelled-popup-request'
+    ) {
+      await signInWithRedirect(targetAuth, targetProvider);
+      return null;
+    }
+    throw err;
   }
 }
 
@@ -91,15 +118,13 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
     const anonCred = await signInAnonymously(auth);
     return anonCred.user.getIdToken();
   }
-  const googleCred = await signInWithPopup(auth, googleProvider);
-  return googleCred.user.getIdToken();
+  const googleCred = await popupOrRedirectSignIn(auth, googleProvider);
+  return googleCred?.user ? googleCred.user.getIdToken() : '';
 }
 
 export async function signInOmniOperator() {
-  if (!auth || !googleProvider) {
-    throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
-  }
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await popupOrRedirectSignIn(auth, googleProvider);
+  if (!result?.user) return null;
   if (!isVerifiedGoogleOperator(result.user)) {
     await signOut(auth);
     throw new Error('Sign-in requires a verified Google account.');
