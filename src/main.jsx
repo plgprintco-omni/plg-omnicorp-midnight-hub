@@ -1,8 +1,8 @@
-import OmniAuthStatusBanner from './components/OmniAuthStatusBanner.jsx';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import EventShadowPacer from './components/EventShadowPacer.jsx';
+import OmniAuthStatusBanner from './components/OmniAuthStatusBanner.jsx';
 import './index.css';
 
 function OmniRootShell() {
@@ -21,41 +21,41 @@ function OmniRootShell() {
         style={{
           background: 'linear-gradient(90deg, #061326 0%, #0b2545 50%, #061326 100%)',
           borderBottom: '1px solid rgba(34, 211, 238, 0.35)',
-          padding: '8px 16px',
+          padding: '7px 16px',
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: '10px',
-          fontFamily: 'Inter, system-ui, sans-serif',
+          fontFamily: 'Inter, system-ui, sans-serif'
         }}
       >
         <div style={{ fontSize: '12px', color: '#94a3b8' }}>
           <strong style={{ color: '#67e8f9' }}>CITY BOOK LIVE RADAR:</strong> Pig Chase (4:00 PM EST) • Tail the Pup Patrol (5:00 PM EST)
         </div>
-        <button
-          type="button"
-          onClick={() => setShowPacer((v) => !v)}
-          style={{
-            background: showPacer ? '#22d3ee' : 'rgba(34, 211, 238, 0.16)',
-            color: showPacer ? '#020617' : '#67e8f9',
-            border: '1px solid #22d3ee',
-            borderRadius: '999px',
-            padding: '5px 14px',
-            fontSize: '12px',
-            fontWeight: 800,
-            cursor: 'pointer',
-          }}
-        >
-          {showPacer ? 'Hide Event & Shadow Pacer ▲' : 'Open Event & Shadow Pacer (Pup Patrol / Pig Chase) ▼'}
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+          <button
+            type='button'
+            onClick={() => setShowPacer((v) => !v)}
+            style={{
+              background: showPacer ? '#22d3ee' : 'rgba(34, 211, 238, 0.16)',
+              color: showPacer ? '#020617' : '#67e8f9',
+              border: '1px solid #22d3ee',
+              borderRadius: '999px',
+              padding: '5px 13px',
+              fontSize: '11.5px',
+              fontWeight: 800,
+              cursor: 'pointer'
+            }}
+          >
+            {showPacer ? 'Hide Event & Shadow Pacer ▲' : 'Open Event & Shadow Pacer (Pup Patrol / Pig Chase) ▼'}
+          </button>
+          <OmniAuthStatusBanner />
+        </div>
       </div>
 
-      {showPacer && <EventShadowPacer defaultAgent="DigiWonka" />}
-      <>
-      <OmniAuthStatusBanner />
+      {showPacer && <EventShadowPacer defaultAgent='DigiWonka' />}
       <App />
-    </>
     </>
   );
 }

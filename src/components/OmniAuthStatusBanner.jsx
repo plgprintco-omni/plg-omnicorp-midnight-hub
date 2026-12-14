@@ -15,11 +15,11 @@ export default function OmniAuthStatusBanner() {
     let prevEmail = null;
     const unsub = subscribeToAuthChanges((u) => {
       setUser(u);
-      if (u?.email && prevEmail !== u.email) {
+      if (u?.email && prevEmail && prevEmail !== u.email) {
         setJustSignedInToast(true);
-        setTimeout(() => setJustSignedInToast(false), 5500);
+        setTimeout(() => setJustSignedInToast(false), 4500);
       }
-      prevEmail = u?.email || null;
+      prevEmail = u?.email || '__init__';
     });
     return () => unsub();
   }, []);
@@ -53,28 +53,24 @@ export default function OmniAuthStatusBanner() {
     <>
       <div
         style={{
-          position: 'fixed',
-          top: '10px',
-          right: '14px',
-          zIndex: 2147483000,
-          display: 'flex',
+          display: 'inline-flex',
           alignItems: 'center',
           gap: '8px',
-          padding: user ? '5px 11px 5px 7px' : '6px 12px',
+          padding: user ? '4px 10px 4px 6px' : '5px 12px',
           borderRadius: '999px',
           background: user
-            ? 'linear-gradient(135deg, rgba(6, 38, 28, 0.96), rgba(9, 22, 34, 0.96))'
-            : 'rgba(13, 19, 33, 0.94)',
+            ? 'linear-gradient(135deg, rgba(6, 38, 28, 0.95), rgba(9, 22, 34, 0.95))'
+            : 'rgba(13, 19, 33, 0.92)',
           border: user
             ? '1.5px solid #10b981'
             : '1px solid rgba(251, 191, 36, 0.55)',
           boxShadow: user
-            ? '0 0 18px rgba(16, 185, 129, 0.42), 0 4px 14px rgba(0,0,0,0.65)'
-            : '0 4px 14px rgba(0,0,0,0.55)',
-          backdropFilter: 'blur(10px)',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+            ? '0 0 12px rgba(16, 185, 129, 0.28)'
+            : 'none',
+          fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
           color: '#ecfdf5',
-          fontSize: '12px'
+          fontSize: '11.5px',
+          flexShrink: 0
         }}
       >
         {user ? (
@@ -85,8 +81,8 @@ export default function OmniAuthStatusBanner() {
                 alt={user.displayName || user.email}
                 referrerPolicy='no-referrer'
                 style={{
-                  width: '26px',
-                  height: '26px',
+                  width: '22px',
+                  height: '22px',
                   borderRadius: '50%',
                   border: '1.5px solid #34d399',
                   objectFit: 'cover'
@@ -95,8 +91,8 @@ export default function OmniAuthStatusBanner() {
             ) : (
               <div
                 style={{
-                  width: '26px',
-                  height: '26px',
+                  width: '22px',
+                  height: '22px',
                   borderRadius: '50%',
                   background: '#059669',
                   color: '#fff',
@@ -104,7 +100,7 @@ export default function OmniAuthStatusBanner() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '12px'
+                  fontSize: '11px'
                 }}
               >
                 {(user.displayName || user.email || 'O')[0].toUpperCase()}
@@ -112,21 +108,21 @@ export default function OmniAuthStatusBanner() {
             )}
             <span
               style={{
-                width: '8px',
-                height: '8px',
+                width: '7px',
+                height: '7px',
                 borderRadius: '50%',
                 background: '#10b981',
-                boxShadow: '0 0 8px #10b981',
+                boxShadow: '0 0 7px #10b981',
                 display: 'inline-block'
               }}
               title='Authenticated Firebase Session Active'
             />
-            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-              <span style={{ fontWeight: 700, color: '#6ee7b7', fontSize: '11px', letterSpacing: '0.03em' }}>
-                {isFounder ? '👑 FOUNDER SIGNED IN' : '✓ SIGNED IN'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', lineHeight: 1.1 }}>
+              <span style={{ fontWeight: 800, color: '#6ee7b7', fontSize: '11px', letterSpacing: '0.02em' }}>
+                {isFounder ? '👑 FOUNDER' : '✓ SIGNED IN'}
               </span>
-              <span style={{ color: '#d1fae5', fontSize: '11px', maxWidth: '185px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {user.displayName ? (user.displayName + ' (' + user.email + ')') : user.email}
+              <span style={{ color: '#cbd5e1', fontSize: '11px', maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.email}
               </span>
             </div>
             <button
@@ -134,14 +130,14 @@ export default function OmniAuthStatusBanner() {
               onClick={handleSignOut}
               disabled={busy}
               style={{
-                marginLeft: '4px',
-                padding: '3px 8px',
+                marginLeft: '2px',
+                padding: '2px 8px',
                 borderRadius: '999px',
                 border: '1px solid rgba(248, 113, 113, 0.45)',
                 background: 'rgba(127, 29, 29, 0.45)',
                 color: '#fecaca',
-                fontSize: '10.5px',
-                fontWeight: 600,
+                fontSize: '10px',
+                fontWeight: 700,
                 cursor: 'pointer'
               }}
             >
@@ -161,21 +157,21 @@ export default function OmniAuthStatusBanner() {
               border: 'none',
               color: '#fde68a',
               fontWeight: 700,
-              fontSize: '12px',
+              fontSize: '11.5px',
               cursor: 'pointer',
               padding: 0
             }}
           >
             <span
               style={{
-                width: '8px',
-                height: '8px',
+                width: '7px',
+                height: '7px',
                 borderRadius: '50%',
                 background: '#f59e0b',
                 display: 'inline-block'
               }}
             />
-            {busy ? '⏳ Signing in...' : '🔑 Not Signed In — Sign In with Google'}
+            {busy ? '⏳ Signing in...' : '🔑 Sign In with Google'}
           </button>
         )}
       </div>
@@ -184,21 +180,20 @@ export default function OmniAuthStatusBanner() {
         <div
           style={{
             position: 'fixed',
-            top: '54px',
-            right: '14px',
-            zIndex: 2147483001,
-            padding: '10px 16px',
-            borderRadius: '12px',
-            background: 'rgba(6, 78, 59, 0.97)',
-            border: '1.5px solid #34d399',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.65)',
+            bottom: '64px',
+            right: '16px',
+            zIndex: 9999,
+            padding: '9px 14px',
+            borderRadius: '10px',
+            background: 'rgba(6, 78, 59, 0.96)',
+            border: '1px solid #34d399',
+            boxShadow: '0 8px 20px rgba(0, 0, 0, 0.6)',
             color: '#ecfdf5',
-            fontSize: '12.5px',
+            fontSize: '12px',
             fontWeight: 600
           }}
         >
-          ✅ Authenticated as <strong style={{ color: '#6ee7b7' }}>{user.email}</strong>{' '}
-          {isFounder ? '(PLG OMNIcorp Founder / Super-Admin)' : '(Verified Operative)'}
+          ✅ Signed in as <strong style={{ color: '#6ee7b7' }}>{user.email}</strong>
         </div>
       )}
     </>
