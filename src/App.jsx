@@ -1,3 +1,4 @@
+import OmniAuthStatusBanner from './components/OmniAuthStatusBanner';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 import OmniSuperAdminPage from './components/OmniSuperAdminPage';
 import OmniSaasAuthAndKeyModal from './components/OmniSaasAuthAndKeyModal';
@@ -1564,6 +1565,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                       const net = computeNetAfterFee(ask);
                       return (
                         <tr key={it.name} className="hover:bg-slate-900/50">
+      <OmniAuthStatusBanner />
                           <td className="py-2.5 px-3">
                             <div className="font-semibold text-white">{it.name.trim()}</div>
                             <div className="text-[11px] text-slate-500">{it.category}</div>

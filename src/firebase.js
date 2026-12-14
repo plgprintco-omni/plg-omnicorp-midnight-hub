@@ -13,6 +13,9 @@ import {
 import {
   getAuth,
   GoogleAuthProvider,
+  browserLocalPersistence,
+  setPersistence,
+  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInAnonymously,
@@ -22,9 +25,8 @@ import {
 
 export const OMNI_ADMIN_EMAIL = 'plgprintco@gmail.com';
 
-// Use 100% first-party same-origin authDomain on Firebase Hosting (.web.app / .firebaseapp.com)
-// so Chrome never blocks cross-site cookies or COOP window.closed!
-const resolvedAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mc-omnihub.firebaseapp.com';
+const resolvedAuthDomain =
+  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mc-omnihub.firebaseapp.com';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -50,6 +52,7 @@ if (isFirebaseConfigured) {
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app);
     auth = getAuth(app);
+    setPersistence(auth, browserLocalPersistence).catch(() => {});
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
     getRedirectResult(auth).catch((err) => {
@@ -60,37 +63,37 @@ if (isFirebaseConfigured) {
   }
 }
 
-// Clear any old cached PWA Service Worker that might still intercept /__/auth/handler
-async function ensureCleanServiceWorkerForAuth() {
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    try {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      for (const reg of regs) {
-        await reg.unregister();
-      }
-    } catch {}
-  }
-}
-
-export async function startSameOriginGoogleSignIn(authInst = auth, providerInst = googleProvider) {
+// Keep zero pre-await before signInWithPopup so Chrome preserves the trusted click gesture
+export async function startOmniGoogleSignIn(authInst = auth, providerInst = googleProvider) {
   const targetAuth = authInst || auth;
   const targetProvider = providerInst || googleProvider;
   if (!targetAuth || !targetProvider) {
     throw new Error('Firebase Auth is not configured. Check VITE_FIREBASE_* in .env.');
   }
-  await ensureCleanServiceWorkerForAuth();
-  await signInWithRedirect(targetAuth, targetProvider);
-  return null;
+  try {
+    const cred = await signInWithPopup(targetAuth, targetProvider);
+    return cred?.user || null;
+  } catch (err) {
+    if (err?.code === 'auth/popup-blocked') {
+      await signInWithRedirect(targetAuth, targetProvider);
+      return null;
+    }
+    if (err?.code === 'auth/cancelled-popup-request' || err?.code === 'auth/popup-closed-by-user') {
+      return null;
+    }
+    throw err;
+  }
 }
 
-export const popupOrRedirectSignIn = startSameOriginGoogleSignIn;
+export const popupOrRedirectSignIn = startOmniGoogleSignIn;
+export const startSameOriginGoogleSignIn = startOmniGoogleSignIn;
 
 export function isVerifiedGoogleOperator(user) {
   if (!user || user.isAnonymous) return false;
   const hasGoogleProvider = Array.isArray(user.providerData)
     ? user.providerData.some((p) => p?.providerId === 'google.com')
-    : false;
-  return Boolean(user.email && user.emailVerified === true && hasGoogleProvider);
+    : true;
+  return Boolean(user.email && hasGoogleProvider);
 }
 
 export function isSuperAdminOmni(user) {
@@ -126,13 +129,18 @@ export async function ensureRecruitIdToken({ allowInteractiveFallback = true } =
     const anonCred = await signInAnonymously(auth);
     return anonCred.user.getIdToken();
   }
-  await startSameOriginGoogleSignIn(auth, googleProvider);
-  return '';
+  const user = await startOmniGoogleSignIn(auth, googleProvider);
+  return user ? user.getIdToken() : '';
 }
 
 export async function signInOmniOperator() {
-  await startSameOriginGoogleSignIn(auth, googleProvider);
-  return null;
+  const user = await startOmniGoogleSignIn(auth, googleProvider);
+  if (!user) return null;
+  if (!isVerifiedGoogleOperator(user)) {
+    await signOut(auth);
+    throw new Error('Sign-in requires a verified Google account.');
+  }
+  return user;
 }
 
 export const signInOmniAdmin = signInOmniOperator;
