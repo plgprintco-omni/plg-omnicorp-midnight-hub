@@ -1,3 +1,4 @@
+import { ensureArrivedAndWorking } from './mcityArrivalIgnition.js';
 import { handleOmniSaasAndAdminRoutes, verifyRequestGoogleUser } from './omniSaasMultiTenantVault.js';
 import { fetchAndPersistFullAgentThreads, syncPermanentTempestVault, recordGrowthSnapshot, buildGrowthReviewReport } from './omniPermanentVaultAndReview.js';
 import { resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
@@ -849,6 +850,21 @@ export const omniApi = onRequest(
     return;
   }
   // LEGACY_TRADE_AND_LOYALTY_BRIDGE_INTERCEPT:
+  const _arrPath = String(req.originalUrl || req.url || req.path || "").split("?")[0].replace(/\/+$/, "");
+  if (req.method === "POST" && /\/api\/mcity\/(arrival-ignite|hosted-cron-tick)$/i.test(_arrPath)) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    try {
+      const b = req.body && typeof req.body === "object" ? req.body : {};
+      const creds = await resolveMcityCredentials(req, b);
+      const activeSkill = String(b.focusSkill || b.skillId || "cooking").trim().toLowerCase();
+      const result = await ensureArrivedAndWorking(creds, activeSkill, 15000);
+      res.status(200).json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+    return;
+  }
   const _evCheckPath = String(req.originalUrl || req.url || req.path || "").split("?")[0].replace(/\/+$/, "");
   if (req.method === 'POST' && /\/api\/mcity\/event-pacer$/i.test(_evCheckPath)) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -2194,7 +2210,7 @@ export const omniHostedAgentCron = onSchedule(
   },
   async () => {
     try {
-      const res = await runServerSideHostedCronTick();
+      const res = await runServerSideHostedCronTick(); /* CRON_POST_ARRIVAL_IGNITE */ try { const _c = await resolveMcityCredentials({ headers: {} }, {}); await ensureArrivedAndWorking(_c, res?.focusSkill || "cooking", 12000); } catch {}
     try { if (res?.snapshot) await recordGrowthSnapshot(res.snapshot); await syncPermanentTempestVault(); } catch {}
       console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
     } catch (err) {

@@ -114,6 +114,47 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 }
 
 export default function App() {
+  // OMNI_ARRIVAL_IGNITION_WATCHDOG: Immediately ignites task the moment DigiWonka arrives (TRAVELING -> IDLE) or sits IDLE
+  useEffect(() => {
+    let busy = false;
+    let consecutiveIdleChecks = 0;
+    let sawTraveling = false;
+    const timer = setInterval(async () => {
+      if (busy || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      try {
+        const bodyText = document.body?.innerText || '';
+        const is247On = /24\/7\s*(CRON:\s*)?ON/i.test(bodyText);
+        if (!is247On) return;
+        const isTravelingNow = /\btraveling\b/i.test(bodyText);
+        const isIdleNow = /\bidle\b/i.test(bodyText) && !/\bworking\b/i.test(bodyText);
+        if (isTravelingNow) {
+          sawTraveling = true;
+          consecutiveIdleChecks = 0;
+          return;
+        }
+        if (isIdleNow) {
+          consecutiveIdleChecks += 1;
+        } else {
+          consecutiveIdleChecks = 0;
+          sawTraveling = false;
+        }
+        if ((sawTraveling && isIdleNow) || consecutiveIdleChecks >= 2) {
+          busy = true;
+          sawTraveling = false;
+          consecutiveIdleChecks = 0;
+          await fetch('/api/mcity/arrival-ignite', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: 'arrival_to_task_watchdog', forceIgniteOnArrival: true })
+          }).catch(() => null);
+        }
+      } catch {} finally {
+        busy = false;
+      }
+    }, 3500);
+    return () => clearInterval(timer);
+  }, []);
+
   const [omniTopPage, setOmniTopPage] = React.useState('digiwonka');
   const [digiSubSection, setDigiSubSection] = React.useState('skills_system');
   const [saasTenantState, setSaasTenantState] = React.useState(null);
@@ -823,30 +864,31 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
     <div className="min-h-screen flex flex-col">
       {/* ==================== UNIFIED STICKY TOP BANNER NAVIGATION (ZERO DUPLICATE TABS) ==================== */}
       <style id="omni-page-visibility-styles">{
-        ((omniTopPage !== 'digiwonka' || (typeof user !== 'undefined' && user && !isSuperAdmin && saasTenantState && !saasTenantState.keyVaultStatus?.configured)) ? '.omni-digi-hero-only, [data-digi-only="true"] { display: none !important; } ' : '') +
-        (omniTopPage === 'super_admin' || omniTopPage === 'tempest' || omniTopPage === 'daily_review' || omniTopPage === 'casino' || omniTopPage === 'agent_comms'
-          ? '.omni-legacy-header-strip, .omni-trade-liquidator-section { display: none !important; } '
+        /* Always hide legacy duplicate mid-page bars & duplicate 1-turn loyalty grader */
+        '.omni-legacy-workspace-nav, .omni-legacy-subtab-bar, .omni-legacy-loyalty-desk { display: none !important; } ' +
+        /* STRICT PAGE ISOLATION: Hide DigiWonka header/cockpit whenever viewing Tempest, Trade Hall, Comms, Daily Review, Casino, or Super Admin! */
+        (omniTopPage !== 'digiwonka'
+          ? '.omni-digi-hero-only, .omni-legacy-header-strip, .omni-digi-cockpit-shell, [data-digi-only="true"] { display: none !important; } '
           : '') +
-        (omniTopPage !== 'trade_hall' ? '.omni-trade-only-block { display: none !important; } ' : '') +
-        '.omni-legacy-workspace-nav, .omni-legacy-subtab-bar, .omni-legacy-loyalty-desk { display: none !important; }'
+        /* Only show Trade Hall 5-Slot / Arbitrage main block on LIVE TRADE HALL (or DIGIWONKA -> OMNImd/NFC sub-tab)! */
+        (omniTopPage !== 'trade_hall' && !(omniTopPage === 'digiwonka' && digiSubSection === 'omnimd_vault')
+          ? '.omni-trade-only-block { display: none !important; } '
+          : '')
       }</style>
 
-      <div className="sticky top-0 z-40 border-b-2 border-cyan-500/45 bg-[#030714]/95 backdrop-blur-md shadow-[0_10px_35px_rgba(0,0,0,0.8)] font-mono">
-        <div className="mx-auto max-w-[1640px] px-3 sm:px-5 py-2.5 space-y-2">
+      <div className="sticky top-0 z-40 border-b-2 border-cyan-500/45 bg-[#030714]/95 backdrop-blur-md shadow-[0_10px_35px_rgba(0,0,0,0.85)] font-mono">
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 py-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="rounded-lg border border-cyan-400 bg-cyan-500/20 px-2.5 py-1 text-xs font-black tracking-wider text-cyan-100 shadow-[0_0_15px_rgba(34,211,238,0.3)]">
                 🏯 PLG OMNICORP • MIDNIGHT HUB
-              </span>
-              <span className="hidden 2xl:inline-block rounded border border-emerald-400/50 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
-                PERMANENT DB VAULT • 24/7 AUTONOMOUS
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'digiwonka', label: activeOperativeLabel, cls: 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(34,211,238,0.35)]' },
-                ...(isSuperAdmin
+                ...((isSuperAdmin || !(typeof user !== 'undefined' && user))
                   ? [{ id: 'tempest', label: '⚡ Autonomous Ultra Instinct Temp Fed Fulfillment', cls: 'border-rose-400 bg-gradient-to-r from-rose-600/40 to-amber-500/35 text-white shadow-[0_0_18px_rgba(244,63,94,0.45)]' }]
                   : []),
                 { id: 'trade_hall', label: '💎 LIVE TRADE HALL', cls: 'border-amber-400 bg-amber-500/25 text-white shadow-[0_0_16px_rgba(245,158,11,0.35)]' },
@@ -862,7 +904,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                   type="button"
                   onClick={() => {
                     setOmniTopPage(pg.id);
-                    if (pg.id === 'trade_hall' && typeof setActiveTab === 'function') setActiveTab('liquidator');
+                    if (pg.id === 'trade_hall') handleSwitchTradeSubTab('liquidator');
                   }}
                   className={
                     'rounded-xl border px-3 py-1.5 text-xs font-black transition ' +
@@ -886,27 +928,38 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  setOmniTopPage('tempest');
-                  try {
-                    await fetch('/api/tempest/process-now', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ forceManualOverride: true })
-                    });
-                  } catch {}
-                }}
-                className="rounded-xl border border-rose-400 bg-gradient-to-r from-rose-600/85 to-amber-600/85 px-2.5 py-1.5 text-[11px] font-black text-white hover:brightness-110"
+                onClick={() => (typeof user !== 'undefined' && user ? setShowKeyVaultModal(true) : handleOmniGoogleSignIn())}
+                className="rounded-xl border border-emerald-400/85 bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-black text-emerald-100 hover:bg-emerald-500/40"
               >
-                ⚡ Ultra Instinct Trigger
+                {typeof user !== 'undefined' && user
+                  ? (isSuperAdmin ? '👑 Admin Vault' : '🔒 Key Vault')
+                  : '🔑 Google Sign-In'}
               </button>
+              {(isSuperAdmin || !(typeof user !== 'undefined' && user)) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setOmniTopPage('tempest');
+                    try {
+                      await fetch('/api/tempest/process-now', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ forceManualOverride: true })
+                      });
+                    } catch {}
+                  }}
+                  className="rounded-xl border border-rose-400 bg-gradient-to-r from-rose-600/85 to-amber-600/85 px-2.5 py-1.5 text-[11px] font-black text-white hover:brightness-110"
+                >
+                  ⚡ Ultra Instinct
+                </button>
+              )}
             </div>
           </div>
 
           {omniTopPage === 'digiwonka' && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-cyan-500/20 pt-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 mr-1">
-                🤖 DIGIWONKA:
+                {activeOperativeLabel}:
               </span>
               {[
                 { id: 'skills_system', label: '💠 Skills & 24/7 Schedule' },
@@ -918,10 +971,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => {
-                    setDigiSubSection(sub.id);
-                    if (sub.id === 'omnimd_vault' && typeof setActiveTab === 'function') setActiveTab('nfc');
-                  }}
+                  onClick={() => setDigiSubSection(sub.id)}
                   className={
                     'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ' +
                     (digiSubSection === sub.id
@@ -935,19 +985,19 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             </div>
           )}
 
-          {omniTopPage === 'trade_hall' && typeof activeTab !== 'undefined' && typeof setActiveTab === 'function' && (
+          {omniTopPage === 'trade_hall' && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-amber-500/20 pt-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 mr-1">
                 💎 LIVE TRADE HALL:
               </span>
               {[
                 { id: 'liquidator', label: '⚖️ 5-Slot Surplus Liquidator & Matrix' },
-                { id: 'arbitrage', label: '📈 Live Trade Hall & Arbitrage Scanner' }
+                { id: 'arbitrage', label: '📈 Live Trade Hall & Arbitrage Scanner (100 Offers WS)' }
               ].map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => handleSwitchTradeSubTab(t.id)}
                   className={
                     'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ' +
                     (activeTab === t.id
@@ -963,42 +1013,24 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         </div>
       </div>
 
-      
-      {/* ACTIVE OMNIVERSE THEME MOD & CO-OP TANDEM PARTY STRIP */}
-      {saasTenantState?.activeThemeMod && omniTopPage !== 'super_admin' && (
-        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 pt-3 font-mono">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-500/35 bg-[#08061a]/90 px-4 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-violet-400/60 bg-violet-500/20 px-2 py-0.5 text-[10px] font-black text-violet-100">
-                {saasTenantState.activeThemeMod.badgeLabel}
-              </span>
-              <span className="font-black text-white">{saasTenantState.activeThemeMod.title}</span>
-              <span className="hidden lg:inline text-[11px] text-zinc-400">
-                — {saasTenantState.activeThemeMod.storyline.slice(0, 105)}...
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="text-emerald-300 font-bold">
-                🤝 Co-Op Party Active: {(saasTenantState.coopParty || []).length} Operatives
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowKeyVaultModal(true)}
-                className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-black text-cyan-100 hover:bg-cyan-500/30"
-              >
-                📜 Quests &amp; Key Vault
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {omniTopPage === 'super_admin' && isSuperAdmin && (
         <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
           <OmniSuperAdminPage
             user={typeof user !== 'undefined' ? user : null}
             onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
           />
+        </div>
+      )}
+
+      {omniTopPage === 'daily_review' && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
+          <OmniDailyGrowthReview user={typeof user !== 'undefined' ? user : null} />
+        </div>
+      )}
+
+      {omniTopPage === 'agent_comms' && (
+        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 pt-5 space-y-5">
+          <OmniAgentMultiTurnComms user={typeof user !== 'undefined' ? user : null} />
         </div>
       )}
 
@@ -1012,17 +1044,15 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
       />
 
-      {omniTopPage === 'daily_review' && (
-        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5">
-          <OmniDailyGrowthReview user={typeof user !== 'undefined' ? user : null} />
-        </div>
-      )}
-
-      {omniTopPage === 'agent_comms' && (
-        <div className="mx-auto max-w-[1640px] px-3 sm:px-6 pt-5 space-y-5">
-          <OmniAgentMultiTurnComms user={typeof user !== 'undefined' ? user : null} />
-        </div>
-      )}
+      <OmniSaasAuthAndKeyModal
+        open={showKeyVaultModal}
+        onClose={() => setShowKeyVaultModal(false)}
+        user={typeof user !== 'undefined' ? user : null}
+        saasState={saasTenantState}
+        onGoogleSignIn={handleOmniGoogleSignIn}
+        onSignOut={handleOmniSignOut}
+        onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
+      />
 
       {/* Top Cyberpunk Header */}
       <header className="sticky top-0 z-30 border-b border-cyan-500/25 bg-[#070b14]/90 backdrop-blur-md">

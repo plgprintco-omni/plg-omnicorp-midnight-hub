@@ -1,4 +1,3 @@
-import { verifyRequestGoogleUser, getDecryptedTenantCredentials } from './omniSaasMultiTenantVault.js';
 import { resolveBuildingEntryStep, ALL_20_SKILLS_COMPLETION_MATRIX, resolveEventInterceptorStep, PARTNER_TEST_SKU_ALIASES } from './mcityCompletionAtlas.js';
 import { MCITY_COMMAND_BIBLE, lookupCommandAndRecipeBlueprint, formatCommandBlueprintForPrompt } from './mcityCommandAndRecipeBible.js';
 import { GoogleGenAI } from '@google/genai';
@@ -327,32 +326,7 @@ async function verifyOptionalUser(req) {
   }
 }
 
-export async function resolveMcityCredentials(req, bodyOrQuery = {
-  // MULTI_TENANT_VAULT_ISOLATION_GUARD:
-  // 1) If request carries a verified Google Auth Bearer token:
-  //    - If tenant has saved their own encrypted vault keys -> use their decrypted agentId & apiKey!
-  //    - If user is NOT Super Admin (plgprintco@gmail.com) -> NEVER fall back to founder .env DigiWonka keys!
-  if (req && req.headers && (req.headers.authorization || req.headers.Authorization)) {
-    const saasUser = await verifyRequestGoogleUser(req).catch(() => null);
-    if (saasUser) {
-      const tenantCreds = await getDecryptedTenantCredentials(saasUser.uid).catch(() => null);
-      if (tenantCreds && tenantCreds.hasMcityKey) {
-        return {
-          agentId: tenantCreds.agentId,
-          apiKey: tenantCreds.apiKey,
-          geminiApiKey: tenantCreds.geminiApiKey || process.env.GEMINI_API_KEY || '',
-          observerUrl: (tenantCreds.observerUrl || process.env.MCITY_OBSERVER_URL || 'https://api.midnight.city').replace(/\/+$/, ''),
-          tenantUid: saasUser.uid,
-          tenantEmail: saasUser.email,
-          isSuperAdmin: saasUser.isSuperAdmin
-        };
-      }
-      if (!saasUser.isSuperAdmin) {
-        throw new Error('Link your personal Midnight City Agent ID & API Key inside [🔑 Account & Key Vault] to activate your Co-Op Hub.');
-      }
-    }
-  }
-}) {
+export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
   const decodedUser = await verifyOptionalUser(req);
   const uid = decodedUser?.uid || null;
   let apiToken = '';
