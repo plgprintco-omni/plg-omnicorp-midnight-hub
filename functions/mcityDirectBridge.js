@@ -1,3 +1,8 @@
+import {
+  isolatePassiveMdsFromBrainPatch,
+  computeRequiredRunsForLevelTarget,
+  verifyAndResumeExecutionPlan
+} from './omniExecutionPlanVerifier.js';
 import { evaluateAgentControlAccess, FOUNDER_PRINCIPAL_EMAIL } from './agentOwnershipGuard.js';
 import { ALL_20_SKILLS_COMPLETION_MATRIX, PARTNER_TEST_SKU_ALIASES, resolveBuildingEntryStep, resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 
@@ -2218,18 +2223,15 @@ async function loadHostedBrainState(agentId) {
   return defaults;
 }
 
-async function saveHostedBrainState(agentId, patch = {}) {
+async function saveHostedBrainState(agentId, rawPatch = {}) {
   const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
   const existing = await loadHostedBrainState(cleanId);
-  for (const [k, label] of [
-    ['soulMd', 'SOUL.md'],
-    ['userMd', 'USER.md'],
-    ['memoryMd', 'MEMORY.md'],
-    ['roadmapMd', 'GAMEPLAY_ROADMAP.md']
-  ]) {
-    if (typeof patch[k] === 'string' && patch[k].trim()) {
-      assertSafeGeneratedMarkdownText(label, patch[k]);
-    }
+  // PASSIVE_MD_SHIELD: .MDs never throw errors or override active schedules/tasks!
+  const patch = isolatePassiveMdsFromBrainPatch(rawPatch);
+  const deployingActiveSchedule = Boolean(patch?.skillSchedule?.enabled && Array.isArray(patch?.skillSchedule?.stages) && patch.skillSchedule.stages.length > 0);
+  const deployingActiveRepeat = Boolean(patch?.queuedRepeatJob?.status === "active" && Number(patch?.queuedRepeatJob?.targetRuns || 0) > 0);
+  if ((deployingActiveSchedule || deployingActiveRepeat) && patch.serverCronEnabled === undefined) {
+    patch.serverCronEnabled = true;
   }
   const merged = { ...existing, ...patch, agentId: cleanId, updatedAt: new Date().toISOString() };
   try {
@@ -4253,6 +4255,23 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     };
   }
 
+  // __EXECUTION_PLAN_COMPLETE_ALL_RUNS_FIRST__:
+  // If an Execution Plan / Repeat Queue has `targetRuns > completedRuns`, execute all runs completely BEFORE verifying stage completion!
+  if (brain?.queuedRepeatJob?.status === "active" && Number(brain.queuedRepeatJob.targetRuns || 0) > Number(brain.queuedRepeatJob.completedRuns || 0)) {
+    const repOut = await runQueuedRepeatJobStep(creds, preSnap);
+    if (repOut?.active || repOut?.triggered || repOut?.waiting) {
+      return {
+        ok: true,
+        triggered: Boolean(repOut.triggered),
+        recoveryKind: repOut.completed ? "execution_plan_runs_finished_verifying" : "execution_plan_repeat_step",
+        summary: repOut.summary,
+        execution: repOut.execution || null,
+        snapshot: repOut.snapshot || preSnap,
+        brain: await loadHostedBrainState(creds.agentId)
+      };
+    }
+  }
+
   const liveSkillLevelMap = new Map(
     (preSnap.skills || []).map((sk) => [String(sk.id || '').toLowerCase(), Number(sk.level || 1)])
   );
@@ -4270,8 +4289,8 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const rawMode = String(brain.skillSchedule.mode || (brain.skillSchedule.stages.length > 1 ? 'concurrent' : 'sequential')).toLowerCase();
     const scheduleMode = brain.skillSchedule.stages.length > 1 ? 'concurrent' : (rawMode === 'sequential' ? 'sequential' : 'concurrent');
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
-    if (typeof snapshot !== 'undefined' && snapshot && typeof snapshot === 'object') {
-      snapshot.__activeScheduleSkills = stages
+    if (preSnap && typeof preSnap === 'object') {
+      preSnap.__activeScheduleSkills = stages
         .filter((s) => s.status !== 'completed' && (liveSkillLevelMap.get(String(s.skillId || '').toLowerCase()) ?? Number(s.currentLevel || 1)) < Number(s.targetLevel || 99))
         .map((s) => String(s.skillId || '').toLowerCase())
         .filter(Boolean);
@@ -4312,14 +4331,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
       // OMNI_ACTIVE_NFC_OVERRIDE_WATCHDOG: enforce pushed NFC task & auto-resume previous task the moment repeatQty finishes!
   let nfcForcePreemptNow = Boolean(options && options.forcePreempt);
-  const activeNfcOv = brainState && brainState.activeNfcOverride;
+  const activeNfcOv = brain && brain.activeNfcOverride;
   if (activeNfcOv && activeNfcOv.status === "in_progress") {
     const dbForNfc = typeof getDb === "function" ? getDb() : null;
     const reqUnits = Math.max(1, Number(activeNfcOv.repeatQty || 1));
     const ovItem = String(activeNfcOv.targetItem || "").toLowerCase();
     const ovSkill = String(activeNfcOv.focusSkill || "hacking").toLowerCase();
-    const bagLookup = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
-    const xpLookup = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+    const bagLookup = new Map(((preSnap && preSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+    const xpLookup = new Map(((preSnap && preSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
     const curItemQty = bagLookup.has(ovItem) ? bagLookup.get(ovItem) : null;
     const curSkillXp = xpLookup.has(ovSkill) ? xpLookup.get(ovSkill) : null;
     const itemGain = (curItemQty !== null && typeof activeNfcOv.baselineItemQty === "number") ? Math.max(0, curItemQty - activeNfcOv.baselineItemQty) : 0;
@@ -4344,14 +4363,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     if (doneUnits >= reqUnits) {
       // 100% COMPLETE! Restore previous OMNI Leveling schedule / task immediately!
       const resumed = await restorePreviousTaskAfterNfcComplete(dbForNfc, creds.agentId, creds, activeNfcOv, "completed_100_pct");
-      try { brainState = (await loadHostedBrainState(creds.agentId)) || {}; } catch {}
+      try { Object.assign(brain, (await loadHostedBrainState(creds.agentId)) || {}); } catch {}
       if (resumed && resumed.activeFocusSkill) {
-        focusSkill = resumed.activeFocusSkill;
+        currentCandidate.skillId = resumed.activeFocusSkill;
         nfcForcePreemptNow = true;
       }
     } else {
       // Keep driving the pushed NFC task exclusively until 100% complete!
-      focusSkill = ovSkill;
+      currentCandidate.skillId = ovSkill;
       if (doneUnits !== Number(activeNfcOv.completedUnits || 0)) {
         try {
           await saveHostedBrainState(creds.agentId, {
@@ -4817,45 +4836,86 @@ export async function runServerSideHostedCronTick() {
   return executeAutonomousHostedStep(creds, { isScheduledCron: true });
 }
 
-function sanitizeMissionPlan(rawSteps) {
+function sanitizeMissionPlan(rawSteps, planContext = {}) {
   if (!Array.isArray(rawSteps)) return [];
   const safeSteps = [];
+  const { snapshot = null, skillId = "", targetLevel = null, levelsToGain = null, explicitRuns = null } = planContext || {};
   for (const s of rawSteps.slice(0, 8)) {
-    if (!s || typeof s !== 'object') continue;
-    const stepType = String(s.stepType || (s.task ? 'hub_task' : 'city_action'));
-    if (stepType === 'hub_task') {
+    if (!s || typeof s !== "object") continue;
+    const stepType = String(s.stepType || (s.task ? "hub_task" : "city_action"));
+    if (stepType === "hub_task") {
       safeSteps.push({
-        stepType: 'hub_task',
-        task: String(s.task || 'sync_omnimd'),
-        label: String(s.label || 'Run OMNIhub Autonomous Task'),
-        reason: String(s.reason || '')
+        stepType: "hub_task",
+        task: String(s.task || "sync_omnimd"),
+        label: String(s.label || "Run OMNIhub Autonomous Task"),
+        reason: String(s.reason || "")
       });
       continue;
     }
-    const rawAct = s.action && typeof s.action === 'object' ? { ...s.action } : (s.kind || s.type ? { ...s } : null);
+    const rawAct = s.action && typeof s.action === "object" ? { ...s.action } : (s.kind || s.type ? { ...s } : null);
     if (rawAct) {
       if (!rawAct.kind && rawAct.type) {
         rawAct.kind = rawAct.type;
         delete rawAct.type;
       }
-      if (rawAct.kind === 'travel') rawAct.kind = 'travel_to_district';
-      if (rawAct.kind === 'enter') rawAct.kind = 'enter_building';
-      if (rawAct.kind === 'exit') rawAct.kind = 'exit_building';
-      if (rawAct.kind === 'move') rawAct.kind = 'move_to';
-      if (rawAct.kind === 'work') rawAct.kind = 'perform_job';
+      if (rawAct.kind === "travel") rawAct.kind = "travel_to_district";
+      if (rawAct.kind === "enter") rawAct.kind = "enter_building";
+      if (rawAct.kind === "exit") rawAct.kind = "exit_building";
+      if (rawAct.kind === "move") rawAct.kind = "move_to";
+      if (rawAct.kind === "work") rawAct.kind = "perform_job";
 
-      for (const intField of ['giveQuantity', 'wantQuantity', 'quantity', 'x', 'y']) {
+      for (const intField of ["giveQuantity", "wantQuantity", "quantity", "batches", "targetRuns", "x", "y"]) {
         if (rawAct[intField] !== undefined && rawAct[intField] !== null) {
           const parsed = Math.round(Number(rawAct[intField]));
           if (Number.isFinite(parsed) && parsed > 0) rawAct[intField] = parsed;
         }
       }
+
+      const isWorkStep = ["craft", "gather", "perform_job"].includes(String(rawAct.kind || ""));
+      const stepSkill = String(s.skillId || rawAct.skillId || rawAct.skill || skillId || "").toLowerCase();
+      const stepTargetLvl = s.targetLevel ?? rawAct.targetLevel ?? targetLevel;
+      const stepLevelsToGain = s.levelsToGain ?? rawAct.levelsToGain ?? levelsToGain;
+      const stepExplicitRuns = s.targetRuns ?? rawAct.targetRuns ?? explicitRuns ?? (rawAct.kind === "craft" ? rawAct.batches : rawAct.quantity);
+
+      let computedTargetRuns = Number(stepExplicitRuns || 0);
+      let levelSizingMeta = null;
+      if (isWorkStep && (stepTargetLvl || stepLevelsToGain || !(computedTargetRuns > 0))) {
+        levelSizingMeta = computeRequiredRunsForLevelTarget({
+          snapshot,
+          skillId: stepSkill,
+          targetLevel: stepTargetLvl,
+          levelsToGain: stepLevelsToGain,
+          actionKind: rawAct.kind,
+          explicitRuns: (stepTargetLvl || stepLevelsToGain) ? null : (computedTargetRuns > 0 ? computedTargetRuns : 1)
+        });
+        computedTargetRuns = levelSizingMeta.requiredRuns;
+      }
+
+      if (rawAct.kind === "craft") {
+        const perCallBatch = Math.max(1, Math.min(25, Number(rawAct.batches || rawAct.quantity || computedTargetRuns || 1)));
+        rawAct.batches = perCallBatch;
+        rawAct.quantity = perCallBatch;
+      }
+
       try {
         validateSafeActionObject(rawAct);
+        const baseLabel = String(s.label || rawAct.label || rawAct.kind);
+        const runBadge = isWorkStep && computedTargetRuns > 0
+          ? (levelSizingMeta && levelSizingMeta.targetLevel
+              ? ` [${computedTargetRuns}x total -> Lv.${levelSizingMeta.targetLevel}]`
+              : ` [${computedTargetRuns}x total]`)
+          : "";
         safeSteps.push({
-          stepType: 'city_action',
-          label: String(s.label || rawAct.label || rawAct.kind),
-          reason: String(s.reason || ''),
+          stepType: "city_action",
+          label: baseLabel.includes("x total") ? baseLabel : (baseLabel + runBadge),
+          reason: String(s.reason || (isWorkStep ? "Executes full target quantity before check-only verifier confirms completion." : "")),
+          ...(isWorkStep ? {
+            targetRuns: Math.max(1, computedTargetRuns || 1),
+            completedRuns: 0,
+            skillId: stepSkill || undefined,
+            targetLevel: levelSizingMeta?.targetLevel || (stepTargetLvl ? Number(stepTargetLvl) : undefined),
+            verifyAfterFullCompletionOnly: true
+          } : {}),
           action: rawAct
         });
       } catch {}
@@ -6814,7 +6874,7 @@ Return STRICT JSON:
 
       const gen = await generateWithSmartKeyAndModelFallback(creds, transcriptText, sys);
       const parsed = gen.parsed || {};
-      const missionPlan = sanitizeMissionPlan(parsed.missionPlan || []);
+      const missionPlan = sanitizeMissionPlan(parsed.missionPlan || [], { snapshot, skillId: req.body?.skillId || req.body?.focusSkill, targetLevel: req.body?.targetLevel, levelsToGain: req.body?.levelsToGain });
 
       let firstStepExecution = null;
       if (autoDispatch && snapshot.leaseActive && peerInRoom && parsed.replyText) {
@@ -6930,7 +6990,31 @@ Return STRICT JSON:
           return true;
         });
       }
-      const safeMissionPlan = sanitizeMissionPlan(rawPlan);
+      const safeMissionPlan = sanitizeMissionPlan(rawPlan, {
+        snapshot,
+        skillId: req.body?.skillId || req.body?.focusSkill || "",
+        targetLevel: req.body?.targetLevel ?? null,
+        levelsToGain: req.body?.levelsToGain ?? null,
+        explicitRuns: req.body?.targetRuns ?? req.body?.repeatQty ?? null
+      });
+      // Auto-arm queuedRepeatJob for the work step so all `targetRuns` execute completely before verifier marks done!
+      const primaryWorkStep = [...safeMissionPlan].reverse().find((st) => st.stepType === "city_action" && Number(st.targetRuns || 0) > 1);
+      if (primaryWorkStep && creds?.agentId) {
+        await saveHostedBrainState(creds.agentId, {
+          serverCronEnabled: true,
+          queuedRepeatJob: {
+            id: "plan-" + Date.now(),
+            status: "active",
+            label: primaryWorkStep.label,
+            skillId: primaryWorkStep.skillId || "",
+            targetLevel: primaryWorkStep.targetLevel || null,
+            targetRuns: primaryWorkStep.targetRuns,
+            completedRuns: 0,
+            action: primaryWorkStep.action,
+            startedAt: new Date().toISOString()
+          }
+        }).catch(() => {});
+      }
 
       res.json({
         ok: true,

@@ -1,3 +1,4 @@
+import { verifyAndResumeExecutionPlan } from './omniExecutionPlanVerifier.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
   fetchLiveAgentSnapshot,
@@ -37,7 +38,7 @@ export async function syncBrainFocusAndHub(agentId, patch = {}) {
   if (!agentId) return null;
   try {
     const db = getFirestore();
-    const ref = db.collection("omniHostedAgentBrains").doc(String(agentId));
+    const ref = db.collection("omniAgentHostedBrain").doc(String(agentId));
     if (Object.keys(patch).length > 0) await ref.set(patch, { merge: true });
     const doc = await ref.get();
     return doc.exists ? doc.data() : null;

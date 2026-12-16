@@ -22,3 +22,5 @@ account-session.json
 omni-master-completion-atlas.json
 *.key
 *secret*.json
+playwright-report/
+test-results/

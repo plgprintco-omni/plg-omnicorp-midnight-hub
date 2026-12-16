@@ -1,3 +1,5 @@
+import OmniTopChefHolomapModal from './components/OmniTopChefHolomapModal.jsx';
+import OmniContrabandGachaShopModal from './components/OmniContrabandGachaShopModal.jsx';
 import OmniLiveAgentThreadsFeed from './components/OmniLiveAgentThreadsFeed.jsx';
 import OmniNfcPreemptConfirmModal from './components/OmniNfcPreemptConfirmModal.jsx';
 import OmniQtySequencerDeck from './components/OmniQtySequencerDeck.jsx';
@@ -118,6 +120,22 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
 }
 
 export default function App() {
+  const [showContrabandGacha, setShowContrabandGacha] = React.useState(false);
+  React.useEffect(() => {
+    const onOpen = () => setShowContrabandGacha(true);
+    const onKey = (e) => {
+      if (e.altKey && (e.key === "g" || e.key === "G")) {
+        e.preventDefault();
+        setShowContrabandGacha((prev) => !prev);
+      }
+    };
+    window.addEventListener("omni:open-contraband-gacha", onOpen);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("omni:open-contraband-gacha", onOpen);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   const [omniLiveAuthUser, setOmniLiveAuthUser] = React.useState(null);
   const [incomingNfcTapBanner, setIncomingNfcTapBanner] = React.useState(null);
   const [coldNfcPreemptPrompt, setColdNfcPreemptPrompt] = React.useState(null);
@@ -350,6 +368,7 @@ export default function App() {
   );
   const [agentOwnOffers, setAgentOwnOffers] = useState([]);
   const [tradeActionStatus, setTradeActionStatus] = useState('');
+  const handleSwitchTradeSubTab = (nextTab) => { setTradeActionStatus(nextTab); };
   const [tradeActionBusy, setTradeActionBusy] = useState(false);
 
   // Admin Auth & Slide-Over Roster Drawer State
@@ -1073,6 +1092,25 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
 
             <div className="flex items-center gap-1.5">
               <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("omni:open-top-chef"))}
+              className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border border-emerald-400/80 bg-gradient-to-r from-emerald-600/35 via-amber-500/30 to-rose-500/35 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.35)] hover:from-emerald-500/55 hover:to-amber-400/55 transition-all"
+              title="Open MCity TOP Chef Holomap Game Show & Data Sauce Forge (Alt+C)"
+            >
+              👨‍🍳 TOP CHEF HOLOMAP
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowContrabandGacha(true);
+                window.dispatchEvent(new CustomEvent("omni:open-contraband-gacha"));
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border border-fuchsia-400/70 bg-gradient-to-r from-fuchsia-600/30 via-purple-600/30 to-cyan-500/30 text-fuchsia-100 shadow-[0_0_16px_rgba(217,70,239,0.35)] hover:from-fuchsia-500/50 hover:to-cyan-400/50 transition-all"
+              title="Open 1:1 Backed Contraband Holo Gacha Machine & 3D Print Shop (Alt+G)"
+            >
+              🎱 HOLO GACHA & 3D SHOP
+            </button>
+            <button
                 type="button"
                 onClick={() => setShowMiniBrief((v) => !v)}
                 className="rounded-xl border border-cyan-400/80 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-black text-cyan-100 hover:bg-cyan-500/35"
@@ -2441,6 +2479,13 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           </div>
         </div>
       )}
+          <OmniTopChefHolomapModal />
+      <OmniContrabandGachaShopModal
+        isOpen={showContrabandGacha}
+        open={showContrabandGacha}
+        onClose={() => setShowContrabandGacha(false)}
+        setOpen={setShowContrabandGacha}
+      />
     </div>
   );
 }
