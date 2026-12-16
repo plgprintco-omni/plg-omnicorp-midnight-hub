@@ -181,6 +181,20 @@ function normSkill(id) {
 }
 
 export function getLiveSkillLevel(snapshot, skillId) {
+  // __AUTHORITATIVE_SERVER_LEVEL_PRIORITY__: Always trust Midnight City's authoritative skill.level when present!
+  try {
+    const skMap = snapshot?.skills || snapshot?.agent?.skills || snapshot?.character?.skills || null;
+    if (skMap && skillId) {
+      const key = String(skillId).toLowerCase().trim();
+      const hit = skMap[key] ?? skMap[skillId] ?? Object.entries(skMap).find(([k]) => k.toLowerCase() === key)?.[1];
+      if (hit && typeof hit === 'object') {
+        const srvLv = Math.floor(Number(hit.level ?? hit.lvl ?? 0));
+        if (srvLv >= 1) return srvLv;
+      } else if (typeof hit === 'number' && hit >= 1 && hit <= 120) {
+        return Math.floor(hit);
+      }
+    }
+  } catch {}
   const target = normSkill(skillId);
   const skills = Array.isArray(snapshot?.skills) ? snapshot.skills : [];
   for (const sk of skills) {

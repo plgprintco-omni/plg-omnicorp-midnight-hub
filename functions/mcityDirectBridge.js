@@ -1,3 +1,4 @@
+// __STAGE_ROTATION_SPACE_IGNITION__: Verified server skill.level priority on +1 Lv handoff
 import {
   isolatePassiveMdsFromBrainPatch,
   computeRequiredRunsForLevelTarget,
@@ -1385,7 +1386,10 @@ export function enrichSkillGaugeMetrics(skillObj = {}) {
     } else {
       // Fit level multiplier factor k from current level & xp
       const baseFloor = Math.max(1, computeMcityXpForLevel(level));
-      const baseNext = Math.max(baseFloor + 100, computeMcityXpForLevel(level + 1));
+      const rawCalcNext = Math.max(baseFloor + 100, computeMcityXpForLevel(level + 1));
+        // __MONOTONIC_SERVER_NEXT_XP__: Never return a next-level XP ceiling <= current live XP when server level curve is steeper!
+        const currentSkillXp = Number(typeof xp !== "undefined" ? xp : 0) || 0;
+        const baseNext = rawCalcNext > currentSkillXp ? rawCalcNext : (currentSkillXp + Math.max(500, rawCalcNext - baseFloor));
       const scaleK = xp / baseFloor;
       floorXp = Math.floor(baseFloor * scaleK);
       ceilingXp = Math.max(xp + 250, Math.floor(baseNext * scaleK));
