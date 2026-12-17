@@ -575,6 +575,7 @@ export default function MidnightGeminiConsole({
           const soldDesc = closedMine
             .map((o) => `${o.giveQuantity || o.quantity || 1}× ${o.giveItemId || o.itemId}`)
             .join(', ');
+          try { window.dispatchEvent(new CustomEvent('omni:personal-sale-chime')); } catch {}
           sendOmniPushNotification({
             title: `👑 MY OFFER SOLD (+${crystalGain.toLocaleString()}c)!`,
             body: `DigiWonka sold ${soldDesc} on the Trade Hall! Open personal slots: ${myOffersNow.size}/5.`,
