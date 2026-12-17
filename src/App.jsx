@@ -561,7 +561,7 @@ export default function App() {
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 320);
     return () => clearTimeout(t);
-  }, [focusedMarketEvent, enrichedLiveOffers.length, activeTab]);
+  }, [focusedMarketEvent, liveOffers.length, activeTab]);
 
   // Admin 1-Click Live In-Game Trade Actions
   const handleRefreshAgentSlots = async () => {
