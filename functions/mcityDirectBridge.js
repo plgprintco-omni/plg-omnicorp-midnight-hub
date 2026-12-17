@@ -3008,6 +3008,18 @@ function computeOutdoorAreaCoords(areaObj) {
   return null;
 }
 
+function pickStickyUsableNode(snapshot, sourceId, candidateIds, resById, agentId) {
+  const availSet = new Set(Array.isArray(candidateIds) ? candidateIds : []);
+  const prevAct = snapshot?.agent?.activeAction || snapshot?.activeWork || null;
+  const prevNodeId = String(prevAct?.nodeId || prevAct?.resourceNodeId || globalThis.__omniLastGatherNodeByAgent?.get(String(agentId || "")) || "").trim();
+  if (!prevNodeId) return null;
+  if (availSet.size > 0 && !availSet.has(prevNodeId)) return null;
+  const n = resById.get(prevNodeId);
+  if (!n) return availSet.has(prevNodeId) ? { id: prevNodeId, distance: 0, sticky: true } : null;
+  if (n.sameSpace === false || n.availableToAgent === false || n.state === "depleted") return null;
+  if (n.reservedBy != null && n.reservedBy !== agentId) return null;
+  return { ...n, id: prevNodeId, sticky: true };
+}
 function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const cap = snapshot?.capabilities || {};
   const rawSources = Array.isArray(cap.sources) ? cap.sources : [];
@@ -3046,8 +3058,21 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
       }
     }
 
+    const stickyNode = pickStickyUsableNode(snapshot, sourceId, candidateIds, resById, agentId);
+    if (stickyNode) {
+      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
+      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ""), stickyNode.id);
+      return {
+        kind: 'gather',
+        sourceId,
+        nodeId: stickyNode.id,
+        label: 'Sticky Gather (' + sourceId + ' @ same node ' + stickyNode.id + ' until depleted)'
+      };
+    }
     const held = freeWalkable.find((n) => n.reservedBy === agentId);
     if (held) {
+      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
+      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ""), held.id);
       return {
         kind: 'gather',
         sourceId,
@@ -3065,6 +3090,8 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
           }
         }
         freeWalkable.sort((a, b) => (a.distance ?? 9999) - (b.distance ?? 9999));
+      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
+      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ''), freeWalkable[0].id);
       return {
         kind: 'gather',
         sourceId,
