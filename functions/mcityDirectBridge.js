@@ -3008,18 +3008,6 @@ function computeOutdoorAreaCoords(areaObj) {
   return null;
 }
 
-function pickStickyUsableNode(snapshot, sourceId, candidateIds, resById, agentId) {
-  const availSet = new Set(Array.isArray(candidateIds) ? candidateIds : []);
-  const prevAct = snapshot?.agent?.activeAction || snapshot?.activeWork || null;
-  const prevNodeId = String(prevAct?.nodeId || prevAct?.resourceNodeId || globalThis.__omniLastGatherNodeByAgent?.get(String(agentId || "")) || "").trim();
-  if (!prevNodeId) return null;
-  if (availSet.size > 0 && !availSet.has(prevNodeId)) return null;
-  const n = resById.get(prevNodeId);
-  if (!n) return availSet.has(prevNodeId) ? { id: prevNodeId, distance: 0, sticky: true } : null;
-  if (n.sameSpace === false || n.availableToAgent === false || n.state === "depleted") return null;
-  if (n.reservedBy != null && n.reservedBy !== agentId) return null;
-  return { ...n, id: prevNodeId, sticky: true };
-}
 const __stickyNodeMemory = new Map();
 
 function parseCoordsFromNodeId(nodeId, resNode = null) {
@@ -3065,45 +3053,45 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
     const sourceId = String(s.sourceId || s.id || '').trim();
     if (!sourceId) continue;
 
-    // Strictly prefer availableNodeIds (which Midnight City filters to non-depleted, unreserved veins!)
+    // Only use non-depleted availableNodeIds whenever Midnight City provides them!
     const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
-    const fallbackIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
-    const pool = availIds.length > 0 ? availIds : fallbackIds;
+    const allNodeIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
+    const pool = availIds.length > 0 ? availIds : (allNodeIds.length > 0 && availIds.length === 0 && !Array.isArray(s.availableNodeIds) ? allNodeIds : []);
     if (pool.length === 0) continue;
 
-    const scoredCandidates = [];
+    const candidates = [];
     for (const cid of pool) {
       const n = resById.get(cid);
       if (n) {
-        if (n.sameSpace === false || n.availableToAgent === false || n.state === 'depleted') continue;
+        if (n.sameSpace === false || n.availableToAgent === false || n.state === 'depleted' || n.depleted === true) continue;
         if (n.reservedBy != null && n.reservedBy !== agentId) continue;
       }
       if (curSpaceId && !cid.toLowerCase().startsWith(curSpaceId) && pool.some((id) => id.toLowerCase().startsWith(curSpaceId))) {
         continue;
       }
       const coords = parseCoordsFromNodeId(cid, n);
-      let dist = typeof n?.distance === 'number'
+      const dist = typeof n?.distance === 'number'
         ? n.distance
         : (hasAgCoords && coords ? Math.hypot(coords.x - agX, coords.y - agY) : 9999);
-      scoredCandidates.push({
+      candidates.push({
         id: cid,
         dist,
         coords,
         isHeldByUs: Boolean(n && n.reservedBy === agentId),
-        isStickySameSpot: Boolean(
+        isRightHere: Boolean(
           (stickyNodeId && cid === stickyNodeId) ||
-          (hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.5)
+          (hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.2)
         )
       });
     }
 
-    if (scoredCandidates.length === 0) continue;
+    if (candidates.length === 0) continue;
 
-    // PRIORITY 1: Stay on the EXACT SAME node (0 walk!) as long as it is still in availableNodeIds & not depleted!
+    // 1) STAY ON EXACT SAME SPOT (0 WALK!) UNTIL DEPLETED / OVERSATURATED!
     const sameSpot =
-      scoredCandidates.find((c) => stickyNodeId && c.id === stickyNodeId) ||
-      scoredCandidates.find((c) => c.isHeldByUs) ||
-      scoredCandidates.find((c) => c.isStickySameSpot);
+      candidates.find((c) => stickyNodeId && c.id === stickyNodeId) ||
+      candidates.find((c) => c.isHeldByUs) ||
+      candidates.find((c) => c.isRightHere);
 
     if (sameSpot) {
       __stickyNodeMemory.set(agKey, { nodeId: sameSpot.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
@@ -3111,25 +3099,19 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
         kind: 'gather',
         sourceId,
         nodeId: sameSpot.id,
-        label: '⛏️ Same-Spot Gather (' + sourceId + ' @ ' + sameSpot.id + ', 0-step re-mine)'
+        label: '⛏️ Same-Spot Gather (' + sourceId + ' @ ' + sameSpot.id + ' — staying put until depleted!)'
       };
     }
 
-    // PRIORITY 2: Current vein just depleted/oversaturated -> pick the CLOSEST adjacent vein by Euclidean distance!
-    scoredCandidates.sort((a, b) => a.dist - b.dist);
-    const nearest = scoredCandidates[0];
+    // 2) CURRENT VEIN DEPLETED -> STEP ONLY TO CLOSEST ADJACENT VEIN!
+    candidates.sort((a, b) => a.dist - b.dist);
+    const nearest = candidates[0];
     __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
     return {
       kind: 'gather',
       sourceId,
       nodeId: nearest.id,
-      label:
-        '⛏️ Nearest Gather (' +
-        sourceId +
-        ' @ ' +
-        nearest.id +
-        (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') +
-        ')'
+      label: '⛏️ Nearest Vein (' + sourceId + ' @ ' + nearest.id + (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') + ')'
     };
   }
 
@@ -4675,7 +4657,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
       }
     }
 
-    const hasLocalGather = pickPinnedOutdoorGatherNode(beforeSnap, targetSkillId, creds.agentId, 10);
+    const hasLocalGather = (!beforeSnap?.agent?.activeAction && !["working","gathering","crafting","moving","traveling"].includes(String(beforeSnap?.agent?.status || "").toLowerCase())) ? pickPinnedOutdoorGatherNode(beforeSnap, targetSkillId, creds.agentId) : null;
     const alreadyInMatchingCaveOrZone = /cave|mine|quarry|bison/i.test(curSpNow) && targetSkillId === "mining";
     if (hasLocalGather) {
       const gEx = await executeSafeCityAction(creds, hasLocalGather, { fromAutonomousLoop: true }).catch(() => null);

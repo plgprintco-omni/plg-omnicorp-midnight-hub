@@ -67,7 +67,7 @@ function isActivelyWorkingNonMove(snap, sk) {
   const spaceId = String(snap?.currentSpace?.id || "").toLowerCase();
   if ((/hacker-house/i.test(spaceId) || /crypto|hack/i.test(String(act?.label || act?.name || snap?.agent?.activity || ""))) && sk !== "hacking") return false;
   if (act && act.kind && act.kind !== "move_to") return true;
-  if (st === "working" && (!act || act.kind !== "move_to")) return true;
+  if ((st === "working" || st === "gathering" || st === "crafting" || st === "busy") && (!act || act.kind !== "move_to")) return true;
   return false;
 }
 
@@ -76,7 +76,10 @@ export async function ensureArrivedAndWorking(creds, rawSkillId = "", maxWaitMs 
   let sk = String(rawSkillId || "").trim().toLowerCase();
   const brainDoc = await syncBrainFocusAndHub(creds.agentId);
   if (!sk) {
-    const schedSkill = brainDoc?.skillSchedule?.[0]?.skillId || brainDoc?.skillSchedule?.[0]?.skill || brainDoc?.focusSkill || "cooking";
+    const schedStages = Array.isArray(brainDoc?.skillSchedule) ? brainDoc.skillSchedule : (Array.isArray(brainDoc?.skillSchedule?.stages) ? brainDoc.skillSchedule.stages : []);
+    const schedIdx = Math.max(0, Number(brainDoc?.skillSchedule?.currentStageIndex || 0));
+    const activeSt = schedStages[schedIdx] || schedStages.find((s) => s && s.status !== "completed") || schedStages[0];
+    const schedSkill = activeSt?.skillId || activeSt?.skill || brainDoc?.masterGameplan?.activeCheckpoint?.skillId || brainDoc?.selectedFocusSkills?.[0] || brainDoc?.focusSkill || "mining";
     sk = String(schedSkill).trim().toLowerCase();
   }
 

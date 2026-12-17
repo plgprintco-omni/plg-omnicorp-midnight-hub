@@ -360,7 +360,7 @@ export function computeZeroIdleStationCorrection(snapshot = {}, goalText = "") {
     curY,
     inTargetDistrict,
     distTiles,
-    needsIntraDistrictWalk: Boolean(inTargetDistrict && distTiles > 3),
+    needsIntraDistrictWalk: Boolean(inTargetDistrict && distTiles > 3 && !["mining", "woodcutting", "farming", "fishing", "scavenging", "combat", "defence", "vitality", "ranged"].includes(skillId)),
     recommendedMoveAction: { kind: "move", x: station.x, y: station.y, target: `${station.x},${station.y}`, label: `Walk onto ${station.station} (${station.x}, ${station.y})` },
     recommendedWorkAction: { kind: station.verb === "post_trade" ? "perform_job" : station.verb, recipe: station.primaryItems[0], item: station.primaryItems[0], target: station.primaryItems[0], label: `Execute ${station.name} @ ${station.station}` }
   };
