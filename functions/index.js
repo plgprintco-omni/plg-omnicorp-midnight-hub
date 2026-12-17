@@ -798,7 +798,10 @@ export const omniApi = onRequest(
       "/api/mcity/anti-idle-tick",
       "/api/mcity/arrival-ignite",
       "/api/mcity/hosted-cron-tick",
-      "/api/mcity/tempest-orders"
+      "/api/mcity/tempest-orders",
+      "/api/mcity/tempest-ingest-link",
+      "/api/mcity/tempest-auto-step",
+      "/api/mcity/tempest"
     ];
     const _hitsFounderPrefix = _earlyFounderOnlyPrefixes.some((p) => _topPath.startsWith(p));
     const _reqAgId = String(_getParam("agentId") || "").trim();
@@ -2585,6 +2588,11 @@ export const omniHostedAgentCron = onSchedule(
   hydrateLegacySecretAliases();
     try {
       const _cronCreds = await resolveSafeFounderOrTenantCreds({ __omniInternalCron: true, headers: { ...signInternalCronHeaders() } }, {});
+      const _brainSnap = await db.collection('omniAgentHostedBrain').doc(String(_cronCreds.agentId || 'user-agent-6rkqlez4ugh1csq')).get().catch(() => null);
+      if (_brainSnap && _brainSnap.exists && _brainSnap.data()?.serverCronEnabled === false) {
+        console.log('[omniHostedAgentCron] Paused via serverCronEnabled=false switch — exiting immediately.');
+        return;
+      }
       let res = await ensureArrivedAndWorking(_cronCreds, '', 16000);
       const _snapStatus = String(res?.snapshot?.agent?.status || res?.status || '').toLowerCase();
       const _isBusyNow = Boolean(res?.snapshot?.agent?.isPerformingJob || _snapStatus === 'working' || _snapStatus === 'busy' || res?.dispatchedWork === true);

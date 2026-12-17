@@ -2614,8 +2614,8 @@ export async function resolvePeerAgentIdByName(creds, snapshot, buyerNameOrId) {
 }
 
 export async function runAutonomousTempestFulfillment(creds, specificOrderId = null) {
-  if (!creds?.hasApiToken) {
-    return { ok: false, triggered: false, reason: 'Missing MCITY_API_KEY' };
+  if (!creds?.hasApiToken || !creds?.isFounder) {
+    return { ok: false, triggered: false, reason: 'Missing Founder MCITY_API_KEY' };
   }
 
   const db = getDb();
@@ -2826,7 +2826,22 @@ export async function runAutonomousTempestFulfillment(creds, specificOrderId = n
       return { ok: true, triggered: true, orderId: oid, status: 'crafting', summary: note, snapshot };
     }
 
-    // Ensure < 5 open trade offers before posting
+    // Atomic Firestore claim on tempest_orders/{oid} so two runs never post the 2c offer twice!
+    const legacyRef = db.collection('tempest_orders').doc(oid);
+    const legacyClaimed = await db.runTransaction(async (tx) => {
+      const dSnap = await tx.get(legacyRef);
+      const dVal = dSnap.exists ? (dSnap.data() || {}) : {};
+      const stNow = String(dVal.status || '').toLowerCase();
+      const lockAge = Date.now() - Number(dVal.offerClaimLockedAtMs || 0);
+      if (['delivered', 'paid', 'settled', 'completed'].includes(stNow) || (stNow === 'posting_escrow' && lockAge < 120000)) {
+        return false;
+      }
+      tx.set(legacyRef, { status: 'posting_escrow', offerClaimLockedAtMs: Date.now(), updatedAt: new Date().toISOString() }, { merge: true });
+      return true;
+    });
+    if (!legacyClaimed) {
+      return { ok: true, triggered: false, orderId: oid, skippedAlreadyClaimed: true, summary: 'Tempest Order #' + oid + ' already claimed by concurrent run.' };
+    }
     const offerExec = await executeSafeCityAction(
       creds,
       {
@@ -2893,6 +2908,11 @@ export async function runAutonomousTempestFulfillment(creds, specificOrderId = n
 
 export async function ingestAndAutoTaskTempestWebhook(req, rawBody) {
   const creds = await resolveMcityCredentials(req, rawBody || {});
+  if (!creds.isFounder) {
+    const err = new Error("TEMPEST_FOUNDER_ONLY: Tempest ingestion is restricted to Founder credentials.");
+    err.status = 403;
+    throw err;
+  }
   const normalized = normalizeIncomingTempestPayload(rawBody || {});
   const db = getDb();
 
@@ -3634,6 +3654,9 @@ async function sendSignedTempestCallback(callbackUrl, payloadObj) {
 }
 
 export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) {
+  if (!creds || !creds.hasApiToken || !(creds.apiToken || creds.mcityApiKey) || !creds.isFounder) {
+    return { active: false, skippedNoKey: true };
+  }
   const db = getDb();
   const ordersSnap = await db.collection('omniTempestOrders').limit(60).get();
   if (ordersSnap.empty) return { active: false };
@@ -3643,8 +3666,12 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
 
   let snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
   const lease = await ensureActiveObserverSession(creds).catch(() => null);
+  if (!lease?.token && !snapshot?.leaseActive) {
+    return { active: false, skippedNoLease: true };
+  }
 
   let openAgentOffers = Array.isArray(snapshot?.tradeOffers) ? [...snapshot.tradeOffers] : [];
+  let verifiedLiveOffersRead = Boolean(snapshot && !snapshot.usingCachedBag && Array.isArray(snapshot.tradeOffers));
   if (lease?.token) {
     try {
       const enc = encodeURIComponent(creds.agentId);
@@ -3653,14 +3680,21 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       });
       if (r.ok) {
         const d = await r.json().catch(() => null);
-        const arr = Array.isArray(d) ? d : (d?.offers || d?.tradeOffers || []);
-        if (Array.isArray(arr)) openAgentOffers = arr;
+        const arr = Array.isArray(d) ? d : (d?.offers || d?.tradeOffers || null);
+        if (Array.isArray(arr)) {
+          openAgentOffers = arr;
+          verifiedLiveOffersRead = true;
+        }
+      } else {
+        verifiedLiveOffersRead = false;
       }
-    } catch {}
+    } catch {
+      verifiedLiveOffersRead = false;
+    }
   }
 
-  // 1) AUTO-DETECT RIMURU IN-GAME PICKUP ON ESCROW OFFERS
-  for (const ord of allOrders) {
+  // 1) AUTO-DETECT RIMURU IN-GAME PICKUP ON ESCROW OFFERS (ONLY when live offers were genuinely read with an active key!)
+  for (const ord of (verifiedLiveOffersRead ? allOrders : [])) {
     const st = String(ord.status || '').toLowerCase();
     if ((st === 'escrow_offered' || ord.escrowStatus === 'offered_2c_to_rimuru') && !ord.archived) {
       const offeredAtMs = Date.parse(ord.escrowOfferedAt || ord.updatedAt || '') || 0;
@@ -3852,7 +3886,28 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       label: '⚡ Tempest Priority #0 Delivery: ' + targetQty + 'x ' + itemId + ' -> 2c locked to ' + deliverToName
     };
 
-    const execOut = await executeSafeCityAction(creds, offerAction, { fromAutonomousLoop: true });
+    // Atomic Firestore transaction claim so two concurrent runs NEVER offer the same order twice!
+    const claimedOk = await db.runTransaction(async (tx) => {
+      const freshDoc = await tx.get(docRef);
+      const freshData = freshDoc.exists ? (freshDoc.data() || {}) : {};
+      const curSt = String(freshData.status || '').toLowerCase();
+      const claimAge = Date.now() - Number(freshData.offerClaimLockedAtMs || 0);
+      if (['delivered', 'paid', 'settled', 'completed', 'escrow_offered'].includes(curSt) || (curSt === 'posting_escrow' && claimAge < 120000)) {
+        return false;
+      }
+      tx.set(docRef, { status: 'posting_escrow', offerClaimLockedAtMs: Date.now(), updatedAt: new Date().toISOString() }, { merge: true });
+      return true;
+    });
+    if (!claimedOk) {
+      return { ok: true, active: false, skippedAlreadyClaimed: true, orderId: ordKey, summary: 'Order ' + ordKey + ' already claimed by another worker.' };
+    }
+    let execOut = null;
+    try {
+      execOut = await executeSafeCityAction(creds, offerAction, { fromAutonomousLoop: true });
+    } catch (offerPostErr) {
+      await docRef.set({ status: 'queued', offerClaimLockedAtMs: 0, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+      throw offerPostErr;
+    }
     const postedOfferId =
       execOut?.submitResult?.response?.offerId ||
       execOut?.submitResult?.response?.actionId ||
@@ -4277,11 +4332,17 @@ export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) 
 }
 
 export async function executeAutonomousHostedStep(creds, options = {}) {
-  // cmd1000CronStationCheck: guarantee `creds.hasApiToken` boolean is normalized even if older caller passed partial creds
   if (creds && !creds.hasApiToken && (creds.apiToken || creds.mcityApiKey || creds.token)) {
     creds.apiToken = creds.apiToken || creds.mcityApiKey || creds.token;
     creds.mcityApiKey = creds.apiToken;
     creds.hasApiToken = true;
+  }
+  if (!creds?.hasApiToken) {
+    return { ok: false, triggered: false, reason: 'Missing Midnight City API key.' };
+  }
+  const earlyBrain = await loadHostedBrainState(creds.agentId);
+  if ((options.isScheduledCron || process.env.__OMNI_ACTIVE_CRON_EXECUTION === '1') && earlyBrain.serverCronEnabled === false) {
+    return { ok: true, triggered: false, reason: '24/7 Server Cron is paused by operator toggle.', brain: earlyBrain };
   }
   // TOP_OF_STEP_TEMPEST_HARD_OVERRIDE: Always preempt cooldowns & background schedules when a Tempest order is active!
   try {
@@ -6453,6 +6514,7 @@ function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/tempest-auto-step', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
+      if (!creds.isFounder) return res.status(403).json({ ok: false, code: "FOUNDER_ONLY", error: "Tempest auto-step is restricted to Founder." });
       const stepMode = String(req.body?.stepMode || '').trim();
       const orderId = String(req.body?.orderId || '').trim();
       const itemId = String(req.body?.itemId || 'cinder_decoder').trim().toLowerCase();
@@ -6919,7 +6981,6 @@ function registerMcityDirectRoutes(app) {
           }
         : {};
       await saveHostedBrainState(approvedAgentId, {
-        serverCronEnabled: true,
         ...nextSchedPatch,
         focusSkill: updatedGameplan.activeCheckpoint?.skillId || brain.focusSkill || 'mining',
         hostedGoal: updatedGameplan.planString,
@@ -6943,8 +7004,26 @@ function registerMcityDirectRoutes(app) {
 
   app.get('/api/mcity/hosted-brain', async (req, res) => {
     try {
+      const decoded = await verifyOptionalUser(req);
       const creds = await resolveMcityCredentials(req, req.query || {});
-      const brain = await loadHostedBrainState(creds.agentId);
+      const targetId = creds.agentId || DEFAULT_AGENT_ID;
+      const brain = await loadHostedBrainState(targetId);
+      const callerEmail = String(decoded?.email || '').trim().toLowerCase();
+      const isOwnerOrFounder = Boolean(
+        decoded && (callerEmail === 'plgprintco@gmail.com' || callerEmail === 'okronny@plgomni.com' || (creds.uid && creds.agentId && creds.source === 'omniUserKeyVault'))
+      );
+      if (!isOwnerOrFounder) {
+        return res.json({
+          ok: true,
+          publicViewOnly: true,
+          brain: {
+            agentId: brain.agentId,
+            serverCronEnabled: Boolean(brain.serverCronEnabled),
+            shadowPacerEnabled: Boolean(brain.shadowPacerEnabled),
+            lastCronTickAt: brain.lastCronTickAt || null
+          }
+        });
+      }
       res.json({ ok: true, brain });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
