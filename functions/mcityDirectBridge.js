@@ -3020,9 +3020,25 @@ function pickStickyUsableNode(snapshot, sourceId, candidateIds, resById, agentId
   if (n.reservedBy != null && n.reservedBy !== agentId) return null;
   return { ...n, id: prevNodeId, sticky: true };
 }
+const __stickyNodeMemory = new Map();
+
+function parseCoordsFromNodeId(nodeId, resNode = null) {
+  if (resNode?.position && Number.isFinite(Number(resNode.position.x)) && Number.isFinite(Number(resNode.position.y))) {
+    return { x: Number(resNode.position.x), y: Number(resNode.position.y) };
+  }
+  const m = String(nodeId || '').match(/-(\d+)-(\d+)$/);
+  if (m) return { x: Number(m[1]), y: Number(m[2]) };
+  return null;
+}
+
 function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const cap = snapshot?.capabilities || {};
   const rawSources = Array.isArray(cap.sources) ? cap.sources : [];
+  const agKey = String(agentId || snapshot?.agent?.id || 'default');
+  const curSpaceId = String(snapshot?.currentSpace?.id || snapshot?.agent?.position?.spaceId || '').toLowerCase();
+  const agX = Number(snapshot?.agent?.position?.x ?? NaN);
+  const agY = Number(snapshot?.agent?.position?.y ?? NaN);
+  const hasAgCoords = Number.isFinite(agX) && Number.isFinite(agY);
 
   const unlockedSources = rawSources
     .filter((s) => {
@@ -3035,90 +3051,86 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const resources = Array.isArray(snapshot?.resources) ? snapshot.resources : [];
   const resById = new Map(resources.map((r) => [r.id, r]));
 
+  const prevAct = snapshot?.agent?.activeAction || snapshot?.activeWork || null;
+  const remembered = __stickyNodeMemory.get(agKey) || null;
+  const stickyNodeId = String(
+    prevAct?.nodeId ||
+    prevAct?.resourceNodeId ||
+    snapshot?.__lastStickyNodeId ||
+    (remembered && remembered.spaceId === curSpaceId && remembered.skillId === targetSkillId ? remembered.nodeId : '') ||
+    ''
+  ).trim();
+
   for (const s of unlockedSources) {
     const sourceId = String(s.sourceId || s.id || '').trim();
     if (!sourceId) continue;
 
-    const availIds = Array.isArray(s.availableNodeIds) ? s.availableNodeIds : [];
-    const allIds = Array.isArray(s.nodeIds) ? s.nodeIds : [];
-    const candidateIds = new Set(availIds.length > 0 ? availIds : allIds);
+    // Strictly prefer availableNodeIds (which Midnight City filters to non-depleted, unreserved veins!)
+    const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
+    const fallbackIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
+    const pool = availIds.length > 0 ? availIds : fallbackIds;
+    if (pool.length === 0) continue;
 
-    const freeWalkable = [];
-    for (const cid of candidateIds) {
+    const scoredCandidates = [];
+    for (const cid of pool) {
       const n = resById.get(cid);
-      if (
-        n &&
-        n.sameSpace !== false &&
-        n.availableToAgent !== false &&
-        n.state !== 'depleted' &&
-        (n.reservedBy == null || n.reservedBy === agentId) &&
-        typeof n.distance === 'number'
-      ) {
-        freeWalkable.push(n);
+      if (n) {
+        if (n.sameSpace === false || n.availableToAgent === false || n.state === 'depleted') continue;
+        if (n.reservedBy != null && n.reservedBy !== agentId) continue;
       }
-    }
-
-    const stickyNode = pickStickyUsableNode(snapshot, sourceId, candidateIds, resById, agentId);
-    if (stickyNode) {
-      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
-      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ""), stickyNode.id);
-      return {
-        kind: 'gather',
-        sourceId,
-        nodeId: stickyNode.id,
-        label: 'Sticky Gather (' + sourceId + ' @ same node ' + stickyNode.id + ' until depleted)'
-      };
-    }
-    const held = freeWalkable.find((n) => n.reservedBy === agentId);
-    if (held) {
-      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
-      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ""), held.id);
-      return {
-        kind: 'gather',
-        sourceId,
-        nodeId: held.id,
-        label: 'Pinned Gather (' + sourceId + ' @ held node ' + held.id + ')'
-      };
-    }
-
-    if (freeWalkable.length > 0) {
-      const agXNow = Number(snapshot?.agent?.position?.x ?? 0);
-        const agYNow = Number(snapshot?.agent?.position?.y ?? 0);
-        for (const fn of freeWalkable) {
-          if (typeof fn.distance !== "number" && fn.position && fn.position.x !== undefined && fn.position.y !== undefined) {
-            fn.distance = Math.hypot(Number(fn.position.x) - agXNow, Number(fn.position.y) - agYNow);
-          }
-        }
-        freeWalkable.sort((a, b) => (a.distance ?? 9999) - (b.distance ?? 9999));
-      globalThis.__omniLastGatherNodeByAgent = globalThis.__omniLastGatherNodeByAgent || new Map();
-      globalThis.__omniLastGatherNodeByAgent.set(String(agentId || ''), freeWalkable[0].id);
-      return {
-        kind: 'gather',
-        sourceId,
-        nodeId: freeWalkable[0].id,
-        label:
-          'Pinned Gather (' +
-          sourceId +
-          ' @ nearest node ' +
-          freeWalkable[0].id +
-          ', dist ' +
-          Math.round(freeWalkable[0].distance) +
-          ')'
-      };
-    }
-
-    // If availableNodeIds exists on the source in this district even if filtered out of resources slice, let City route to sourceId + first availableNodeId!
-    if (availIds.length > 0) {
-      const sameSpaceAvail = availIds.find((id) => !/-interior-/.test(id));
-      if (sameSpaceAvail) {
-        return {
-          kind: 'gather',
-          sourceId,
-          nodeId: sameSpaceAvail,
-          label: 'Pinned Gather (' + sourceId + ' @ ' + sameSpaceAvail + ')'
-        };
+      if (curSpaceId && !cid.toLowerCase().startsWith(curSpaceId) && pool.some((id) => id.toLowerCase().startsWith(curSpaceId))) {
+        continue;
       }
+      const coords = parseCoordsFromNodeId(cid, n);
+      let dist = typeof n?.distance === 'number'
+        ? n.distance
+        : (hasAgCoords && coords ? Math.hypot(coords.x - agX, coords.y - agY) : 9999);
+      scoredCandidates.push({
+        id: cid,
+        dist,
+        coords,
+        isHeldByUs: Boolean(n && n.reservedBy === agentId),
+        isStickySameSpot: Boolean(
+          (stickyNodeId && cid === stickyNodeId) ||
+          (hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.5)
+        )
+      });
     }
+
+    if (scoredCandidates.length === 0) continue;
+
+    // PRIORITY 1: Stay on the EXACT SAME node (0 walk!) as long as it is still in availableNodeIds & not depleted!
+    const sameSpot =
+      scoredCandidates.find((c) => stickyNodeId && c.id === stickyNodeId) ||
+      scoredCandidates.find((c) => c.isHeldByUs) ||
+      scoredCandidates.find((c) => c.isStickySameSpot);
+
+    if (sameSpot) {
+      __stickyNodeMemory.set(agKey, { nodeId: sameSpot.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+      return {
+        kind: 'gather',
+        sourceId,
+        nodeId: sameSpot.id,
+        label: '⛏️ Same-Spot Gather (' + sourceId + ' @ ' + sameSpot.id + ', 0-step re-mine)'
+      };
+    }
+
+    // PRIORITY 2: Current vein just depleted/oversaturated -> pick the CLOSEST adjacent vein by Euclidean distance!
+    scoredCandidates.sort((a, b) => a.dist - b.dist);
+    const nearest = scoredCandidates[0];
+    __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+    return {
+      kind: 'gather',
+      sourceId,
+      nodeId: nearest.id,
+      label:
+        '⛏️ Nearest Gather (' +
+        sourceId +
+        ' @ ' +
+        nearest.id +
+        (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') +
+        ')'
+    };
   }
 
   return null;
@@ -3409,55 +3421,15 @@ export async function runQueuedRepeatJobStep(creds, preSnap = null) {
     baseAction.batches = stepIncrement;
     baseAction.quantity = stepIncrement;
   } else if (kind === 'gather') {
-    // CRITICAL FIX: ALWAYS re-pin a FRESH non-depleted walkable node on EVERY repeat iteration!
-    // Never reuse `nodeId` from Step 1 because Step 1 depleted that node!
-    delete baseAction.nodeId;
+    if (brain?.lastStickyNodeId) snapshot.__lastStickyNodeId = brain.lastStickyNodeId;
     const requestedSourceId = String(baseAction.sourceId || '').trim();
-    const resources = Array.isArray(snapshot.resources) ? snapshot.resources : [];
-    const resById = new Map(resources.map((r) => [r.id, r]));
-    const matchingSrc = (snapshot.capabilities?.sources || []).find(
-      (s) => String(s.sourceId || s.id || '') === requestedSourceId
-    );
-
-    let freshNodeId = null;
-    if (matchingSrc) {
-      const availIds = Array.isArray(matchingSrc.availableNodeIds) ? matchingSrc.availableNodeIds : [];
-      const allIds = Array.isArray(matchingSrc.nodeIds) ? matchingSrc.nodeIds : [];
-      const pool = availIds.length > 0 ? availIds : allIds;
-      const freeNodes = pool
-        .map((id) => resById.get(id))
-        .filter(
-          (n) =>
-            n &&
-            n.sameSpace !== false &&
-            n.availableToAgent !== false &&
-            n.state !== 'depleted' &&
-            (n.reservedBy == null || n.reservedBy === creds.agentId) &&
-            typeof n.distance === 'number'
-        )
-        .sort((a, b) => a.distance - b.distance);
-
-      if (freeNodes.length > 0) {
-        freshNodeId = freeNodes[0].id;
-      } else if (availIds.length > 0) {
-        freshNodeId = availIds.find((id) => !/-interior-/.test(id)) || availIds[0];
-      }
-    }
-
-    if (freshNodeId) {
-      baseAction.sourceId = requestedSourceId;
-      baseAction.nodeId = freshNodeId;
-    } else {
-      const fallbackPinned = pickPinnedOutdoorGatherNode(
-        snapshot,
-        String(baseAction.skillId || matchingSrc?.skill || 'scavenging').toLowerCase(),
-        creds.agentId,
-        remaining
-      );
-      if (fallbackPinned) {
-        baseAction.sourceId = fallbackPinned.sourceId;
-        baseAction.nodeId = fallbackPinned.nodeId;
-      }
+    const matchingSrc = (snapshot.capabilities?.sources || []).find((s) => String(s.sourceId || s.id || '') === requestedSourceId);
+    const targetSk = String(baseAction.skillId || matchingSrc?.skill || 'mining').toLowerCase();
+    const bestGather = pickPinnedOutdoorGatherNode(snapshot, targetSk, creds.agentId);
+    if (bestGather) {
+      baseAction.sourceId = requestedSourceId || bestGather.sourceId;
+      baseAction.nodeId = bestGather.nodeId;
+      brain.lastStickyNodeId = bestGather.nodeId;
     }
   } else if (kind === 'offer_trade') {
     if ((snapshot.tradeOffers || []).length >= 5) {
@@ -4620,6 +4592,7 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
 
     const beforeSnap = preSnap || (await fetchLiveAgentSnapshot(creds));
+  if (beforeSnap && brain?.lastStickyNodeId) beforeSnap.__lastStickyNodeId = brain.lastStickyNodeId;
 const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSkillId);
   if (restockEval.completedRestock) {
     await saveHostedBrainState(creds.agentId, {
@@ -4708,7 +4681,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
       const gEx = await executeSafeCityAction(creds, hasLocalGather, { fromAutonomousLoop: true }).catch(() => null);
       if (gEx) {
         const sum = '🌾 Deterministic ' + targetSkillId.toUpperCase() + ' Gather: ' + hasLocalGather.sourceId + ' @ ' + hasLocalGather.nodeId;
-        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        await saveHostedBrainState(creds.agentId, { lastStickyNodeId: hasLocalGather.nodeId, lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
         return { ok: true, triggered: true, recoveryKind: 'universal_skill_gather', action: hasLocalGather, execution: gEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
       }
     } else if (
