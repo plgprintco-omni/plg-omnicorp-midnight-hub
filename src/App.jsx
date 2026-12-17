@@ -367,7 +367,8 @@ export default function App() {
   );
   const [agentOwnOffers, setAgentOwnOffers] = useState([]);
   const [tradeActionStatus, setTradeActionStatus] = useState('');
-  const handleSwitchTradeSubTab = (nextTab) => { setTradeActionStatus(nextTab); };
+  const [focusedMarketEvent, setFocusedMarketEvent] = useState(null);
+  const handleSwitchTradeSubTab = (nextTab) => { setActiveTab(nextTab === 'arbitrage' ? 'market' : nextTab); };
   const [tradeActionBusy, setTradeActionBusy] = useState(false);
 
   // Admin Auth & Slide-Over Roster Drawer State
@@ -484,7 +485,7 @@ export default function App() {
     }
   }, [activeTab]);
 
-  const handleFetchLiveTradeHall = async () => {
+  const handleFetchLiveTradeHall = async (overrideItemSlug = null) => {
     setLiveLoading(true);
     setLiveError('');
     if (wsCleanupRef.current) {
@@ -493,7 +494,8 @@ export default function App() {
     }
 
     try {
-      const itemQuery = liveFilterItem.trim() ? toItemId(liveFilterItem) : '';
+      const rawFilter = typeof overrideItemSlug === 'string' ? overrideItemSlug : liveFilterItem;
+      const itemQuery = rawFilter.trim() ? toItemId(rawFilter) : '';
       const data = await fetchPublicTradeOffers(itemQuery);
       setLiveOffers(data.offers || []);
       setLiveRevision(data.revision || null);
@@ -531,6 +533,35 @@ export default function App() {
       setLiveLoading(false);
     }
   };
+
+
+  const handleFocusMarketOfferFromOmnidaq = React.useCallback((detail) => {
+    if (!detail) return;
+    setOmniTopPage('trade_hall');
+    setActiveTab('market');
+    setOnlyArbitrageDeals(false);
+    const slug = String(detail.itemId || '').trim().toLowerCase();
+    setLiveFilterItem(slug);
+    setFocusedMarketEvent({ ...detail, clickedAt: Date.now() });
+    handleFetchLiveTradeHall(slug);
+  }, []);
+
+  useEffect(() => {
+    const onFocusEvt = (ev) => {
+      if (ev?.detail) handleFocusMarketOfferFromOmnidaq(ev.detail);
+    };
+    window.addEventListener('omni:focus-market-offer', onFocusEvt);
+    return () => window.removeEventListener('omni:focus-market-offer', onFocusEvt);
+  }, [handleFocusMarketOfferFromOmnidaq]);
+
+  useEffect(() => {
+    if (!focusedMarketEvent?.offerId || activeTab !== 'market') return;
+    const t = setTimeout(() => {
+      const el = document.getElementById('market-offer-' + focusedMarketEvent.offerId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 320);
+    return () => clearTimeout(t);
+  }, [focusedMarketEvent, enrichedLiveOffers.length, activeTab]);
 
   // Admin 1-Click Live In-Game Trade Actions
   const handleRefreshAgentSlots = async () => {
@@ -1201,7 +1232,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                   onClick={() => handleSwitchTradeSubTab(t.id)}
                   className={
                     'rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ' +
-                    (activeTab === t.id
+                    ((activeTab === t.id || (t.id === 'arbitrage' && activeTab === 'market'))
                       ? 'border-amber-300 bg-amber-500/30 text-white'
                       : 'border-zinc-800 bg-black/50 text-zinc-400 hover:border-amber-500/40 hover:text-amber-100')
                   }
@@ -1215,7 +1246,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         <OmniNasdaqTradeTicker
           myAgentId={agentId}
           myCallsign="DigiWonka"
-          onSelectTradeHall={() => { setOmniTopPage('trade_hall'); setActiveTab('market'); }}
+          onSelectTradeHall={() => { setOmniTopPage('trade_hall'); setActiveTab('market'); handleFetchLiveTradeHall(''); }}
+          onSelectOffer={handleFocusMarketOfferFromOmnidaq}
         />
       </div>
       {/* LIVE_AGENT_COMMS_THREADS_MOUNT */}
@@ -1913,6 +1945,36 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 </div>
               )}
 
+              {focusedMarketEvent && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-amber-400/80 bg-gradient-to-r from-amber-950/60 via-slate-900 to-cyan-950/50 px-3.5 py-2.5 text-xs font-mono">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black text-black">
+                      {focusedMarketEvent.isFilled ? '⚡ CLOSED TAPE FILL' : '🎯 FOCUSED OMNIDAQ LISTING'}
+                    </span>
+                    <strong className="text-white">{focusedMarketEvent.symbol || focusedMarketEvent.itemId}</strong>
+                    <span className="text-cyan-300">×{focusedMarketEvent.qty}</span>
+                    {focusedMarketEvent.unitPrice > 0 && (
+                      <span className="text-amber-300 font-bold">
+                        @ {focusedMarketEvent.unitPrice}c/u ({Number(focusedMarketEvent.totalCrystals || 0).toLocaleString()}c)
+                      </span>
+                    )}
+                    {focusedMarketEvent.maker && <span className="text-emerald-300">Maker: @{focusedMarketEvent.maker}</span>}
+                    {focusedMarketEvent.isFilled && (
+                      <span className="text-fuchsia-200 text-[11px]">
+                        — Filled on tape; showing remaining live {focusedMarketEvent.itemId} offers below!
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { setFocusedMarketEvent(null); setLiveFilterItem(''); handleFetchLiveTradeHall(''); }}
+                    className="rounded-lg border border-cyan-400/60 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
+                  >
+                    Show All City Listings ✕
+                  </button>
+                </div>
+              )}
+
               <div className="overflow-x-auto max-h-[520px]">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-900 text-slate-400 border-b border-slate-800">
@@ -1929,8 +1991,22 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {enrichedLiveOffers.map((o) => (
-                      <tr key={o.offerId} className="hover:bg-slate-900/50">
+                    {enrichedLiveOffers.map((o) => {
+                      const isTargetOffer = Boolean(
+                        focusedMarketEvent &&
+                        ((focusedMarketEvent.offerId && String(o.offerId || o.id) === String(focusedMarketEvent.offerId)) ||
+                         (!focusedMarketEvent.offerId && String(o.giveItemId || o.itemId) === String(focusedMarketEvent.itemId)))
+                      );
+                      return (
+                      <tr
+                        id={'market-offer-' + (o.offerId || o.id)}
+                        key={o.offerId || o.id}
+                        className={
+                          isTargetOffer
+                            ? 'bg-amber-500/20 ring-2 ring-inset ring-amber-300 shadow-[0_0_22px_rgba(251,191,36,0.35)] transition-all'
+                            : 'hover:bg-slate-900/50'
+                        }
+                      >
                         <td className="py-2.5 px-3 font-semibold text-white">
                           {o.giveQuantity}x {o.giveItemId}
                         </td>
@@ -1955,8 +2031,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                             </span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400">
-                          {o.makerAgentId}
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-cyan-200">
+                          {o.makerName || o.agentName || o.makerAgentId}
                         </td>
                         {isAdmin && backendHealth?.mcityTokenConfigured && (
                           <td className="py-2.5 px-3 text-right">
@@ -1970,7 +2046,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                           </td>
                         )}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { McityItemIcon } from '../utils/mcityItemIcons';
 import TempestHolomapBuildingModal, { TempestHoloCrestMini } from './TempestHolomapBuildingModal';
+import BaromnieHolomapBuildingModal, { BaromnieHoloCrestMini } from './BaromnieHolomapBuildingModal';
 
 // Complete 18-District Midnight City Geographic World Atlas (0..100% normalized coordinates)
 const MCITY_WORLD_DISTRICTS = [
@@ -51,6 +52,7 @@ const MCITY_WORLD_TRANSIT_RAILS = [
 
 export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
   const [showTempestHoloModal, setShowTempestHoloModal] = useState(false);
+  const [showBaromnieHoloModal, setShowBaromnieHoloModal] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
   const [loading, setLoading] = useState(false);
   const [stepSize, setStepSize] = useState(5);
@@ -294,6 +296,13 @@ export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
           >
             🏯 Tempest Holo-HQ
           </button>
+          <button
+            type="button"
+            onClick={() => setShowBaromnieHoloModal(true)}
+            className="rounded-lg border border-amber-300 bg-gradient-to-r from-amber-500/30 via-cyan-500/30 to-emerald-500/30 px-2.5 py-1 text-[10px] font-black text-amber-100 shadow-[0_0_15px_rgba(251,191,36,0.35)] hover:brightness-125 cursor-pointer"
+          >
+            🚢 BARÓMNIÉ Fleet
+          </button>
           <label className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/30 px-2.5 py-1 text-[10px] text-amber-200 cursor-pointer">
             <input
               type="checkbox"
@@ -511,6 +520,25 @@ export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
                 🏯 TEMPEST HOLO-HQ ⚡
               </span>
               <TempestHoloCrestMini size={56} />
+            </button>
+
+            <button
+              type="button"
+              title="Open BARÓMNIÉ Floating Sea Restaurant & 4-Tier Harbor Holomap"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setShowBaromnieHoloModal(true);
+              }}
+              style={{
+                left: backdropMode === 'world_focus' ? '63%' : `${Math.min(90, Math.max(12, (112 / spaceW) * 100))}%`,
+                top: backdropMode === 'world_focus' ? '85%' : `${Math.min(90, Math.max(15, (86 / spaceH) * 100))}%`
+              }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center group transition-transform duration-300 hover:scale-110 cursor-pointer"
+            >
+              <span className="rounded-md border-2 border-amber-300 bg-gradient-to-r from-[#041322] via-[#0a2236] to-[#261605] px-2 py-0.5 text-[9px] font-black text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.85)] whitespace-nowrap">
+                🚢 BARÓMNIÉ SEA HQ 🍽️
+              </span>
+              <BaromnieHoloCrestMini size={56} snapshot={snapshot} />
             </button>
 
             {/* =================================================================== */}
@@ -966,6 +994,16 @@ export default function OmniRoomAndWorldDeck({ user, onOpenTempestDesk }) {
           </div>
         </div>
       </div>
+      <BaromnieHolomapBuildingModal
+        open={showBaromnieHoloModal}
+        onClose={() => setShowBaromnieHoloModal(false)}
+        onOpenTopChefShowdown={() => window.dispatchEvent(new CustomEvent('omni:open-top-chef'))}
+        onSailToPortside={async () => {
+          if (curSpaceId !== 'portside') {
+            await dispatchRoomAction({ kind: 'travel_to_district', destination: 'portside' }, 'Sail to Portside Harbor for BARÓMNIÉ');
+          }
+        }}
+      />
       <TempestHolomapBuildingModal
         open={showTempestHoloModal}
         onClose={() => setShowTempestHoloModal(false)}

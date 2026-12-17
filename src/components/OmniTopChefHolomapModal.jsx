@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import BaromnieHolomapBuildingModal from './BaromnieHolomapBuildingModal';
 
 // ============================================================================
 // WEB AUDIO SYNTHESIZER — Zero-asset Arcade Sizzle, Chop, Ding & Holo Fanfare
@@ -283,6 +284,7 @@ function compileProseToCommandBible(rawProse, selectedSauce) {
 export default function OmniTopChefHolomapModal(props = {}) {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('holomap');
+  const [showBaromnieFleetModal, setShowBaromnieFleetModal] = useState(false);
   const [muted, setMuted] = useState(false);
 
   const [selectedZoneId, setSelectedZoneId] = useState('central-stove');
@@ -426,6 +428,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
     const nextTotal = sessionScore + finalDishPts;
 
     setSessionScore(nextTotal);
+    try { const prevPts = Number(localStorage.getItem('omni_baromnie_showdown_pts') || 0); localStorage.setItem('omni_baromnie_showdown_pts', String(prevPts + Math.min(250, Math.round(finalDishPts / 8)))); } catch {}
     setDishesPlated((d) => d + 1);
     setLastPlatedDish(`${activeRecipe.title} (${activeSauce.capacity})`);
     setWokBasket([]);
@@ -574,6 +577,13 @@ export default function OmniTopChefHolomapModal(props = {}) {
               }`}
             >
               🏅 NPC Par Targets & Session Score
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBaromnieFleetModal(true)}
+              className="rounded-lg border border-cyan-300 bg-gradient-to-r from-cyan-500/25 via-emerald-500/25 to-amber-500/25 px-3 py-1.5 text-xs font-black text-amber-100 shadow-[0_0_14px_rgba(34,211,238,0.3)] hover:brightness-125 cursor-pointer flex items-center gap-1.5"
+            >
+              <span>🚢 BARÓMNIÉ 4-Tier Fleet</span>
             </button>
           </div>
 
@@ -1054,6 +1064,10 @@ export default function OmniTopChefHolomapModal(props = {}) {
           </div>
         )}
       </div>
+      <BaromnieHolomapBuildingModal
+        open={showBaromnieFleetModal}
+        onClose={() => setShowBaromnieFleetModal(false)}
+      />
     </div>
   );
 }
