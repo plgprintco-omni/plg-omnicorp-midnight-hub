@@ -422,7 +422,7 @@ export async function fetchAndPersistFullAgentThreads(creds, leaseToken = null, 
         {
           ...roomRecord,
           permanentArchive: true,
-          retentionPolicy: 'FOREVER',
+          retentionPolicy: '69H_EPHEMERAL', expiresAt: new Date(Date.now() + 69 * 3600 * 1000).toISOString(),
           updatedAt: new Date().toISOString()
         },
         { merge: true }
@@ -483,7 +483,7 @@ export async function syncPermanentTempestVault() {
             orderId: ordId,
             archived: false,
             permanentRecord: true,
-            retentionPolicy: 'FOREVER',
+            retentionPolicy: '69H_EPHEMERAL', expiresAt: new Date(Date.now() + 69 * 3600 * 1000).toISOString(),
             engineMode: 'Autonomous Ultra Instinct Temp Fed Fulfillment',
             vaultSyncedAt: new Date().toISOString()
           },
@@ -496,7 +496,7 @@ export async function syncPermanentTempestVault() {
             orderId: ordId,
             archived: false,
             permanentRecord: true,
-            retentionPolicy: 'FOREVER',
+            retentionPolicy: '69H_EPHEMERAL', expiresAt: new Date(Date.now() + 69 * 3600 * 1000).toISOString(),
             engineMode: 'Autonomous Ultra Instinct Temp Fed Fulfillment',
             mirroredAt: new Date().toISOString()
           },

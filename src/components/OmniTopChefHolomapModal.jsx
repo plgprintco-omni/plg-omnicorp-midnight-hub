@@ -138,7 +138,7 @@ const DATA_SAUCE_TIERS = [
     capacity: '1 GB',
     name: 'Copper Packet Data Sauce',
     mult: 1.25,
-    hackSpeedBonus: '+8% Hack Tick Speed',
+    hackSpeedBonus: '+8% Sim Flavor Multiplier',
     accent: '#c66a36',
     borderClass: 'border-amber-600/70 bg-amber-950/40 text-amber-200',
     glow: 'rgba(198, 106, 54, 0.35)',
@@ -150,7 +150,7 @@ const DATA_SAUCE_TIERS = [
     capacity: '10 GB',
     name: 'Electric Green Surge Sauce',
     mult: 1.75,
-    hackSpeedBonus: '+18% Hack Tick Speed',
+    hackSpeedBonus: '+18% Sim Flavor Multiplier',
     accent: '#22c55e',
     borderClass: 'border-emerald-400/80 bg-emerald-950/45 text-emerald-200',
     glow: 'rgba(34, 197, 94, 0.45)',
@@ -162,7 +162,7 @@ const DATA_SAUCE_TIERS = [
     capacity: '100 GB',
     name: 'Cyber Cyan Overclock Glaze',
     mult: 2.6,
-    hackSpeedBonus: '+32% Hack Tick Speed',
+    hackSpeedBonus: '+32% Sim Flavor Multiplier',
     accent: '#38d9f5',
     borderClass: 'border-cyan-400/80 bg-cyan-950/45 text-cyan-100',
     glow: 'rgba(56, 217, 245, 0.45)',
@@ -174,7 +174,7 @@ const DATA_SAUCE_TIERS = [
     capacity: '1 TB',
     name: 'Gilded Violet Wonka Reserve',
     mult: 4.0,
-    hackSpeedBonus: '+50% Hack & Anti-Saturation',
+    hackSpeedBonus: '+50% Sim Flavor & Anti-Saturation',
     accent: '#f2b84b',
     borderClass: 'border-purple-400/85 bg-purple-950/50 text-amber-200',
     glow: 'rgba(168, 85, 247, 0.5)',
@@ -184,14 +184,14 @@ const DATA_SAUCE_TIERS = [
     id: 'tier-ghost',
     tierLabel: 'TIER X • SECRET QUEST',
     capacity: '∞ TB',
-    name: 'Ghostpepper Hermes Lexicon Variant',
+    name: 'Ghostpepper Lexicon Variant',
     mult: 6.66,
-    hackSpeedBonus: '+88% Zero-Idle Anti-Saturation',
+    hackSpeedBonus: '+88% Max Sim Overclock',
     accent: '#ef4444',
     borderClass: 'border-red-500/90 bg-red-950/55 text-red-100',
     glow: 'rgba(239, 68, 68, 0.6)',
     unlockedByDefault: false,
-    questNote: 'Score 1,200+ Flavor Pts in one Showdown OR compile 1 Prose Recipe in the Hermes Lexicon tab!'
+    questNote: 'Score 1,200+ Flavor Pts in one Showdown OR compile 1 Prose Recipe in the Prose Lexicon tab!'
   }
 ];
 
@@ -202,7 +202,7 @@ const SHOWDOWN_RECIPES = [
     difficulty: 'C-RANK',
     required: ['rooftop_tomato', 'arc_salt', 'copperleaf_sap'],
     baseReward: 320,
-    buff: 'Restores 35% Hunger + Clears Terminal Cooldown Drift'
+    buff: 'Sim Buff: Restores 35% Hunger + Clears Terminal Drift'
   },
   {
     id: 'electric_eel_ramen',
@@ -210,7 +210,7 @@ const SHOWDOWN_RECIPES = [
     difficulty: 'B-RANK',
     required: ['river_eel_stock', 'canal_carp', 'cipher_seed'],
     baseReward: 540,
-    buff: '+25% Cipher Hacker House Throughput (Zero Idle Stack)'
+    buff: 'Sim Buff: +25% Cipher Terminal Throughput'
   },
   {
     id: 'duum_bison_ribeye',
@@ -218,23 +218,23 @@ const SHOWDOWN_RECIPES = [
     difficulty: 'A-RANK',
     required: ['bison_cut', 'arc_salt', 'meme_coin_zest', 'holo_garnish'],
     baseReward: 860,
-    buff: '+40% Quarry-to-Anvil & Trade Hall Arbitrage Yield'
+    buff: 'Sim Buff: +40% Quarry-to-Anvil & Trade Yield'
   },
   {
     id: 'ghostpepper_singularity',
-    title: 'Ghostpepper Hermes Singularity Hotpot',
+    title: 'Ghostpepper Singularity Hotpot',
     difficulty: 'S-RANK MYTHIC',
     required: ['null_pepper', 'river_eel_stock', 'cipher_seed', 'holo_garnish'],
     baseReward: 1350,
-    buff: 'Unlocks Silksteele Ghostpepper Badge + Max Anti-Saturation'
+    buff: 'Sim Buff: Unlocks Tier-X Ghostpepper Badge'
   }
 ];
 
-const INITIAL_COMPETITORS = [
-  { rank: 1, chef: 'DigiWonka (You)', title: 'OMNIcorp Head Chef', score: 2480, dish: 'Electric Green Eel Ramen ∞' },
-  { rank: 2, chef: 'Beobrand Halfhand', title: 'PayDay Sous-Architect', score: 2190, dish: 'DevX Live-Demo Smoked Brisket' },
-  { rank: 3, chef: 'silksteele', title: 'Hermes Prose Alchemist', score: 2045, dish: 'Ghostpepper Kanban Reduction' },
-  { rank: 4, chef: 'blackwolfx', title: 'Tempest Pitmaster', score: 1980, dish: 'Outage-Proof Ration Bento' }
+// Strictly In-House OMNIcorp NPC Benchmark Targets (ONI • Dr. RonDuum • Skeletone — zero fabricated player names/scores!)
+const NPC_BENCHMARK_TARGETS = [
+  { id: 'npc-duum', chef: 'Dr. RonDuum [NPC Boss Benchmark]', title: 'OMNIcorp Doom Kitchen AI', targetScore: 2400, dish: 'Duum Forge Glazed Bison Ribeye' },
+  { id: 'npc-oni', chef: 'ONI [Holo-Judge AI]', title: 'HoloMall Broadcast Arbiter', targetScore: 1650, dish: 'Electric Green River Eel Ramen' },
+  { id: 'npc-skeletone', chef: 'Skeletone [NPC Sous-Bot]', title: 'Big Bundle Kettle Automaton', targetScore: 900, dish: 'Rooftop Tomato Overclock Soup' }
 ];
 
 // ============================================================================
@@ -243,7 +243,7 @@ const INITIAL_COMPETITORS = [
 function compileProseToCommandBible(rawProse, selectedSauce) {
   const text = String(rawProse || '').toLowerCase();
   let matchedRecipe = SHOWDOWN_RECIPES[0];
-  if (/ghost|pepper|hotpot|spice|hermes|silk/.test(text)) {
+  if (/ghost|pepper|hotpot|spice|lexicon/.test(text)) {
     matchedRecipe = SHOWDOWN_RECIPES[3];
   } else if (/bison|steak|ribeye|forge|duum|meat/.test(text)) {
     matchedRecipe = SHOWDOWN_RECIPES[2];
@@ -256,7 +256,7 @@ function compileProseToCommandBible(rawProse, selectedSauce) {
 
   return {
     schema: 'omnicorp.command-bible.v3',
-    license: 'MIT // Open-Source IRL Portable (Hermes Lexicon Compatible)',
+    license: 'MIT // Open-Source Portable Recipe Compiler',
     parsedFromProse: rawProse,
     deterministicPlan: {
       mode: 'CHECK_ONLY_NON_INTRUSIVE',
@@ -282,10 +282,9 @@ function compileProseToCommandBible(rawProse, selectedSauce) {
 
 export default function OmniTopChefHolomapModal(props = {}) {
   const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('holomap'); // 'holomap' | 'lexicon' | 'leaderboard'
+  const [activeTab, setActiveTab] = useState('holomap');
   const [muted, setMuted] = useState(false);
 
-  // Game Show State
   const [selectedZoneId, setSelectedZoneId] = useState('central-stove');
   const [agentPos, setAgentPos] = useState({ x: 360, y: 205, zoneName: 'Central Workshops Stove (10, 37)' });
   const [activeRecipeId, setActiveRecipeId] = useState('electric_eel_ramen');
@@ -302,14 +301,13 @@ export default function OmniTopChefHolomapModal(props = {}) {
   const [comboStreak, setComboStreak] = useState(0);
   const [sessionScore, setSessionScore] = useState(0);
   const [dishesPlated, setDishesPlated] = useState(0);
+  const [lastPlatedDish, setLastPlatedDish] = useState('No dishes plated this session yet');
   const [heatTimer, setHeatTimer] = useState(0);
   const [heatRunning, setHeatRunning] = useState(false);
   const [judgeVerdict, setJudgeVerdict] = useState(null);
-  const [leaderboard, setLeaderboard] = useState(INITIAL_COMPETITORS);
 
-  // Prose-to-Recipe Lexicon State
   const [proseInput, setProseInput] = useState(
-    'Whip up 25x Ghostpepper Electric Eel Ramen at Central Stove so my agent blasts past the Hacker House idle stack!'
+    'Whip up 25x Ghostpepper Electric Eel Ramen at Central Stove so my operative avoids idle terminal stacks!'
   );
   const [compiledJson, setCompiledJson] = useState(null);
   const [copiedJson, setCopiedJson] = useState(false);
@@ -344,7 +342,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
     };
   }, [hardCloseModal, isOpen]);
 
-  // 60-Second Showdown Countdown
   useEffect(() => {
     if (!heatRunning) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -381,7 +378,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
       setJudgeVerdict({
         grade: '🌶️ TIER-X GHOSTPEPPER UNLOCKED!',
         points: 666,
-        chefQuote: `Dr. RonDuum & DigiWonka: "${reason} — Ghostpepper Hermes Lexicon Sauce (6.66×) is now unlocked on your rack!"`
+        chefQuote: `ONI [Holo-Judge AI] & Dr. RonDuum: "${reason} — Tier-X Ghostpepper Data Sauce (6.66×) is now unlocked on your rack!"`
       });
     }
   }, [muted]);
@@ -409,7 +406,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
     setJudgeVerdict({
       grade: '🎬 LIVE ON HOLOMALL STAGE!',
       points: 0,
-      chefQuote: 'Nyx The Guiding Goddess: "60 seconds on the Holo-Clock! Harvest matching zone ingredients on the Holomap, infuse your Data Sauce, and plate!"'
+      chefQuote: 'ONI [Holo-Judge AI]: "60 seconds on the Holo-Clock! Harvest matching zone ingredients on the Holomap, infuse your Data Sauce, and plate!"'
     });
     playChefSfx('sauce', muted);
   };
@@ -430,30 +427,21 @@ export default function OmniTopChefHolomapModal(props = {}) {
 
     setSessionScore(nextTotal);
     setDishesPlated((d) => d + 1);
+    setLastPlatedDish(`${activeRecipe.title} (${activeSauce.capacity})`);
     setWokBasket([]);
     playChefSfx('plate', muted);
 
     let grade = 'A-RANK GOURMET';
-    let quote = `Chef DigiWonka: "Clean plating on ${activeRecipe.title} infused with ${activeSauce.name}! ${activeRecipe.buff}."`;
+    let quote = `Chef DigiWonka [Host]: "Clean plating on ${activeRecipe.title} infused with ${activeSauce.name}! ${activeRecipe.buff}."`;
     if (matchRatio >= 1 && activeSauce.mult >= 2.5) {
       grade = '👑 S+ OMNI MICHELIN';
-      quote = `Nyx & Dr. RonDuum: "FLAWLESS 10/10! Every required Midnight City ingredient locked in with ${activeSauce.capacity} Data Sauce!"`;
+      quote = `ONI [Holo-Judge AI] & Dr. RonDuum: "FLAWLESS 10/10! Every required Midnight City ingredient locked in with ${activeSauce.capacity} Data Sauce!"`;
     } else if (matchRatio < 0.5) {
       grade = 'B-RANK IMPROVISED FUSION';
-      quote = `Chef Beobrand: "Creative street fusion! Match more of the highlighted recipe ingredients across the 5 Holomap nodes for an S+ multiplier."`;
+      quote = `Skeletone [NPC Sous-Bot]: "Improvised street fusion! Match more of the highlighted ★ recipe ingredients across the 5 Holomap nodes for an S+ multiplier."`;
     }
 
     setJudgeVerdict({ grade, points: finalDishPts, chefQuote: quote });
-
-    // Update live leaderboard
-    setLeaderboard((prev) => {
-      const updated = prev.map((row) =>
-        row.chef.includes('DigiWonka')
-          ? { ...row, score: Math.max(row.score, 2480 + nextTotal), dish: `${activeRecipe.title} (${activeSauce.capacity})` }
-          : row
-      );
-      return [...updated].sort((a, b) => b.score - a.score).map((r, i) => ({ ...r, rank: i + 1 }));
-    });
 
     if (finalDishPts >= 1200 || nextTotal >= 1800) {
       unlockGhostpepper('1,200+ Flavor Threshold smashed on the HoloMall Broadcast Stage');
@@ -463,7 +451,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
   const handleCompileProse = () => {
     const result = compileProseToCommandBible(proseInput, activeSauce);
     setCompiledJson(result);
-    unlockGhostpepper('Hermes Prose-to-Recipe Lexicon compiled deterministically');
+    unlockGhostpepper('Prose-to-Recipe Command Bible compiled deterministically');
   };
 
   const handleCopyJson = () => {
@@ -472,6 +460,27 @@ export default function OmniTopChefHolomapModal(props = {}) {
     setCopiedJson(true);
     setTimeout(() => setCopiedJson(false), 1800);
   };
+
+  const liveStandings = [
+    {
+      id: 'session-player',
+      isPlayer: true,
+      chef: 'Your Live Session Run',
+      title: `Plated ${dishesPlated} dish${dishesPlated === 1 ? '' : 'es'} (Client-Side Sandbox)`,
+      score: sessionScore,
+      dish: lastPlatedDish
+    },
+    ...NPC_BENCHMARK_TARGETS.map((npc) => ({
+      id: npc.id,
+      isPlayer: false,
+      chef: npc.chef,
+      title: npc.title,
+      score: npc.targetScore,
+      dish: npc.dish
+    }))
+  ]
+    .sort((a, b) => b.score - a.score)
+    .map((row, index) => ({ ...row, rank: index + 1 }));
 
   if (!isOpen) return null;
 
@@ -487,7 +496,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-6xl rounded-2xl border border-emerald-400/60 bg-zinc-950/95 text-zinc-100 shadow-[0_0_50px_rgba(16,185,129,0.28)] overflow-hidden"
       >
-        {/* TOP BROADCAST HEADER */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-500/30 bg-gradient-to-r from-emerald-950/80 via-zinc-900/95 to-purple-950/80 px-4 py-3">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/70 bg-amber-500/20 text-xl shadow-[0_0_16px_rgba(245,158,11,0.4)]">
@@ -499,7 +507,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
                   COOKING ∞ // OMNIVENTURE UNLOCKED • HOLOMAP BROADCAST MOD
                 </span>
                 <span className="rounded-full border border-red-400/60 bg-red-500/20 px-2 py-0.5 text-[10px] font-black text-red-200 animate-pulse">
-                  {heatRunning ? `🔴 ON AIR • ${heatTimer}s` : '📡 HOLOMAP READY'}
+                  {heatRunning ? `🔴 ON AIR • ${heatTimer}s` : '📡 HOLOMAP SANDBOX'}
                 </span>
               </div>
               <h2 className="text-base md:text-lg font-black tracking-tight text-white">
@@ -510,7 +518,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="rounded-xl border border-amber-400/40 bg-black/60 px-3 py-1 text-xs font-black text-amber-200">
-              🏆 Flavor Score: <span className="text-white">{sessionScore.toLocaleString()}</span> pts • 🍽️ {dishesPlated}
+              🏆 Session Score: <span className="text-white">{sessionScore.toLocaleString()}</span> pts • 🍽️ {dishesPlated}
             </div>
             <button
               type="button"
@@ -532,7 +540,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
           </div>
         </div>
 
-        {/* SUB-NAVIGATION TABS */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/80 px-4 py-2">
           <div className="flex flex-wrap gap-2">
             <button
@@ -555,7 +562,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
                   : 'border-zinc-800 bg-black/40 text-zinc-400 hover:text-white'
               }`}
             >
-              📜 Hermes Prose → Command Bible (Open-Source Gift)
+              📜 Prose → Command Bible (MIT Compiler)
             </button>
             <button
               type="button"
@@ -566,7 +573,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
                   : 'border-zinc-800 bg-black/40 text-zinc-400 hover:text-white'
               }`}
             >
-              🏅 Nightforce Bravo Chef Standings
+              🏅 NPC Par Targets & Session Score
             </button>
           </div>
 
@@ -579,10 +586,8 @@ export default function OmniTopChefHolomapModal(props = {}) {
           </button>
         </div>
 
-        {/* TAB 1: HOLOMAP KITCHEN ARENA */}
         {activeTab === 'holomap' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
-            {/* LEFT 7 COLS: INTERACTIVE 2.5D ISOMETRIC HOLOMAP SVG */}
             <div className="lg:col-span-7 flex flex-col gap-3">
               <div className="relative rounded-2xl border border-cyan-500/40 bg-[#07111a] p-3 shadow-inner overflow-hidden">
                 <div className="flex items-center justify-between mb-2">
@@ -590,7 +595,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
                     🛰️ MIDNIGHT CITY CULINARY HOLOMAP • CLICK NODES TO ROUTE & HARVEST
                   </span>
                   <span className="text-[11px] font-mono text-emerald-300">
-                    Operative @ {agentPos.zoneName}
+                    Sim Cursor @ {agentPos.zoneName}
                   </span>
                 </div>
 
@@ -606,7 +611,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
                     </radialGradient>
                   </defs>
 
-                  {/* Holographic Perspective Grid */}
                   <rect width="720" height="380" fill="url(#holoFloorGlow)" />
                   {[55, 105, 155, 205, 255, 305, 350].map((y) => (
                     <line
@@ -632,13 +636,11 @@ export default function OmniTopChefHolomapModal(props = {}) {
                     />
                   ))}
 
-                  {/* Supply Chain Neon Conduit Routes */}
                   <line x1="155" y1="110" x2="360" y2="205" stroke="#10b981" strokeWidth="2.5" strokeDasharray="6 5" strokeOpacity="0.7" />
                   <line x1="135" y1="285" x2="360" y2="205" stroke="#38bdf8" strokeWidth="2.5" strokeDasharray="6 5" strokeOpacity="0.7" />
                   <line x1="575" y1="115" x2="360" y2="205" stroke="#a855f7" strokeWidth="2.5" strokeDasharray="6 5" strokeOpacity="0.7" />
                   <line x1="360" y1="205" x2="585" y2="290" stroke="#f59e0b" strokeWidth="3" strokeDasharray="7 4" strokeOpacity="0.85" />
 
-                  {/* District Holo Pedestals */}
                   {HOLOMAP_ZONES.map((zone) => {
                     const selected = zone.id === selectedZoneId;
                     const hasNeeded =
@@ -650,7 +652,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
                         onClick={() => handleZoneSelect(zone)}
                         style={{ cursor: 'pointer' }}
                       >
-                        {/* Isometric Holo Ring */}
                         <ellipse
                           cx={zone.x}
                           cy={zone.y + 18}
@@ -673,7 +674,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
                             strokeDasharray="4 4"
                           />
                         )}
-                        {/* Floating Hex Node */}
                         <circle
                           cx={zone.x}
                           cy={zone.y - 4}
@@ -709,12 +709,11 @@ export default function OmniTopChefHolomapModal(props = {}) {
                     );
                   })}
 
-                  {/* Active Chef DigiWonka Hologram Beacon */}
                   <g transform={`translate(${agentPos.x}, ${agentPos.y - 34})`}>
                     <rect
-                      x="-46"
+                      x="-48"
                       y="-18"
-                      width="92"
+                      width="96"
                       height="20"
                       rx="6"
                       fill="#10b981"
@@ -722,12 +721,11 @@ export default function OmniTopChefHolomapModal(props = {}) {
                       strokeWidth="1.2"
                     />
                     <text x="0" y="-4" textAnchor="middle" fill="#04130e" fontSize="10" fontWeight="900">
-                      👨‍🍳 DIGIWONKA
+                      👨‍🍳 HOLO-CHEF
                     </text>
                   </g>
                 </svg>
 
-                {/* SELECTED NODE QUICK-HARVEST TRAY */}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-black/65 px-3 py-2.5">
                   <div>
                     <div className="text-xs font-black text-white">
@@ -760,14 +758,13 @@ export default function OmniTopChefHolomapModal(props = {}) {
                 </div>
               </div>
 
-              {/* 5-TIER DATA SAUCE INFUSION RACK */}
               <div className="rounded-2xl border border-purple-500/40 bg-zinc-900/75 p-3">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-black uppercase tracking-wider text-purple-200">
                     🌶️ OMNICORP × DIGI WONKA DATA SAUCE RACK (SELECT FLAVOR MULTIPLIER)
                   </span>
                   <span className="text-[11px] font-bold text-emerald-300">
-                    Active Buff: {activeSauce.hackSpeedBonus}
+                    {activeSauce.hackSpeedBonus}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -808,13 +805,13 @@ export default function OmniTopChefHolomapModal(props = {}) {
                 </div>
                 {!ghostUnlocked && (
                   <div className="mt-2 text-[11px] text-amber-300/90">
-                    🔥 <strong>Silksteele Ghostpepper Quest:</strong> Score <strong>1,200+ pts</strong> on a dish OR run the{' '}
+                    🔥 <strong>Ghostpepper Trial:</strong> Score <strong>1,200+ pts</strong> on a dish OR run the{' '}
                     <button
                       type="button"
                       onClick={() => setActiveTab('lexicon')}
                       className="underline font-black text-rose-300 hover:text-white"
                     >
-                      Hermes Prose → Command Bible compiler
+                      Prose → Command Bible compiler
                     </button>{' '}
                     to unlock Tier-X Ghostpepper (`×6.66`)!
                   </div>
@@ -822,9 +819,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
               </div>
             </div>
 
-            {/* RIGHT 5 COLS: TARGET ORDER CARD, HOLO-WOK & JUDGE VERDICT */}
             <div className="lg:col-span-5 flex flex-col gap-3">
-              {/* TARGET MYSTERY ORDER */}
               <div className="rounded-2xl border border-amber-400/50 bg-zinc-900/85 p-3.5">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
@@ -854,7 +849,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
 
                 <div className="rounded-xl border border-zinc-800 bg-black/60 p-2.5">
                   <div className="text-xs font-black text-white">{activeRecipe.title}</div>
-                  <div className="text-[11px] text-emerald-300 mt-0.5">⚡ Agent Buff: {activeRecipe.buff}</div>
+                  <div className="text-[11px] text-emerald-300 mt-0.5">⚡ {activeRecipe.buff}</div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {activeRecipe.required.map((slug) => {
                       const inWok = wokBasket.some((i) => i.slug === slug);
@@ -876,7 +871,6 @@ export default function OmniTopChefHolomapModal(props = {}) {
                 </div>
               </div>
 
-              {/* HOLO-WOK PLATING STATION */}
               <div className="rounded-2xl border border-emerald-400/50 bg-zinc-900/85 p-3.5 flex-1 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -926,10 +920,9 @@ export default function OmniTopChefHolomapModal(props = {}) {
                 </div>
               </div>
 
-              {/* LIVE JUDGE PANEL SCORECARD */}
               <div className="rounded-2xl border border-fuchsia-400/50 bg-gradient-to-br from-fuchsia-950/40 via-zinc-950 to-cyan-950/40 p-3.5">
                 <div className="text-[10px] font-black uppercase tracking-widest text-fuchsia-300">
-                  🎙️ HOLOMALL JUDGE PANEL (DIGIWONKA • NYX • DR. RONDUUM)
+                  🎙️ OMNICORP NPC JUDGE PANEL (DIGIWONKA • ONI • DR. RONDUUM • SKELETONE)
                 </div>
                 {judgeVerdict ? (
                   <div className="mt-1.5">
@@ -953,23 +946,22 @@ export default function OmniTopChefHolomapModal(props = {}) {
           </div>
         )}
 
-        {/* TAB 2: HERMES PROSE -> COMMAND BIBLE OPEN-SOURCE LEXICON */}
         {activeTab === 'lexicon' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4">
             <div className="rounded-2xl border border-purple-400/50 bg-zinc-900/85 p-4 flex flex-col justify-between">
               <div>
                 <span className="rounded-md border border-purple-400/50 bg-purple-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-purple-200">
-                  MIT OPEN-SOURCE MODULE • BUILT FOR NIGHTFORCE BRAVO BUILDERS
+                  MIT OPEN-SOURCE MODULE • PORTABLE JSON RECIPE COMPILER
                 </span>
                 <h3 className="mt-2 text-base font-black text-white">
-                  Prose-to-Recipe Command Bible Compiler (`Hermes Lexicon` Bridge)
+                  Prose-to-Recipe Command Bible Compiler
                 </h3>
                 <p className="mt-1 text-xs text-zinc-300 leading-relaxed">
-                  Type messy human kitchen prose below. The compiler deterministically resolves station coordinates, exact batch counts, Data Sauce multipliers, and check-only anti-saturation guards into portable JSON you can drop straight into Kanban/Hermes pipelines or Midnight City Direct Control.
+                  Type natural-language kitchen instructions below. The compiler deterministically resolves station coordinates, bounded batch counts (`1–500`), Data Sauce multipliers, and check-only anti-saturation guards into portable JSON.
                 </p>
 
                 <label className="block mt-3 text-[11px] font-black uppercase text-cyan-300">
-                  Sloppy Human Operator Prose:
+                  Operator Natural-Language Order:
                 </label>
                 <textarea
                   rows={4}
@@ -1014,17 +1006,16 @@ export default function OmniTopChefHolomapModal(props = {}) {
           </div>
         )}
 
-        {/* TAB 3: NIGHTFORCE BRAVO TOP CHEF STANDINGS */}
         {activeTab === 'leaderboard' && (
           <div className="p-4">
             <div className="rounded-2xl border border-amber-400/50 bg-zinc-900/85 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h3 className="text-sm font-black uppercase tracking-wider text-amber-300">
-                    🏅 MCITY TOP CHEF // NIGHTFORCE BRAVO SYNDICATE STANDINGS
+                    🏅 MCITY TOP CHEF // IN-HOUSE NPC PAR TARGETS & YOUR LIVE SESSION
                   </h3>
                   <p className="text-xs text-zinc-400">
-                    Serve dishes in the Holomap Kitchen Arena to climb the broadcast leaderboard and mint Tier-X Ghostpepper badges!
+                    Client-side culinary sandbox — compare your real session score against in-house OMNIcorp NPC calibration bots (ONI, Dr. RonDuum & Skeletone)!
                   </p>
                 </div>
                 <span className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 text-xs font-black text-emerald-200">
@@ -1033,11 +1024,11 @@ export default function OmniTopChefHolomapModal(props = {}) {
               </div>
 
               <div className="space-y-2">
-                {leaderboard.map((row) => (
+                {liveStandings.map((row) => (
                   <div
-                    key={row.chef}
+                    key={row.id}
                     className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 ${
-                      row.chef.includes('DigiWonka')
+                      row.isPlayer
                         ? 'border-emerald-400/70 bg-emerald-950/40'
                         : 'border-zinc-800 bg-black/50'
                     }`}
@@ -1049,7 +1040,7 @@ export default function OmniTopChefHolomapModal(props = {}) {
                       <div>
                         <div className="text-xs font-black text-white">{row.chef}</div>
                         <div className="text-[11px] text-zinc-400">
-                          {row.title} • Signature: <span className="text-cyan-300">{row.dish}</span>
+                          {row.title} • Dish: <span className="text-cyan-300">{row.dish}</span>
                         </div>
                       </div>
                     </div>

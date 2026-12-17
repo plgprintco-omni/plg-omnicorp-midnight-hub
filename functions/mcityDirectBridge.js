@@ -1,9 +1,8 @@
-// __STAGE_ROTATION_SPACE_IGNITION__: Verified server skill.level priority on +1 Lv handoff
-import {
-  isolatePassiveMdsFromBrainPatch,
-  computeRequiredRunsForLevelTarget,
-  verifyAndResumeExecutionPlan
-} from './omniExecutionPlanVerifier.js';
+import { normalizeConjuredExecutionPlan, shouldKeepDrivingExecutionPlan } from './omniUnifiedExecutionDriver.js';
+import { OMNI_1000_COMMANDMENTS, SKILL_STATION_ATLAS, MASTER_RECIPES, matchCommandmentsForGoal, computeZeroIdleStationCorrection, format1000CommandmentsForPrompt } from './omni1000Commandments.js';
+import { AsyncLocalStorage as __OmniAls } from 'node:async_hooks';
+export const __omniReqContextStorage = globalThis.__omniReqContextStorage || (globalThis.__omniReqContextStorage = new __OmniAls());
+import * as _unifiedVaultMod from './omniSaasMultiTenantVault.js';
 import { evaluateAgentControlAccess, FOUNDER_PRINCIPAL_EMAIL } from './agentOwnershipGuard.js';
 import { ALL_20_SKILLS_COMPLETION_MATRIX, PARTNER_TEST_SKU_ALIASES, resolveBuildingEntryStep, resolveEventInterceptorStep } from './mcityCompletionAtlas.js';
 
@@ -334,70 +333,67 @@ async function verifyOptionalUser(req) {
   }
 }
 
-export async function resolveMcityCredentials(req, bodyOrQuery = {}) {
-  const decodedUser = await verifyOptionalUser(req);
-  const uid = decodedUser?.uid || null;
-  let apiToken = '';
-  let agentId = String(
-    bodyOrQuery.agentId || process.env.MCITY_AGENT_ID || DEFAULT_AGENT_ID
+export async function resolveMcityCredentials(req = null, params = {}) {
+  const p = (params && typeof params === "object") ? params : {};
+  const r = (req && typeof req === "object") ? req : {};
+  const verifiedTok = r.__omniVerifiedToken || r.user || p.__omniVerifiedToken || null;
+  const uid = String(
+    (verifiedTok && verifiedTok.uid) || r.uid || p.__verifiedUid || (r.body && r.body.__verifiedUid) || ""
   ).trim();
+  const email = String(
+    (verifiedTok && verifiedTok.email) || r.email || p.__verifiedEmail || (r.body && r.body.__verifiedEmail) || ""
+  ).trim().toLowerCase();
 
-  const envGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  let vaultedGeminiKey = '';
-  let geminiModel = String(
-    bodyOrQuery.geminiModel || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
-  ).trim();
+  const isInternalCron = Boolean(
+    process.env.__OMNI_ACTIVE_CRON_EXECUTION === "1" ||
+    r.__omniInternalCron === true ||
+    p.__omniInternalCron === true ||
+    (r.body && r.body.__omniInternalCron === true)
+  );
+  const isVerifiedFounder = Boolean(email === "plgprintco@gmail.com" || r.__omniFounderVerified === true);
 
-  if (uid) {
-    const tenantVault = await readEncryptedTenantVault(uid);
-    if (tenantVault) {
-      if (tenantVault.mcityApiKey && tenantVault.mcityApiKey.length >= 12) {
-        apiToken = tenantVault.mcityApiKey;
-      }
-      if (!bodyOrQuery.agentId && tenantVault.agentId) {
-        agentId = tenantVault.agentId;
-      }
-      if (tenantVault.geminiApiKey && GEMINI_KEY_RE.test(tenantVault.geminiApiKey)) {
-        vaultedGeminiKey = tenantVault.geminiApiKey;
-      }
-      if (!bodyOrQuery.geminiModel && tenantVault.geminiModel) {
-        geminiModel = tenantVault.geminiModel;
-      }
-    }
+  const pinnedObserverUrl = "https://midnight.city/observer";
+  const pinnedApiBase = "https://midnight.city";
+  const founderAgentId = String(process.env.MCITY_AGENT_ID || "user-agent-6rkqlez4ugh1csq").trim();
+
+  // 1) Check canonical per-UID AES-256-GCM vault (`omniUserKeyVault`) first when a verified user UID is present
+  let vaultCreds = null;
+  if (uid && uid !== "omni_cloud_scheduler_cron" && uid !== "cardputer_adv_founder_deck") {
+    try {
+      vaultCreds = await getDecryptedTenantCredentials(uid);
+    } catch {}
   }
 
-  if (!apiToken) {
-    apiToken = String(
-      process.env.MCITY_API_TOKEN ||
-        process.env.MCITY_API_KEY ||
-        process.env.MIDNIGHT_CITY_API_KEY ||
-        ''
-    ).trim();
-  }
+  const vaultToken = String((vaultCreds && (vaultCreds.mcityApiKey || vaultCreds.apiToken)) || "").trim();
+  const vaultGemini = String((vaultCreds && (vaultCreds.geminiApiKey || vaultCreds.geminiKey)) || "").trim();
+  const vaultAgentId = String((vaultCreds && vaultCreds.agentId) || "").trim();
 
-  const observerUrl = String(
-    process.env.MCITY_OBSERVER_URL || DEFAULT_OBSERVER_URL
-  ).replace(/\/+$/, '');
+  // 2) STRICT TENANT ISOLATION (Round-4 #4/#6): ONLY internal 2m Cloud Cron or verified Founder (`plgprintco@gmail.com`)
+  //    may access Founder Secret Manager `MCITY_API_TOKEN`. Every other user without a vault key fails closed (`hasApiToken: false`).
+  const allowFounderSecret = Boolean(isInternalCron || isVerifiedFounder);
+  const envToken = allowFounderSecret ? String(process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY || "").trim() : "";
+  const envGemini = String(process.env.GEMINI_API_KEY || "").trim();
 
-  const validEnvGemini = envGeminiKey && GEMINI_KEY_RE.test(envGeminiKey) ? envGeminiKey : '';
-  const candidateGeminiKeys = [
-    ...(vaultedGeminiKey ? [vaultedGeminiKey] : []),
-    ...(validEnvGemini && validEnvGemini !== vaultedGeminiKey ? [validEnvGemini] : [])
-  ];
-  const primaryGeminiKey = candidateGeminiKeys[0] || '';
+  const finalToken = vaultToken || envToken;
+  const finalGemini = vaultGemini || (allowFounderSecret || Boolean(vaultToken) ? envGemini : "");
+  const finalAgentId = vaultAgentId || (allowFounderSecret ? founderAgentId : String(p.agentId || "").trim());
 
   return {
-    uid,
-    email: decodedUser?.email || null,
-    observerUrl,
-    apiToken,
-    hasApiToken: Boolean(apiToken),
-    keyMask: apiToken ? `••••${apiToken.slice(-4)}` : null,
-    agentId: agentId || DEFAULT_AGENT_ID,
-    geminiKey: primaryGeminiKey,
-    candidateGeminiKeys,
-    hasGeminiKey: candidateGeminiKeys.length > 0,
-    geminiModel: geminiModel || DEFAULT_GEMINI_MODEL
+    uid: uid || (isInternalCron ? "omni_cloud_scheduler_cron" : null),
+    email: email || (allowFounderSecret ? "plgprintco@gmail.com" : null),
+    isFounder: allowFounderSecret,
+    isInternalCron,
+    agentId: finalAgentId,
+    apiToken: finalToken,
+    mcityApiKey: finalToken,
+    token: finalToken,
+    hasApiToken: Boolean(finalToken),
+    geminiKey: finalGemini,
+    geminiApiKey: finalGemini,
+    hasGeminiKey: Boolean(finalGemini),
+    observerUrl: pinnedObserverUrl,
+    apiBase: pinnedApiBase,
+    source: vaultToken ? "omniUserKeyVault" : (envToken ? "founder_secret_manager" : "none")
   };
 }
 
@@ -1340,7 +1336,7 @@ export async function runLiveMcityLoyaltyScan(creds) {
   rankings.forEach((r, idx) => { r.rank = idx + 1; });
 
   const agentsChoiceMembers = rankings.filter((r) => r.isAgentsChoiceMember);
-  const isVerifiedOwnerAdmin = Boolean(creds.email && creds.email.toLowerCase() === 'plgprintco@gmail.com') || !creds.uid;
+  const isVerifiedOwnerAdmin = Boolean(decoded && decoded.email && ["plgprintco@gmail.com", "okronny@plgomni.com"].includes(String(decoded.email).trim().toLowerCase()));
   const firestoreSyncedCount = isVerifiedOwnerAdmin ? await syncAgentsChoiceToFirestoreRoster(creds, rankings, threads.length) : 0;
 
   return {
@@ -1387,9 +1383,9 @@ export function enrichSkillGaugeMetrics(skillObj = {}) {
       // Fit level multiplier factor k from current level & xp
       const baseFloor = Math.max(1, computeMcityXpForLevel(level));
       const rawCalcNext = Math.max(baseFloor + 100, computeMcityXpForLevel(level + 1));
-        // __MONOTONIC_SERVER_NEXT_XP__: Never return a next-level XP ceiling <= current live XP when server level curve is steeper!
-        const currentSkillXp = Number(typeof xp !== "undefined" ? xp : 0) || 0;
-        const baseNext = rawCalcNext > currentSkillXp ? rawCalcNext : (currentSkillXp + Math.max(500, rawCalcNext - baseFloor));
+      // __MONOTONIC_SERVER_NEXT_XP__: Never return next-level ceiling <= current live XP
+      const currentSkillXp = Number(typeof xp !== "undefined" ? xp : 0) || 0;
+      const baseNext = rawCalcNext > currentSkillXp ? rawCalcNext : (currentSkillXp + Math.max(500, rawCalcNext - baseFloor));
       const scaleK = xp / baseFloor;
       floorXp = Math.floor(baseFloor * scaleK);
       ceilingXp = Math.max(xp + 250, Math.floor(baseNext * scaleK));
@@ -2227,15 +2223,18 @@ async function loadHostedBrainState(agentId) {
   return defaults;
 }
 
-async function saveHostedBrainState(agentId, rawPatch = {}) {
+async function saveHostedBrainState(agentId, patch = {}) {
   const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
   const existing = await loadHostedBrainState(cleanId);
-  // PASSIVE_MD_SHIELD: .MDs never throw errors or override active schedules/tasks!
-  const patch = isolatePassiveMdsFromBrainPatch(rawPatch);
-  const deployingActiveSchedule = Boolean(patch?.skillSchedule?.enabled && Array.isArray(patch?.skillSchedule?.stages) && patch.skillSchedule.stages.length > 0);
-  const deployingActiveRepeat = Boolean(patch?.queuedRepeatJob?.status === "active" && Number(patch?.queuedRepeatJob?.targetRuns || 0) > 0);
-  if ((deployingActiveSchedule || deployingActiveRepeat) && patch.serverCronEnabled === undefined) {
-    patch.serverCronEnabled = true;
+  for (const [k, label] of [
+    ['soulMd', 'SOUL.md'],
+    ['userMd', 'USER.md'],
+    ['memoryMd', 'MEMORY.md'],
+    ['roadmapMd', 'GAMEPLAY_ROADMAP.md']
+  ]) {
+    if (typeof patch[k] === 'string' && patch[k].trim()) {
+      assertSafeGeneratedMarkdownText(label, patch[k]);
+    }
   }
   const merged = { ...existing, ...patch, agentId: cleanId, updatedAt: new Date().toISOString() };
   try {
@@ -3774,7 +3773,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       giveQuantity: targetQty,
       wantItemId: 'crystal',
       wantQuantity: 2,
-      ...(resolvedTakerId ? { takerAgentId: resolvedTakerId } : {}),
+      takerAgentId: (() => { if (!resolvedTakerId) throw new Error("TEMPEST_TAKER_REQUIRED: Refusing to post 2c delivery offer without a resolved takerAgentId."); return resolvedTakerId; })(),
       label: '⚡ Tempest Priority #0 Delivery: ' + targetQty + 'x ' + itemId + ' -> 2c locked to ' + deliverToName
     };
 
@@ -4203,6 +4202,12 @@ export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) 
 }
 
 export async function executeAutonomousHostedStep(creds, options = {}) {
+  // cmd1000CronStationCheck: guarantee `creds.hasApiToken` boolean is normalized even if older caller passed partial creds
+  if (creds && !creds.hasApiToken && (creds.apiToken || creds.mcityApiKey || creds.token)) {
+    creds.apiToken = creds.apiToken || creds.mcityApiKey || creds.token;
+    creds.mcityApiKey = creds.apiToken;
+    creds.hasApiToken = true;
+  }
   // TOP_OF_STEP_TEMPEST_HARD_OVERRIDE: Always preempt cooldowns & background schedules when a Tempest order is active!
   try {
     const tempestTop = await runZeroTouchTempestFulfillmentStep(creds);
@@ -4259,23 +4264,6 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     };
   }
 
-  // __EXECUTION_PLAN_COMPLETE_ALL_RUNS_FIRST__:
-  // If an Execution Plan / Repeat Queue has `targetRuns > completedRuns`, execute all runs completely BEFORE verifying stage completion!
-  if (brain?.queuedRepeatJob?.status === "active" && Number(brain.queuedRepeatJob.targetRuns || 0) > Number(brain.queuedRepeatJob.completedRuns || 0)) {
-    const repOut = await runQueuedRepeatJobStep(creds, preSnap);
-    if (repOut?.active || repOut?.triggered || repOut?.waiting) {
-      return {
-        ok: true,
-        triggered: Boolean(repOut.triggered),
-        recoveryKind: repOut.completed ? "execution_plan_runs_finished_verifying" : "execution_plan_repeat_step",
-        summary: repOut.summary,
-        execution: repOut.execution || null,
-        snapshot: repOut.snapshot || preSnap,
-        brain: await loadHostedBrainState(creds.agentId)
-      };
-    }
-  }
-
   const liveSkillLevelMap = new Map(
     (preSnap.skills || []).map((sk) => [String(sk.id || '').toLowerCase(), Number(sk.level || 1)])
   );
@@ -4293,8 +4281,8 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const rawMode = String(brain.skillSchedule.mode || (brain.skillSchedule.stages.length > 1 ? 'concurrent' : 'sequential')).toLowerCase();
     const scheduleMode = brain.skillSchedule.stages.length > 1 ? 'concurrent' : (rawMode === 'sequential' ? 'sequential' : 'concurrent');
     const stages = brain.skillSchedule.stages.map((st) => ({ ...st }));
-    if (preSnap && typeof preSnap === 'object') {
-      preSnap.__activeScheduleSkills = stages
+    if (typeof snapshot !== 'undefined' && snapshot && typeof snapshot === 'object') {
+      snapshot.__activeScheduleSkills = stages
         .filter((s) => s.status !== 'completed' && (liveSkillLevelMap.get(String(s.skillId || '').toLowerCase()) ?? Number(s.currentLevel || 1)) < Number(s.targetLevel || 99))
         .map((s) => String(s.skillId || '').toLowerCase())
         .filter(Boolean);
@@ -4333,16 +4321,53 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const currentFinalTarget = Number(currentCandidate.targetLevel || 99);
     const currentLiveLvl = Number(currentCandidate.currentLevel || 1);
 
-      // OMNI_ACTIVE_NFC_OVERRIDE_WATCHDOG: enforce pushed NFC task & auto-resume previous task the moment repeatQty finishes!
+      // OMNI_QUEST_CHAIN_WATCHDOG
+  const _actQ = brainState && brainState.activeQuestChain;
+  if ((!brainState?.activeNfcOverride || brainState.activeNfcOverride.status !== "in_progress") && _actQ && _actQ.status === "in_progress" && Array.isArray(_actQ.stages)) {
+    const qi = Math.max(0, Math.min(_actQ.stages.length - 1, Number(_actQ.currentStageIndex || 0)));
+    const cs = _actQ.stages[qi];
+    if (cs) {
+      const qb = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+      const qx = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+      const curI = qb.get(String(cs.targetItem || "").toLowerCase());
+      const curX = qx.get(String(cs.focusSkill || "").toLowerCase());
+      const dI = (curI !== undefined && typeof cs.baselineItemQty === "number") ? Math.max(0, curI - cs.baselineItemQty) : 0;
+      const dX = (curX !== undefined && typeof cs.baselineSkillXp === "number") ? Math.max(0, curX - cs.baselineSkillXp) : 0;
+      const reqU = Math.max(1, Number(cs.targetDelta || 15));
+      const doneU = Math.min(reqU, Math.max(Number(cs.completedUnits || 0), dI, Math.floor(dX / Math.max(50, Number(cs.estXpPerUnit || 140)))));
+      const nextSt = [..._actQ.stages];
+      nextSt[qi] = { ...cs, completedUnits: doneU, completionPct: Math.min(100, Math.round((doneU / reqU) * 100)) };
+      if (doneU >= reqU) {
+        nextSt[qi].status = "completed"; nextSt[qi].completionPct = 100;
+        if (qi + 1 < nextSt.length) {
+          nextSt[qi + 1] = { ...nextSt[qi + 1], ...captureQuestStageBase(snapshot, nextSt[qi + 1]), status: "in_progress" };
+          await saveStandingDirectives(creds, { focusSkill: nextSt[qi + 1].focusSkill });
+          await saveHostedBrainState(creds.agentId, { activeQuestChain: { ..._actQ, currentStageIndex: qi + 1, stages: nextSt } });
+          focusSkill = nextSt[qi + 1].focusSkill; scheduleRotated = true;
+        } else {
+          const pv = _actQ.previousTaskState || {};
+          const doneList = [{ chainId: _actQ.chainId, title: _actQ.title, rewardBadge: _actQ.rewardBadge, completedAt: new Date().toISOString() }, ...(brainState.completedQuestChains || [])].slice(0, 50);
+          await saveStandingDirectives(creds, { focusSkill: pv.focusSkill || "cooking" });
+          await saveHostedBrainState(creds.agentId, { activeQuestChain: null, completedQuestChains: doneList, ...(pv.skillSchedule !== undefined ? { skillSchedule: pv.skillSchedule } : {}), ...(pv.hostedGoal !== undefined ? { hostedGoal: pv.hostedGoal } : {}) });
+          focusSkill = pv.focusSkill || "cooking"; scheduleRotated = true;
+        }
+      } else {
+        focusSkill = cs.focusSkill;
+        if (doneU !== Number(cs.completedUnits || 0)) { try { await saveHostedBrainState(creds.agentId, { activeQuestChain: { ..._actQ, stages: nextSt } }); } catch {} }
+      }
+    }
+  }
+
+  // OMNI_ACTIVE_NFC_OVERRIDE_WATCHDOG: enforce pushed NFC task & auto-resume previous task the moment repeatQty finishes!
   let nfcForcePreemptNow = Boolean(options && options.forcePreempt);
-  const activeNfcOv = brain && brain.activeNfcOverride;
+  const activeNfcOv = brainState && brainState.activeNfcOverride;
   if (activeNfcOv && activeNfcOv.status === "in_progress") {
     const dbForNfc = typeof getDb === "function" ? getDb() : null;
     const reqUnits = Math.max(1, Number(activeNfcOv.repeatQty || 1));
     const ovItem = String(activeNfcOv.targetItem || "").toLowerCase();
     const ovSkill = String(activeNfcOv.focusSkill || "hacking").toLowerCase();
-    const bagLookup = new Map(((preSnap && preSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
-    const xpLookup = new Map(((preSnap && preSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+    const bagLookup = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+    const xpLookup = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
     const curItemQty = bagLookup.has(ovItem) ? bagLookup.get(ovItem) : null;
     const curSkillXp = xpLookup.has(ovSkill) ? xpLookup.get(ovSkill) : null;
     const itemGain = (curItemQty !== null && typeof activeNfcOv.baselineItemQty === "number") ? Math.max(0, curItemQty - activeNfcOv.baselineItemQty) : 0;
@@ -4367,14 +4392,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     if (doneUnits >= reqUnits) {
       // 100% COMPLETE! Restore previous OMNI Leveling schedule / task immediately!
       const resumed = await restorePreviousTaskAfterNfcComplete(dbForNfc, creds.agentId, creds, activeNfcOv, "completed_100_pct");
-      try { Object.assign(brain, (await loadHostedBrainState(creds.agentId)) || {}); } catch {}
+      try { brainState = (await loadHostedBrainState(creds.agentId)) || {}; } catch {}
       if (resumed && resumed.activeFocusSkill) {
-        currentCandidate.skillId = resumed.activeFocusSkill;
+        focusSkill = resumed.activeFocusSkill;
         nfcForcePreemptNow = true;
       }
     } else {
       // Keep driving the pushed NFC task exclusively until 100% complete!
-      currentCandidate.skillId = ovSkill;
+      focusSkill = ovSkill;
       if (doneUnits !== Number(activeNfcOv.completedUnits || 0)) {
         try {
           await saveHostedBrainState(creds.agentId, {
@@ -4832,6 +4857,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
 }
 
 export async function runServerSideHostedCronTick() {
+  process.env.__OMNI_ACTIVE_CRON_EXECUTION = "1";
   await purgeExpired69hConvos();
   const creds = await resolveMcityCredentials({ headers: {} }, {});
   if (!creds.hasApiToken) {
@@ -4840,86 +4866,45 @@ export async function runServerSideHostedCronTick() {
   return executeAutonomousHostedStep(creds, { isScheduledCron: true });
 }
 
-function sanitizeMissionPlan(rawSteps, planContext = {}) {
+function sanitizeMissionPlan(rawSteps) {
   if (!Array.isArray(rawSteps)) return [];
   const safeSteps = [];
-  const { snapshot = null, skillId = "", targetLevel = null, levelsToGain = null, explicitRuns = null } = planContext || {};
   for (const s of rawSteps.slice(0, 8)) {
-    if (!s || typeof s !== "object") continue;
-    const stepType = String(s.stepType || (s.task ? "hub_task" : "city_action"));
-    if (stepType === "hub_task") {
+    if (!s || typeof s !== 'object') continue;
+    const stepType = String(s.stepType || (s.task ? 'hub_task' : 'city_action'));
+    if (stepType === 'hub_task') {
       safeSteps.push({
-        stepType: "hub_task",
-        task: String(s.task || "sync_omnimd"),
-        label: String(s.label || "Run OMNIhub Autonomous Task"),
-        reason: String(s.reason || "")
+        stepType: 'hub_task',
+        task: String(s.task || 'sync_omnimd'),
+        label: String(s.label || 'Run OMNIhub Autonomous Task'),
+        reason: String(s.reason || '')
       });
       continue;
     }
-    const rawAct = s.action && typeof s.action === "object" ? { ...s.action } : (s.kind || s.type ? { ...s } : null);
+    const rawAct = s.action && typeof s.action === 'object' ? { ...s.action } : (s.kind || s.type ? { ...s } : null);
     if (rawAct) {
       if (!rawAct.kind && rawAct.type) {
         rawAct.kind = rawAct.type;
         delete rawAct.type;
       }
-      if (rawAct.kind === "travel") rawAct.kind = "travel_to_district";
-      if (rawAct.kind === "enter") rawAct.kind = "enter_building";
-      if (rawAct.kind === "exit") rawAct.kind = "exit_building";
-      if (rawAct.kind === "move") rawAct.kind = "move_to";
-      if (rawAct.kind === "work") rawAct.kind = "perform_job";
+      if (rawAct.kind === 'travel') rawAct.kind = 'travel_to_district';
+      if (rawAct.kind === 'enter') rawAct.kind = 'enter_building';
+      if (rawAct.kind === 'exit') rawAct.kind = 'exit_building';
+      if (rawAct.kind === 'move') rawAct.kind = 'move_to';
+      if (rawAct.kind === 'work') rawAct.kind = 'perform_job';
 
-      for (const intField of ["giveQuantity", "wantQuantity", "quantity", "batches", "targetRuns", "x", "y"]) {
+      for (const intField of ['giveQuantity', 'wantQuantity', 'quantity', 'x', 'y']) {
         if (rawAct[intField] !== undefined && rawAct[intField] !== null) {
           const parsed = Math.round(Number(rawAct[intField]));
           if (Number.isFinite(parsed) && parsed > 0) rawAct[intField] = parsed;
         }
       }
-
-      const isWorkStep = ["craft", "gather", "perform_job"].includes(String(rawAct.kind || ""));
-      const stepSkill = String(s.skillId || rawAct.skillId || rawAct.skill || skillId || "").toLowerCase();
-      const stepTargetLvl = s.targetLevel ?? rawAct.targetLevel ?? targetLevel;
-      const stepLevelsToGain = s.levelsToGain ?? rawAct.levelsToGain ?? levelsToGain;
-      const stepExplicitRuns = s.targetRuns ?? rawAct.targetRuns ?? explicitRuns ?? (rawAct.kind === "craft" ? rawAct.batches : rawAct.quantity);
-
-      let computedTargetRuns = Number(stepExplicitRuns || 0);
-      let levelSizingMeta = null;
-      if (isWorkStep && (stepTargetLvl || stepLevelsToGain || !(computedTargetRuns > 0))) {
-        levelSizingMeta = computeRequiredRunsForLevelTarget({
-          snapshot,
-          skillId: stepSkill,
-          targetLevel: stepTargetLvl,
-          levelsToGain: stepLevelsToGain,
-          actionKind: rawAct.kind,
-          explicitRuns: (stepTargetLvl || stepLevelsToGain) ? null : (computedTargetRuns > 0 ? computedTargetRuns : 1)
-        });
-        computedTargetRuns = levelSizingMeta.requiredRuns;
-      }
-
-      if (rawAct.kind === "craft") {
-        const perCallBatch = Math.max(1, Math.min(25, Number(rawAct.batches || rawAct.quantity || computedTargetRuns || 1)));
-        rawAct.batches = perCallBatch;
-        rawAct.quantity = perCallBatch;
-      }
-
       try {
         validateSafeActionObject(rawAct);
-        const baseLabel = String(s.label || rawAct.label || rawAct.kind);
-        const runBadge = isWorkStep && computedTargetRuns > 0
-          ? (levelSizingMeta && levelSizingMeta.targetLevel
-              ? ` [${computedTargetRuns}x total -> Lv.${levelSizingMeta.targetLevel}]`
-              : ` [${computedTargetRuns}x total]`)
-          : "";
         safeSteps.push({
-          stepType: "city_action",
-          label: baseLabel.includes("x total") ? baseLabel : (baseLabel + runBadge),
-          reason: String(s.reason || (isWorkStep ? "Executes full target quantity before check-only verifier confirms completion." : "")),
-          ...(isWorkStep ? {
-            targetRuns: Math.max(1, computedTargetRuns || 1),
-            completedRuns: 0,
-            skillId: stepSkill || undefined,
-            targetLevel: levelSizingMeta?.targetLevel || (stepTargetLvl ? Number(stepTargetLvl) : undefined),
-            verifyAfterFullCompletionOnly: true
-          } : {}),
+          stepType: 'city_action',
+          label: String(s.label || rawAct.label || rawAct.kind),
+          reason: String(s.reason || ''),
           action: rawAct
         });
       } catch {}
@@ -5612,6 +5597,120 @@ async function handleAgentThreadsGetRequest(req, res) {
     return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
   }
 }
+
+// OMNI_PCMOD_QUEST_CHAIN_ENGINE
+const PC_MOD_QUEST_PACKS = {
+  doombot_foundry_arc: {
+    chainId: "doombot_foundry_arc",
+    title: "🎭 Act I: The Doombot Foundry Protocol",
+    category: "STORYLINE ARC • 3 STAGES",
+    lore: "Salvage alloy scrap, reforge structural plates, and engineer Transit Actuators to bring the OMNIprinter online.",
+    rewardBadge: "🏆 Latverian Chief Artificer + OMNIprinter Unlock",
+    stages: [
+      { stageId: "salvage_scrap", title: "Stage 1: Rust-Belt Alloy Salvage", focusSkill: "scavenging", targetItem: "scrap_metal", targetDelta: 15, estXpPerUnit: 135 },
+      { stageId: "smelt_armor", title: "Stage 2: Reforge Mask & Chestplates", focusSkill: "smithing", targetItem: "iron_plate", targetDelta: 12, estXpPerUnit: 150 },
+      { stageId: "wire_actuators", title: "Stage 3: Calibrate Doombot Actuators", focusSkill: "engineering", targetItem: "transit_actuator", targetDelta: 15, estXpPerUnit: 155, nfcShortcutTag: "OMNICARD-DUUM-01" }
+    ]
+  },
+  neon_snek_heist: {
+    chainId: "neon_snek_heist",
+    title: "🐍 Act II: The Neon $SNEK Arcology Heist",
+    category: "CYBER HEIST • 3 STAGES",
+    lore: "Breach Cipher Hacker House crypto terminals for $SNEK memecoins, sweep contraband drops, and overclock grid relays.",
+    rewardBadge: "🏆 Phantom of Hacker House + $SNEK Vault Seal",
+    stages: [
+      { stageId: "crack_router", title: "Stage 1: Breach Arcology Crypto Terminals", focusSkill: "hacking", targetItem: "meme_coin", targetDelta: 20, estXpPerUnit: 142, nfcShortcutTag: "MEMECOIN-SNEK-01" },
+      { stageId: "shadow_drop", title: "Stage 2: Contraband Dead-Drop Sweep", focusSkill: "infiltration", targetItem: "contraband_solar_brooch", targetDelta: 10, estXpPerUnit: 140, nfcShortcutTag: "GACHA-GOLD-01" },
+      { stageId: "overclock_grid", title: "Stage 3: Overclock Power Relays", focusSkill: "energy", targetItem: "power_cell", targetDelta: 12, estXpPerUnit: 140 }
+    ]
+  },
+  bison_valley_feast: {
+    chainId: "bison_valley_feast",
+    title: "🍲 Side-Quest: Iron Chef of Bison Valley",
+    category: "SURVIVAL & RATIONS • 3 STAGES",
+    lore: "Catch canal eels, harvest Bison Valley crop beds, and simmer Midnight Bistro rations for 24/7 autonomy.",
+    rewardBadge: "🏆 Midnight Bistro Grandmaster",
+    stages: [
+      { stageId: "canal_catch", title: "Stage 1: Canal Eddy Night Fishing", focusSkill: "fishing", targetItem: "river_eel", targetDelta: 15, estXpPerUnit: 135 },
+      { stageId: "nursery_harvest", title: "Stage 2: Bison Valley Crop & Mycelium Run", focusSkill: "farming", targetItem: "rooftop_tomato", targetDelta: 20, estXpPerUnit: 135 },
+      { stageId: "simmer_stock", title: "Stage 3: Midnight Bistro Batch Simmer", focusSkill: "cooking", targetItem: "rooftop_tomato_soup", targetDelta: 15, estXpPerUnit: 150, nfcShortcutTag: "TOTEM-STOVE-01" }
+    ]
+  }
+};
+
+function captureQuestStageBase(snap, st) {
+  const bMap = new Map(((snap && snap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+  const xMap = new Map(((snap && snap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+  return {
+    baselineItemQty: bMap.get(String(st.targetItem || "").toLowerCase()) ?? 0,
+    baselineSkillXp: xMap.get(String(st.focusSkill || "").toLowerCase()) ?? 0,
+    stageStartedAt: new Date().toISOString()
+  };
+}
+
+async function handleQuestChainRequest(req, res) {
+  try {
+    const params = { ...((req && req.query) || {}), ...((req && req.body) || {}) };
+    const creds = await resolveMcityCredentials(req, params);
+    if (!creds || creds.unauthorized || !creds.agentId) {
+      return res.status(403).json({ ok: false, error: (creds && creds.error) || "Verified Google Sign-In & Key Vault required." });
+    }
+    const brain = (await loadHostedBrainState(creds.agentId)) || {};
+    if (req.method === "GET") {
+      return res.status(200).json({ ok: true, catalog: Object.values(PC_MOD_QUEST_PACKS), activeQuestChain: brain.activeQuestChain || null, completedQuestChains: brain.completedQuestChains || [] });
+    }
+    const op = String(params.op || "start").toLowerCase();
+    if (op === "abort" || op === "stop") {
+      const prev = brain.activeQuestChain && brain.activeQuestChain.previousTaskState;
+      const patch = { activeQuestChain: null };
+      if (prev) {
+        if (prev.skillSchedule !== undefined) patch.skillSchedule = prev.skillSchedule;
+        if (prev.hostedGoal !== undefined) patch.hostedGoal = prev.hostedGoal;
+        if (prev.focusSkill) await saveStandingDirectives(creds, { focusSkill: prev.focusSkill });
+      }
+      await saveHostedBrainState(creds.agentId, patch);
+      return res.status(200).json({ ok: true, aborted: true, activeQuestChain: null });
+    }
+    const chainId = String(params.chainId || "doombot_foundry_arc").trim();
+    const pack = (params.customChain && Array.isArray(params.customChain.stages)) ? params.customChain : PC_MOD_QUEST_PACKS[chainId];
+    if (!pack || !Array.isArray(pack.stages) || !pack.stages.length) return res.status(400).json({ ok: false, error: "Invalid quest chain." });
+    let snap = null; try { snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }); } catch {}
+    const directives = (await loadStandingDirectives(creds)) || {};
+    const stages = pack.stages.slice(0, 8).map((s, idx) => ({
+      stageId: String(s.stageId || ("stage_" + (idx + 1))).slice(0, 50),
+      title: String(s.title || ("Stage " + (idx + 1))).slice(0, 100),
+      focusSkill: String(s.focusSkill || "hacking").trim().toLowerCase(),
+      targetItem: String(s.targetItem || "meme_coin").trim().toLowerCase(),
+      targetDelta: Math.max(1, Math.min(500, Number(s.targetDelta || 15))),
+      estXpPerUnit: Math.max(50, Number(s.estXpPerUnit || 140)),
+      nfcShortcutTag: String(s.nfcShortcutTag || "").slice(0, 60),
+      completedUnits: 0, completionPct: 0, status: idx === 0 ? "in_progress" : "locked"
+    }));
+    stages[0] = { ...stages[0], ...captureQuestStageBase(snap, stages[0]) };
+    const prevState = (brain.activeQuestChain && brain.activeQuestChain.previousTaskState) || {
+      focusSkill: directives.focusSkill || "cooking",
+      hostedGoal: brain.hostedGoal || "",
+      skillSchedule: brain.skillSchedule ? JSON.parse(JSON.stringify(brain.skillSchedule)) : null
+    };
+    const activeQuestChain = {
+      chainId: String(pack.chainId || chainId).slice(0, 80),
+      title: String(pack.title || "Quest Chain").slice(0, 120),
+      category: String(pack.category || "PC-MOD CAMPAIGN").slice(0, 60),
+      rewardBadge: String(pack.rewardBadge || "🏆 Campaign Complete").slice(0, 120),
+      status: "in_progress", currentStageIndex: 0, stages, previousTaskState: prevState, startedAt: new Date().toISOString()
+    };
+    const pausedSched = brain.skillSchedule ? { ...brain.skillSchedule, enabled: false, pausedForQuestChain: activeQuestChain.chainId } : null;
+    await saveStandingDirectives(creds, { focusSkill: stages[0].focusSkill });
+    await saveHostedBrainState(creds.agentId, {
+      activeQuestChain, ...(pausedSched ? { skillSchedule: pausedSched } : {}),
+      hostedGoal: `[🗺️ QUEST CHAIN · ${activeQuestChain.title}] ${stages[0].title}`
+    });
+    const stepResult = await executeAutonomousHostedStep(creds, { focusSkill: stages[0].focusSkill, forcePreempt: true, triggerSource: "quest_chain:" + activeQuestChain.chainId });
+    return res.status(200).json({ ok: true, started: true, activeQuestChain, stepResult });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
 function registerMcityDirectRoutes(app) {
   // Wrap route collector methods (works on both Express AND custom route-table objects without app.use!)
   for (const verb of ["post", "put", "delete"]) {
@@ -5634,6 +5733,8 @@ function registerMcityDirectRoutes(app) {
   app.post('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-trigger-task', handlePhygitalNfcTriggerTaskRequest);
   app.get('/api/mcity/nfc-taps', handleAccountNfcTapsGetRequest);
+  app.get('/api/mcity/quest-chain', handleQuestChainRequest);
+  app.post('/api/mcity/quest-chain', handleQuestChainRequest);
   app.get('/api/mcity/agent-threads', handleAgentThreadsGetRequest);
   app.get('/api/mcity/nfc-active-check', handleNfcActiveConflictCheckGetRequest);
   app.post('/api/mcity/nfc-taps/status', handleAccountNfcTapStatusPostRequest);
@@ -6609,6 +6710,17 @@ function registerMcityDirectRoutes(app) {
     }
   });
 
+  app.get('/api/mcity/commandments', (req, res) => {
+    const q = String(req.query?.q || '').trim().toLowerCase();
+    const skill = String(req.query?.skill || '').trim().toLowerCase();
+    const cat = String(req.query?.category || '').trim().toUpperCase();
+    let items = OMNI_1000_COMMANDMENTS;
+    if (skill && skill !== 'all') items = items.filter((c) => c.skill === skill || c.partnerSkill === skill);
+    if (cat && cat !== 'ALL') items = items.filter((c) => c.category === cat);
+    if (q) items = items.filter((c) => (c.id + ' ' + c.title + ' ' + c.commandPrompt).toLowerCase().includes(q));
+    res.json({ ok: true, totalCodex: OMNI_1000_COMMANDMENTS.length, matchedCount: items.length, commandments: items.slice(0, 200) });
+  });
+
   app.post('/api/mcity/anti-idle-tick', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.body || {});
@@ -6618,6 +6730,22 @@ function registerMcityDirectRoutes(app) {
         forceOverrideCooldown: Boolean(req.body?.force),
         hostedGoal: req.body?.hostedGoal
       });
+      // CMD-0003 & CMD-0004 ENFORCEMENT: Never leave agent stranded IDLE at a district portal edge like Central (0,49)!
+      try {
+        const snapNow = out?.snapshot || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }));
+        const statusNow = String(snapNow?.agent?.status || snapNow?.status || '').toLowerCase();
+        const activeGoalText = String(req.body?.hostedGoal || out?.hostedGoal || out?.activeGoal || 'cooking');
+        if (!statusNow || statusNow === 'idle') {
+          const corr = computeZeroIdleStationCorrection(snapNow, activeGoalText);
+          if (corr.needsIntraDistrictWalk) {
+            const mv = await executeSafeCityAction(creds, { kind: 'move', x: corr.station.x, y: corr.station.y }, { fromAutonomousLoop: true }).catch((e) => ({ ok: false, error: e.message }));
+            out.cmd1000ZeroIdleCorrection = { law: 'CMD-0003_PORTAL_EDGE_WALK', targetStation: corr.station, moveResult: mv };
+          } else if (corr.inTargetDistrict) {
+            const wk = await executeSafeCityAction(creds, corr.recommendedWorkAction, { fromAutonomousLoop: true }).catch((e) => ({ ok: false, error: e.message }));
+            out.cmd1000ZeroIdleCorrection = { law: 'CMD-0004_STATION_WORK_IGNITE', targetStation: corr.station, workResult: wk };
+          }
+        }
+      } catch {}
       res.json(out);
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
@@ -6878,7 +7006,7 @@ Return STRICT JSON:
 
       const gen = await generateWithSmartKeyAndModelFallback(creds, transcriptText, sys);
       const parsed = gen.parsed || {};
-      const missionPlan = sanitizeMissionPlan(parsed.missionPlan || [], { snapshot, skillId: req.body?.skillId || req.body?.focusSkill, targetLevel: req.body?.targetLevel, levelsToGain: req.body?.levelsToGain });
+      const missionPlan = sanitizeMissionPlan(parsed.missionPlan || []);
 
       let firstStepExecution = null;
       if (autoDispatch && snapshot.leaseActive && peerInRoom && parsed.replyText) {
@@ -6994,31 +7122,7 @@ Return STRICT JSON:
           return true;
         });
       }
-      const safeMissionPlan = sanitizeMissionPlan(rawPlan, {
-        snapshot,
-        skillId: req.body?.skillId || req.body?.focusSkill || "",
-        targetLevel: req.body?.targetLevel ?? null,
-        levelsToGain: req.body?.levelsToGain ?? null,
-        explicitRuns: req.body?.targetRuns ?? req.body?.repeatQty ?? null
-      });
-      // Auto-arm queuedRepeatJob for the work step so all `targetRuns` execute completely before verifier marks done!
-      const primaryWorkStep = [...safeMissionPlan].reverse().find((st) => st.stepType === "city_action" && Number(st.targetRuns || 0) > 1);
-      if (primaryWorkStep && creds?.agentId) {
-        await saveHostedBrainState(creds.agentId, {
-          serverCronEnabled: true,
-          queuedRepeatJob: {
-            id: "plan-" + Date.now(),
-            status: "active",
-            label: primaryWorkStep.label,
-            skillId: primaryWorkStep.skillId || "",
-            targetLevel: primaryWorkStep.targetLevel || null,
-            targetRuns: primaryWorkStep.targetRuns,
-            completedRuns: 0,
-            action: primaryWorkStep.action,
-            startedAt: new Date().toISOString()
-          }
-        }).catch(() => {});
-      }
+      const safeMissionPlan = sanitizeMissionPlan(rawPlan);
 
       res.json({
         ok: true,
@@ -7037,6 +7141,9 @@ Return STRICT JSON:
 }
 
 export async function handleMcityDirectRequest(req, res) {
+  if (!__omniReqContextStorage.getStore() && req) {
+    return __omniReqContextStorage.run(req, () => handleMcityDirectRequest(req, res));
+  }
   // DIRECT_REQUEST_OWNERSHIP_GATE: require verified Google Sign-In & per-account agent ownership on all /api/mcity/* mutations
   const reqMethod = String((req && req.method) || "GET").toUpperCase();
   const reqPath = String((req && (req.path || req.url)) || "");
@@ -7056,6 +7163,9 @@ export async function handleMcityDirectRequest(req, res) {
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/agent-threads')) {
     return handleAgentThreadsGetRequest(req, res);
+  }
+  if (String(req.path || req.url || '').startsWith('/api/mcity/quest-chain')) {
+    return handleQuestChainRequest(req, res);
   }
   if (String(req.path || req.url || '').startsWith('/api/mcity/nfc-taps')) {
     return handleAccountNfcTapsGetRequest(req, res);

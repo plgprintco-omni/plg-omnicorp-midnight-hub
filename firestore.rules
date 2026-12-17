@@ -1,25 +1,42 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() { return request.auth != null; }
-    function isSuperAdmin() {
-      return isSignedIn() &&
-        request.auth.token.email == 'plgprintco@gmail.com' &&
-        request.auth.token.email_verified == true;
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
     }
-    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isFounder() {
+      return isSignedIn() && (
+        request.auth.token.email == 'plgprintco@gmail.com' ||
+        request.auth.token.email == 'okronny@plgomni.com'
+      );
+    }
 
-    match /omniUserKeyVault/{uid} { allow read, write: if false; }
-    match /omniAdminAuditLog/{logId} { allow read: if isSuperAdmin(); allow write: if false; }
-    match /omniSaasTenants/{uid} { allow read: if isOwner(uid) || isSuperAdmin(); allow write: if isSuperAdmin(); }
-    match /omniSaasInvites/{code} { allow read, write: if isSuperAdmin(); }
-    match /omniThemeMods/{modId} { allow read: if true; allow write: if isSuperAdmin(); }
-    match /users/{uid}/{document=**} { allow read, write: if isOwner(uid) || isSuperAdmin(); }
-    match /omniTempestOrders/{docId} { allow read, write: if isSuperAdmin(); }
-    match /omniTempestLedgerEvents/{docId} { allow read: if isSuperAdmin(); allow write: if false; }
-    match /omniTempestVault/{docId} { allow read: if true; allow write: if false; }
-    match /omniAgentChatHistory/{docId} { allow read: if true; allow write: if isSuperAdmin(); }
-    match /omniGrowthSnapshots/{docId} { allow read: if true; allow write: if false; }
-    match /{document=**} { allow read, write: if isSuperAdmin(); }
+    match /nfc_tap_executions/{docId} {
+      allow read: if isSignedIn() && resource.data.ownerEmail == request.auth.token.email;
+      allow write: if false;
+    }
+    match /omni_nfc_account_profiles/{emailId} {
+      allow read: if isSignedIn() && request.auth.token.email == emailId;
+      allow write: if false;
+    }
+    match /omniAgentChatHistory/{docId} {
+      allow read: if isFounder();
+      allow write: if false;
+    }
+    match /omniEphemeralConvos69h/{docId} {
+      allow read: if isFounder();
+      allow write: if false;
+    }
+    match /omniTempestVault/{docId} {
+      allow read: if isFounder();
+      allow write: if false;
+    }
+    match /omniGrowthSnapshots/{docId} {
+      allow read: if isFounder();
+      allow write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
   }
 }

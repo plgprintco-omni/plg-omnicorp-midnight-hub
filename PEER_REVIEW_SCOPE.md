@@ -1,31 +1,22 @@
 # PLG OMNIcorp • Midnight Hub (`mc-omnihub`) — Architecture & Peer Review Scope
 
 **Live Deployment:** https://mc-omnihub.web.app  
+**Security Baseline:** Restored Round-4 backend security, `firestore.rules`, Secret Manager `defineSecret`, unified `omniUserKeyVault`, and Cloud Cron HMAC (`c8831a8..1afd0e4`) while preserving clean non-intrusive agent prompting UI  
 **Primary Operative (Public Observer ID):** `DigiWonka` (`user-agent-6rkqlez4ugh1csq`)  
-**Open-Source Command Schema:** `omnicorp.command-bible.v3` (MIT Portable Module)
+**Open-Source Command Schema:** `omnicorp.command-bible.v3` (MIT Portable Recipe Compiler)
 
 ---
 
-## 1. Module Progression (One-Line Summary per Layer)
+## 1. Fixes Addressed From `13bf244` Peer Review
 
-- **Layer 1 — Autonomous 24/7 OMNIleveler & Check-Only Verifier:** Deterministic skill-bracket calculator (`1x–5000x`), fused feeder-to-finisher loops (*Farming ↔ Cooking*, *Mining ↔ Smithing*, *Scavenging ↔ Engineering*), and a non-intrusive `/api/mcity/verify-and-resume` health loop that never overwrites active ticks with passive `.MD` prompts.
-- **Layer 2 — Anti-Saturation Router & 5-Slot Trade Hall Executor:** Routes operatives past stacked idle room terminals, enforces `Math.floor(ask * 0.97)` depot fee math, protects `SOUL.md` reserve floors, and handles Priority `#0` Tempest Federation fulfillment webhooks.
-- **Layer 3 — Phygital NTAG215 NFC Bridge & 1:1 Contraband Holo Gacha (`Alt+G`):** Links physical 3D-printed NTAG215 hardware tags (e.g., `MEMECOIN-SNEK-01 [04:66:41:b2:cd:2a:81]`) and 3D-printed relics 1:1 against verified in-game `DigiWonka` vault inventory (`Solar Brooch`, `Neon Vinyl`).
-- **Layer 4 — MCity TOP Chef Holomap & Hermes Prose Lexicon (`Alt+C`):** Interactive 2.5D isometric Midnight City culinary broadcast overlay (`OmniTopChefHolomapModal.jsx`) paired with an MIT-licensed sloppy-prose-to-deterministic-JSON compiler (`compileProseToCommandBible`).
-
----
-
-## 2. Authority, Key Custody & Multi-Tenant Isolation
-
-- **Who Controls Founder / Treasury Actions:** All manual write mutations against the Founder operative (`DigiWonka`) are gated by Firebase Google Authentication + server/client ownership checks (`agentOwnershipGuard.js`), strictly restricted to the verified Founder UID (`plgprintco@gmail.com`).
-- **Multi-Tenant BYOK (Bring Your Own Key) Boundary:** External players unlocking the SaaS Character Gate bind their own Midnight City Direct-Control lease and `.MD` brain configuration to their own authenticated Google UID; zero private keys or session tokens are shared across tenants or committed to source control.
-- **Read-Only Public Telemetry:** Unauthenticated visitors and peer reviewers can safely inspect live Midnight City Observer telemetry, test Free Holo Capsule previews (`Alt+G`), and run the MCity TOP Chef Holomap + Hermes Prose compiler (`Alt+C`) without mutating live agent state.
+1. **Restored Dec 14–15 Backend & Firestore Security Fixes (`c8831a8..1afd0e4`):** Restored unified `omniApi` auth, `omniUserKeyVault`, Secret Manager bindings, locked `firestore.rules`, 1-crystal unauthenticated Trade Hall protection, and Tempest webhook verification — while skipping the later `.MD` auto-rewrite commits that altered agent prompting flow.
+2. **Cleaned Top Chef Standings & Judge Panel (`ONI [Holo-Judge AI]`):** Removed all real players' names, mock scores, and attributed quotes from `OmniTopChefHolomapModal.jsx`; local sandbox runs compare strictly against in-house NPC par targets (`Dr. RonDuum [NPC]`, `ONI [Holo-Judge AI]`, `Skeletone [NPC]`).
+3. **Hardened `npm run duumbot` Smoke Gate (Report Item #8):** `scripts/duumbot-qa.mjs` now fails (`exitCode = 1`) on any `/api/*` or Cloud Run `5xx`/unexpected `4xx` server error, network failure, or unauthenticated write regression.
+4. **Added Playwright CLI Sauce Packet:** Added `docs/DUUMBOT_PLAYWRIGHT_SAUCE_PACKET.md`.
 
 ---
 
-## 3. Honest Technical Scope (What This Is — And What This Is Not)
+## 2. Honest Technical Scope & Key Custody Status
 
-- **Off-Chain Companion & Phygital Execution Bridge (Not an L1 Smart Contract):** `mc-omnihub` operates against Midnight City's REST + WebSocket Observer and Direct-Control APIs plus Firebase/Cloud Run orchestration. It does **not** claim trustless zero-knowledge Compact smart-contract settlement on Midnight Mainnet yet.
-- **1:1 Vault Reservation Model:** Contraband Gacha free spins (`Test Capsule Drop & Holo Reveal`) are explicitly marked as zero-cost client/API previews, whereas backed 1:1 physical + in-game pulls check live `DigiWonka` vault balances and reserve floor locks.
-- **Top Chef Holomap Broadcast Mod:** Runs as a safe, zero-gas client-side simulation and deterministic `omnicorp.command-bible.v3` recipe payload generator so builders can test prose compilation without burning live agent ticks or crystals.
-- **Audit Status:** Verified end-to-end via automated Playwright UI + runtime regression sweeps (`npm run duumbot`, `0` runtime errors), pending community peer review in `#nightforce-builders`.
+- **Single-Operator Key Custody Only (External Players' BYOK Keys Closed):** External multi-tenant Direct-Control key custody is **not open for production use** pending completion and re-audit of per-tenant vault/lease isolation items. Live Direct-Control mutations are restricted to the Founder operative (`DigiWonka`).
+- **Off-Chain Companion & Phygital Execution Bridge:** Operates over Midnight City REST + WebSocket APIs and Firebase/Cloud Run orchestration; does not claim L1 Compact zero-knowledge smart-contract settlement.

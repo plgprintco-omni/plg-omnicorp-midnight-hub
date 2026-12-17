@@ -335,7 +335,7 @@ export async function handleOmniTenantRoutes(req, res) {
       (provider === 'google.com' || provider === '');
 
     const db = getFirestore();
-    const tenantRef = db.collection('omnihub_tenants').doc(uid);
+    const tenantRef = db.collection('omniUserKeyVault').doc(uid);
     const mcityBase = process.env.MCITY_API_BASE || 'https://midnight.city';
 
     // -------------------------------------------------------------------------
@@ -764,7 +764,7 @@ export async function handleOmniTenantRoutes(req, res) {
           const lSnap = await tx.get(ledgerRef);
           if (!lSnap.exists) throw new Error('txId not found');
           const lData = lSnap.data();
-          const tRef = db.collection('omnihub_tenants').doc(lData.uid);
+          const tRef = db.collection('omniUserKeyVault').doc(lData.uid);
           if (decision === 'MARK_SETTLED') {
             tx.update(ledgerRef, { status: 'SETTLED', reviewedBy: email, settledAt: FieldValue.serverTimestamp() });
             tx.set(tRef, { duesStatus: 'SETTLED', duesPaid: true, accessUnlocked: true, settledDuesTxId: txId, pendingDuesTxId: null }, { merge: true });
@@ -806,7 +806,7 @@ export async function handleOmniAgentOffersRoute(req, res) {
       const email = String(decoded.email || '').toLowerCase();
       const isOmniAdmin = email === 'plgprintco@gmail.com' && decoded.email_verified === true;
 
-      const snap = await getFirestore().collection('omnihub_tenants').doc(uid).get();
+      const snap = await getFirestore().collection('omniUserKeyVault').doc(uid).get();
       const data = snap.exists ? snap.data() : {};
 
       if (data.vaultEnvelope) {
@@ -814,7 +814,7 @@ export async function handleOmniAgentOffersRoute(req, res) {
         if (mcityApiKey) authMode = 'tenant_vault_v33';
       }
       if (!mcityApiKey && isOmniAdmin) {
-        mcityApiKey = process.env.MCITY_API_KEY || process.env.MIDNIGHT_CITY_API_KEY || '';
+        mcityApiKey = (process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY || process.env.MIDNIGHT_CITY_API_KEY) || process.env.MIDNIGHT_CITY_API_KEY || '';
         if (mcityApiKey) authMode = 'omni_admin_env';
       }
     }

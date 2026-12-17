@@ -1,4 +1,4 @@
-import { verifyAndResumeExecutionPlan } from './omniExecutionPlanVerifier.js';
+export { normalizeConjuredExecutionPlan, shouldKeepDrivingExecutionPlan, CANONICAL_SKILL_STATIONS } from './omniUnifiedExecutionDriver.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
   fetchLiveAgentSnapshot,
@@ -9,13 +9,16 @@ import {
 } from './mcityDirectBridge.js';
 
 export async function resolveSafeFounderOrTenantCreds(req, body = {}) {
+  const vEmail = String((req && req.__omniVerifiedToken && req.__omniVerifiedToken.email) || "").trim().toLowerCase();
+  const isAllowedFounder = Boolean((req && req.__omniInternalCron === true) || vEmail === "plgprintco@gmail.com" || vEmail === "okronny@plgomni.com");
+  if (!isAllowedFounder) return { apiBase: "https://midnight.city", baseUrl: "https://www.midnight.city", observerUrl: "https://midnight.city/observer", origin: "https://www.midnight.city", apiOrigin: "https://www.midnight.city", apiToken: "", agentId: "", geminiApiKey: "", unauthorized: true };
   try {
     const c = await resolveMcityCredentials(req, body);
     if (c && c.hasApiToken && c.apiToken && c.agentId) return c;
   } catch (err) {
     if (body && body.strictTenantOnly) throw err;
   }
-  const apiToken = process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY || process.env.MIDNIGHT_CITY_API_KEY || "";
+  const apiToken = process.env.MCITY_API_TOKEN || (process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY || process.env.MIDNIGHT_CITY_API_KEY) || process.env.MIDNIGHT_CITY_API_KEY || "";
   const agentId = process.env.MCITY_AGENT_ID || "user-agent-6rkqlez4ugh1csq";
   const observerUrl = (process.env.MCITY_OBSERVER_URL || "https://midnight.city/observer").replace(/\/+$/, "");
   if (!apiToken) throw new Error("Missing MCITY_API_TOKEN / MCITY_API_KEY in Cloud Functions env");
@@ -27,9 +30,9 @@ export async function resolveSafeFounderOrTenantCreds(req, body = {}) {
     hasApiToken: true,
     keyMask: "••••" + String(apiToken).slice(-4),
     agentId,
-    geminiKey: process.env.GEMINI_API_KEY || "",
-    candidateGeminiKeys: process.env.GEMINI_API_KEY ? [process.env.GEMINI_API_KEY] : [],
-    hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    geminiKey: (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) || "",
+    candidateGeminiKeys: (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) ? [(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)] : [],
+    hasGeminiKey: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)),
     geminiModel: process.env.GEMINI_MODEL || "gemini-4-carbon"
   };
 }
@@ -38,7 +41,7 @@ export async function syncBrainFocusAndHub(agentId, patch = {}) {
   if (!agentId) return null;
   try {
     const db = getFirestore();
-    const ref = db.collection("omniAgentHostedBrain").doc(String(agentId));
+    const ref = db.collection("omniHostedAgentBrains").doc(String(agentId));
     if (Object.keys(patch).length > 0) await ref.set(patch, { merge: true });
     const doc = await ref.get();
     return doc.exists ? doc.data() : null;

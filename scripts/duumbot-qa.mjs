@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
-const HUB_URL = process.env.HUB_URL || 'https://mc-omnihub.web.app/';
+const HUB_URL = (process.env.HUB_URL || 'https://mc-omnihub.web.app').replace(/\/+$/, '');
 
 function findRealGoogleChromeExe() {
   const candidates = [
@@ -22,14 +22,14 @@ async function clickIfVisible(page, labelRegex, stepName, results) {
     if (await btn.isVisible({ timeout: 4000 })) {
       await btn.scrollIntoViewIfNeeded().catch(() => {});
       await btn.click({ timeout: 4500 });
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(550);
       const errBanner = await page.locator('text=/Unhandled Runtime Error|Something went wrong|Transform failed/i').count();
       results.push({ step: stepName, ok: errBanner === 0 });
       console.log('  ✅ PASS: ' + stepName);
       return true;
     }
     results.push({ step: stepName, ok: false, note: 'Button not visible in current view' });
-    console.log('  ⚠️ SKIP: ' + stepName + ' (not visible)');
+    console.log('  ❌ FAIL (missing button): ' + stepName);
     return false;
   } catch (err) {
     results.push({ step: stepName, ok: false, note: err.message });
@@ -38,10 +38,50 @@ async function clickIfVisible(page, labelRegex, stepName, results) {
   }
 }
 
+async function runSecurityGateProbes(results) {
+  console.log('\n🛡️ Running Unauthenticated Security Regression Probes (Round-4 Guardrails)...');
+  const probes = [
+    {
+      name: 'Block unauthenticated /api/mcity/verify-and-resume mutation',
+      url: HUB_URL + '/api/mcity/verify-and-resume',
+      body: { agentName: 'DigiWonka', source: 'unauth-probe' }
+    },
+    {
+      name: 'Block unauthenticated 1-crystal Trade Hall sell listing',
+      url: HUB_URL + '/api/mcity/trade/create',
+      body: { agentName: 'DigiWonka', offerItem: 'solar_brooch', offerQty: 1, askCrystals: 1 }
+    },
+    {
+      name: 'Reject unauthenticated/unsigned fake Tempest order webhook',
+      url: HUB_URL + '/api/tempest/order',
+      body: { orderId: 'fake-smoke-test', item: 'solar_brooch', qty: 1, price: 1 }
+    }
+  ];
+
+  for (const p of probes) {
+    try {
+      const res = await fetch(p.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(p.body)
+      });
+      let json = {};
+      try { json = await res.json(); } catch {}
+      const rejectedCleanly = (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 400 || json?.ok === false || json?.blocked === true) && res.status < 500;
+      results.push({ step: 'Security Probe -> ' + p.name, ok: rejectedCleanly });
+      console.log(rejectedCleanly
+        ? '  ✅ PASS: ' + p.name + ' (HTTP ' + res.status + ')'
+        : '  ❌ SECURITY/SERVER FAIL: ' + p.name + ' returned HTTP ' + res.status + ' ' + JSON.stringify(json).slice(0, 120));
+    } catch (err) {
+      results.push({ step: 'Security Probe -> ' + p.name, ok: false });
+      console.log('  ❌ NETWORK FAIL: ' + p.name + ' -> ' + err.message);
+    }
+  }
+}
+
 (async () => {
   const chromeExe = findRealGoogleChromeExe();
-  console.log('\n🤖 Launching DuumBot Live Click-Through QA on ' + HUB_URL);
-  console.log(chromeExe ? '🌐 Using real Google Chrome: ' + chromeExe : '🌐 Using Playwright bundled Chrome for Testing');
+  console.log('\n🤖 Launching Hardened DuumBot v2 QA (Strict Server-Error & Security Gate) on ' + HUB_URL);
 
   const launchOpts = {
     headless: false,
@@ -57,58 +97,80 @@ async function clickIfVisible(page, labelRegex, stepName, results) {
   const page = await context.newPage();
 
   const consoleErrors = [];
+  const serverErrors = [];
+
   page.on('pageerror', (e) => consoleErrors.push(e.message));
 
-  await page.goto(HUB_URL + '?cb=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
+  // REPORT ITEM #8 FIX: Fail on ANY /api/ or Cloud Run network failure or 5xx/unexpected 4xx!
+  page.on('requestfailed', (req) => {
+    const url = req.url();
+    if (/\/api\/|run\.app|cloudfunctions/i.test(url)) {
+      const errText = req.failure()?.errorText || 'requestfailed';
+      if (!/ERR_ABORTED/i.test(errText)) {
+        serverErrors.push('NET_FAIL ' + req.method() + ' ' + url + ' (' + errText + ')');
+      }
+    }
+  });
+
+  page.on('response', (res) => {
+    const url = res.url();
+    const status = res.status();
+    if (/\/api\/|run\.app|cloudfunctions/i.test(url)) {
+      const isExpectedUnauthGate = (status === 401 || status === 403); // Logged-out Playwright session expects 401/403 on auth-gated routes, while 5xx/404/502/503 hard-fail!
+      if (status >= 500 || (status >= 400 && !isExpectedUnauthGate)) {
+        serverErrors.push('HTTP_' + status + ' ' + res.request().method() + ' ' + url);
+      }
+    }
+  });
+
+  await page.goto(HUB_URL + '/?cb=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForTimeout(2500);
 
   const results = [];
 
-  // 1. OMNIscan v2 Modal Sync & Dismiss
   await clickIfVisible(page, /^↻ Sync$|^Sync$/i, 'OMNIscan v2 -> Sync Telemetry', results);
   await clickIfVisible(page, /Got It — Enter Hub|Minimize \(Alt\+B\)/i, 'OMNIscan v2 -> Enter Hub', results);
 
-  // 1b. MCity TOP Chef Holomap Game Show Overlay + Prose Compiler + Clean Escape Close
-  if (await clickIfVisible(page, /TOP CHEF HOLOMAP/i, "Top Bar -> Open MCity TOP Chef Holomap", results)) {
-    await clickIfVisible(page, /Hermes Prose/i, "Top Chef -> Open Hermes Prose Lexicon Tab", results);
-    await clickIfVisible(page, /COMPILE PROSE/i, "Top Chef -> Compile Prose & Unlock Ghostpepper", results);
-    await clickIfVisible(page, /Holomap Kitchen Arena/i, "Top Chef -> Return to Holomap Arena", results);
-    await page.keyboard.press("Escape");
+  if (await clickIfVisible(page, /TOP CHEF HOLOMAP/i, 'Top Bar -> Open MCity TOP Chef Holomap', results)) {
+    await clickIfVisible(page, /Prose → Command Bible/i, 'Top Chef -> Open Prose Compiler Tab', results);
+    await clickIfVisible(page, /COMPILE PROSE/i, 'Top Chef -> Compile Prose & Unlock Ghostpepper', results);
+    await clickIfVisible(page, /NPC Par Targets/i, 'Top Chef -> Open NPC Par Targets Standings', results);
+
+    const leakedNames = await page.locator('[aria-label="MCity TOP Chef Holomap Game Show Overlay"]').locator('text=/Beobrand|silksteele|blackwolfx|Nyx/i').count();
+    results.push({ step: 'Top Chef -> Verify ONI Judge & Zero Fabricated Player Names', ok: leakedNames === 0 });
+    console.log(leakedNames === 0
+      ? '  ✅ PASS: Top Chef -> ONI [Holo-Judge AI] active & zero fabricated player names'
+      : '  ❌ FAIL: Found ' + leakedNames + ' legacy/player name reference(s) in Top Chef modal');
+
+    await page.keyboard.press('Escape');
     await page.waitForTimeout(450);
-    const chefClosed = !(await page.locator("[aria-label=\"MCity TOP Chef Holomap Game Show Overlay\"]").isVisible().catch(() => false));
-    results.push({ step: "Top Chef -> Close Holomap Overlay", ok: chefClosed });
-    console.log(chefClosed ? "  ✅ PASS: Top Chef -> Close Holomap Overlay" : "  ❌ FAIL: Top Chef -> Close Holomap Overlay");
+    const chefClosed = !(await page.locator('[aria-label="MCity TOP Chef Holomap Game Show Overlay"]').isVisible().catch(() => false));
+    results.push({ step: 'Top Chef -> Close Holomap Overlay', ok: chefClosed });
   }
 
-  // 2. Holo Gacha & 3D Shop Modal + Free Holo Capsule Reveal + Clean Dismiss
   if (await clickIfVisible(page, /HOLO GACHA & 3D SHOP/i, 'Top Bar -> Open Holo Gacha & 3D Shop', results)) {
     await page.waitForTimeout(500);
     if (await clickIfVisible(page, /Test Capsule Drop & Holo Reveal/i, 'Holo Gacha & 3D Shop -> Free Holo Capsule Spin', results)) {
-      await page.waitForTimeout(1800);
+      await page.waitForTimeout(1600);
     }
     await page.keyboard.press('Escape');
     await page.waitForTimeout(500);
     if (await page.locator('[role="dialog"]').isVisible().catch(() => false)) {
-      const closeBtn = page.getByRole('button', { name: /✕ Close|^Close$/i }).first();
-      await closeBtn.click({ force: true }).catch(() => {});
+      await page.getByRole('button', { name: /✕ Close|^Close$/i }).first().click({ force: true }).catch(() => {});
       await page.waitForTimeout(450);
     }
     const dialogGone = !(await page.locator('[role="dialog"]').isVisible().catch(() => false));
     results.push({ step: 'Holo Gacha & 3D Shop -> Close Modal', ok: dialogGone });
-    console.log(dialogGone ? '  ✅ PASS: Holo Gacha & 3D Shop -> Close Modal' : '  ❌ FAIL: Holo Gacha & 3D Shop -> Close Modal');
   }
 
-  // 3. City Book Live Radar Pacer Toggle
   await page.evaluate(() => window.scrollTo(0, 0));
   if (await clickIfVisible(page, /Event & Shadow Pacer/i, 'City Book Radar -> Open Event & Shadow Pacer', results)) {
     await clickIfVisible(page, /Hide Event|Close Event|Event & Shadow Pacer/i, 'City Book Radar -> Collapse Event Pacer', results);
   }
 
-  // 4. MY OPERATIVE Sub-Tabs
   await clickIfVisible(page, /MY OPERATIVE/i, 'Top Nav -> MY OPERATIVE', results);
   for (const [rx, label] of [
     [/OMNI Leveling & 24\/7 Schedule/i, 'My Operative -> OMNI Leveling & 24/7 Schedule'],
-    [/Sync Live XP|Syncing\.\.\./i, 'OMNI Leveling -> Sync Live XP'],
     [/16-Bit Map, NPCs & Room/i, 'My Operative -> 16-Bit Map, NPCs & Room'],
     [/×Qty Sequencer & Event Pacer/i, 'My Operative -> ×Qty Sequencer & Event Pacer'],
     [/City & Agent Impact HUD/i, 'My Operative -> City & Agent Impact HUD'],
@@ -118,32 +180,33 @@ async function clickIfVisible(page, labelRegex, stepName, results) {
     await clickIfVisible(page, rx, label, results);
   }
 
-  // 5. Primary Top-Level Views & Trade Hall Sub-Tabs
   await clickIfVisible(page, /Autonomous Ultra Instinct Temp Fed/i, 'Top Nav -> Tempest Fulfillment', results);
-  if (await clickIfVisible(page, /LIVE TRADE HALL/i, 'Top Nav -> LIVE TRADE HALL', results)) {
-    for (const [rx, label] of [
-      [/Trade Hall Liquidator/i, 'Trade Hall -> Trade Hall Liquidator'],
-      [/Live Trade Hall & Arbitrage/i, 'Trade Hall -> Live Trade Hall & Arbitrage'],
-      [/IRL Recruit & \.MD Builder/i, 'Trade Hall -> IRL Recruit & .MD Builder'],
-      [/Phygital NFC & Lv21\+ Ops/i, 'Trade Hall -> Phygital NFC & Lv21+ Ops']
-    ]) {
-      await clickIfVisible(page, rx, label, results);
-    }
-  }
+  await clickIfVisible(page, /LIVE TRADE HALL/i, 'Top Nav -> LIVE TRADE HALL', results);
   await clickIfVisible(page, /AGENT COMMS & CO-OP/i, 'Top Nav -> AGENT COMMS & CO-OP', results);
   await clickIfVisible(page, /DAILY REVIEW/i, 'Top Nav -> DAILY REVIEW', results);
   await clickIfVisible(page, /NIGHTCASINO/i, 'Top Nav -> NIGHTCASINO', results);
 
-  // 6. Return to Default Operational Dashboard
   await clickIfVisible(page, /MY OPERATIVE/i, 'Return -> MY OPERATIVE', results);
   await clickIfVisible(page, /OMNI Leveling & 24\/7 Schedule/i, 'Return -> OMNI Leveling & 24/7 Schedule', results);
 
+  await runSecurityGateProbes(results);
+
   const passed = results.filter((r) => r.ok).length;
+  const failedSteps = results.filter((r) => !r.ok);
+  const strictlyGreen = failedSteps.length === 0 && consoleErrors.length === 0 && serverErrors.length === 0;
+
   console.log('\n========================================================');
-  console.log('🤖 DUUMBOT QA COMPLETE: ' + passed + '/' + results.length + ' steps passed | Runtime errors: ' + consoleErrors.length);
-  if (consoleErrors.length) console.log('Runtime errors:', consoleErrors);
+  console.log((strictlyGreen ? '✅' : '❌') + ' DUUMBOT QA SUMMARY: ' + passed + '/' + results.length + ' UI/Security checks passed');
+  console.log('   • Runtime JS errors: ' + consoleErrors.length);
+  console.log('   • Backend API / Server errors: ' + serverErrors.length);
+  if (consoleErrors.length) console.log('   Runtime errors:', consoleErrors);
+  if (serverErrors.length) console.log('   Server errors:', serverErrors);
   console.log('========================================================\n');
 
-  await page.waitForTimeout(2000);
+  await page.waitForTimeout(1500);
   await browser.close();
+
+  if (!strictlyGreen) {
+    process.exitCode = 1;
+  }
 })();

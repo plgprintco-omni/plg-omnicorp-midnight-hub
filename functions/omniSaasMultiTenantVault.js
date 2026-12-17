@@ -74,12 +74,17 @@ export const DEFAULT_OMNIVERSE_THEME_MODS = [
   }
 ];
 
-function deriveAesKey() {
-  const rawSecret =
+function deriveAesKey(overrideSecret = null) {
+  const raw = String(
+    overrideSecret ||
     process.env.OMNI_VAULT_MASTER_SECRET ||
-    process.env.TEMPEST_WEBHOOK_SECRET ||
-    'plg-omnicorp-fallback-dev-only-override-in-env';
-  return crypto.createHash('sha256').update(String(rawSecret), 'utf8').digest();
+    process.env.OMNI_VAULT_KMS_KEY ||
+    ""
+  ).trim();
+  if (!raw || raw.length < 16) {
+    throw new Error("VAULT_MASTER_SECRET_MISSING: OMNI_VAULT_MASTER_SECRET must be set (>=16 chars). Refusing insecure fallback.");
+  }
+  return crypto.createHash("sha256").update(raw, "utf8").digest();
 }
 
 export function encryptSecretValue(plainText) {
@@ -184,7 +189,7 @@ export async function getDecryptedTenantCredentials(uid) {
     uid,
     agentId: String(v.agentId || '').trim(),
     agentName: String(v.agentName || '').trim(),
-    observerUrl: String(v.observerUrl || process.env.MCITY_OBSERVER_URL || 'https://api.midnight.city').trim(),
+    observerUrl: String(v.observerUrl || process.env.MCITY_OBSERVER_URL || 'https://www.midnight.city').trim(),
     apiKey: mcityApiKey,
     geminiApiKey,
     hasMcityKey: Boolean(mcityApiKey && v.agentId),
@@ -381,7 +386,7 @@ export async function handleOmniSaasAndAdminRoutes(req, res, cleanPath) {
     const agentId = String(body.agentId ?? existingVault.agentId ?? '').trim();
     const rawMcityKey = String(body.mcityApiKey || '').trim();
     const rawGeminiKey = String(body.geminiApiKey || '').trim();
-    const observerUrl = String(body.observerUrl || existingVault.observerUrl || 'https://api.midnight.city')
+    const observerUrl = String(body.observerUrl || existingVault.observerUrl || 'https://www.midnight.city')
       .trim()
       .replace(/\/+$/, '');
 

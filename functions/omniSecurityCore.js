@@ -67,7 +67,7 @@ export async function readEncryptedTenantVault(uid) {
   if (!uid) return null;
   try {
     const db = getDb();
-    const snap = await db.collection('omni_saas_tenants').doc(uid).get();
+    const snap = await db.collection('omniUserKeyVault').doc(uid).get();
     if (!snap.exists) return null;
     const data = snap.data() || {};
 

@@ -1,3 +1,95 @@
+import * as __cardputerCrypto from 'node:crypto';
+
+
+function signInternalCronHeaders() {
+  const secret = String(process.env.OMNI_BRIDGE_SECRET || "").trim();
+  if (!secret) return {};
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = __cardputerCrypto.createHmac("sha256", secret).update(`OMNI_CRON_V1:${ts}`).digest("hex");
+  return { "x-omni-cron-ts": ts, "x-omni-cron-sig": sig };
+}
+function verifyInternalCronHmac(req) {
+  try {
+    const p = String(req.path || req.url || "").split("?")[0];
+    if (!/hosted-cron-tick|anti-idle-tick|arrival-ignite|quest-chain/.test(p)) return null;
+    const secret = String(process.env.OMNI_BRIDGE_SECRET || "").trim();
+    if (!secret || secret.length < 16) return null;
+    const ts = Number(req.headers["x-omni-cron-ts"] || 0);
+    const sig = String(req.headers["x-omni-cron-sig"] || "").trim().toLowerCase();
+    if (!ts || Math.abs(Math.floor(Date.now() / 1000) - ts) > 120 || !/^[0-9a-f]{64}$/.test(sig)) return null;
+    const expected = __cardputerCrypto.createHmac("sha256", secret).update(`OMNI_CRON_V1:${ts}`).digest("hex");
+    if (!__cardputerCrypto.timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"))) return null;
+    req.__omniInternalCron = true;
+    if (req.body && typeof req.body === "object") req.body.__omniInternalCron = true;
+    return { uid: "omni_cloud_scheduler_cron", email: "plgprintco@gmail.com", email_verified: true, __omniInternalCron: true };
+  } catch { return null; }
+}
+// Replay-protected HMAC-SHA256 Hardware Deck verifier for M5Stack Cardputer-Adv (uses Secret Manager OMNI_BRIDGE_SECRET)
+const __cardputerNonceCache = new Map();
+function verifyCardputerHardwareHmac(req) {
+  try {
+    const secret = String(process.env.OMNI_BRIDGE_SECRET || "").trim();
+    if (!secret || secret.length < 16) return null;
+    const tsRaw = String(req.headers["x-omni-hardware-ts"] || "").trim();
+    const nonce = String(req.headers["x-omni-hardware-nonce"] || "").trim();
+    const sigHex = String(req.headers["x-omni-hardware-sig"] || "").trim().toLowerCase();
+    if (!tsRaw || !nonce || !/^[0-9a-f]{64}$/.test(sigHex) || !/^[A-Za-z0-9_-]{12,64}$/.test(nonce)) return null;
+    const tsSec = Number(tsRaw);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(tsSec) || Math.abs(nowSec - tsSec) > 180) return null;
+
+    // Restrict hardware HMAC strictly to the 3 Cardputer-Adv operational endpoints
+    const p = String(req.path || req.url || "").split("?")[0];
+    const allowed = new Set(["/api/mcity/live-state", "/api/mcity/nfc-trigger-task", "/api/mcity/quest-chain"]);
+    if (!allowed.has(p)) return null;
+
+    // Prune expired nonces & block replays inside 5-minute window
+    for (const [k, exp] of __cardputerNonceCache.entries()) { if (exp < nowSec) __cardputerNonceCache.delete(k); }
+    if (__cardputerNonceCache.has(nonce)) return null;
+
+    const rawBody = req.rawBody ? Buffer.from(req.rawBody).toString("utf8") : (req.method === "GET" ? "" : JSON.stringify(req.body || {}));
+    const bodySha256 = __cardputerCrypto.createHash("sha256").update(rawBody, "utf8").digest("hex");
+    const canonical = `CARDPUTER_V1\n${req.method.toUpperCase()}\n${p}\n${tsSec}\n${nonce}\n${bodySha256}`;
+    const expectedHex = __cardputerCrypto.createHmac("sha256", secret).update(canonical, "utf8").digest("hex");
+    const ok = __cardputerCrypto.timingSafeEqual(Buffer.from(sigHex, "hex"), Buffer.from(expectedHex, "hex"));
+    if (!ok) return null;
+    __cardputerNonceCache.set(nonce, nowSec + 300);
+    return {
+      uid: "cardputer_adv_founder_deck",
+      email: "plgprintco@gmail.com",
+      email_verified: true,
+      authSource: "cardputer_hmac_v1"
+    };
+  } catch {
+    return null;
+  }
+}
+import { defineSecret } from 'firebase-functions/params';
+
+// Round-4 #8 Remediation: GCP Secret Manager bindings (injected into Cloud Run memory at runtime)
+const SECRET_MCITY_API_TOKEN = defineSecret('MCITY_API_TOKEN');
+const SECRET_GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
+const SECRET_TEMPEST_WEBHOOK = defineSecret('TEMPEST_WEBHOOK_SECRET');
+const SECRET_OMNI_BRIDGE = defineSecret('OMNI_BRIDGE_SECRET');
+const SECRET_OMNI_VAULT_MASTER = defineSecret('OMNI_VAULT_MASTER_SECRET');
+const OMNI_RUNTIME_SECRETS = [
+  SECRET_MCITY_API_TOKEN,
+  SECRET_GEMINI_API_KEY,
+  SECRET_TEMPEST_WEBHOOK,
+  SECRET_OMNI_BRIDGE,
+  SECRET_OMNI_VAULT_MASTER
+];
+
+function hydrateLegacySecretAliases() {
+  if (process.env.MCITY_API_TOKEN && !process.env.MCITY_API_KEY) {
+    process.env.MCITY_API_KEY = process.env.MCITY_API_TOKEN;
+  }
+  if (process.env.OMNI_VAULT_MASTER_SECRET && !process.env.OMNI_VAULT_KMS_KEY) {
+    process.env.OMNI_VAULT_KMS_KEY = process.env.OMNI_VAULT_MASTER_SECRET;
+  }
+}
+import { AsyncLocalStorage as __IdxAls } from 'node:async_hooks';
+globalThis.__omniReqContextStorage = globalThis.__omniReqContextStorage || new __IdxAls();
 import { buildFusedSynergyPlan, evaluateAndAdvanceSkillSchedule } from './fusedSkillSynergyAtlas.js';
 import { ensureArrivedAndWorking, resolveSafeFounderOrTenantCreds } from './mcityArrivalIgnition.js';
 import { handleOmniSaasAndAdminRoutes, verifyRequestGoogleUser } from './omniSaasMultiTenantVault.js';
@@ -394,7 +486,7 @@ async function verifyRecruitCaller(req) {
     const idToken = authHeader.slice('Bearer '.length).trim();
     if (idToken) {
       try {
-        const decoded = await admin.auth().verifyIdToken(idToken);
+        const decoded = req.__omniVerifiedToken || (await admin.auth().verifyIdToken(idToken));
         const superAdminEmail = getEnv('OMNI_ADMIN_EMAIL', 'plgprintco@gmail.com').toLowerCase();
         return { uid: decoded.uid || 'auth-user', email: decoded.email || '', isSuperAdmin: Boolean(decoded.email && decoded.email.toLowerCase() === superAdminEmail), mode: 'auth' };
       } catch {
@@ -548,8 +640,150 @@ async function verifyNfcHmacAndNonce(req, rawBodyStr, explicitSecret) {
 }
 
 export const omniApi = onRequest(
-  { region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' },
+  { region: 'us-central1', invoker: 'public', timeoutSeconds: 120, memory: '512MiB' ,
+    secrets: OMNI_RUNTIME_SECRETS
+  },
   async (req, res) => {
+  if (!req.__omniAlsEntered && globalThis.__omniReqContextStorage) { req.__omniAlsEntered = true; return globalThis.__omniReqContextStorage.run(req, () => omniApi(req, res)); }
+  hydrateLegacySecretAliases();
+  // OMNI_ROUND4_UNIFIED_TOP_GATE (Pure ESM — zero require() calls!)
+  res.set("Access-Control-Allow-Origin", "*");
+  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Timestamp, X-Tempest-Nonce");
+  res.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  const _rawUrl = String(req.url || req.originalUrl || "/");
+  let _topPath = String(req.path || "").trim();
+  let _searchParams = null;
+  try {
+    const _u = new URL(_rawUrl.startsWith("http") ? _rawUrl : ("https://mc-omnihub.web.app" + (_rawUrl.startsWith("/") ? _rawUrl : "/" + _rawUrl)));
+    if (!_topPath) _topPath = _u.pathname;
+    _searchParams = _u.searchParams;
+  } catch {
+    if (!_topPath) _topPath = _rawUrl.split("?")[0] || "/";
+  }
+  const _topMethod = String(req.method || "GET").toUpperCase();
+  const _getParam = (k) => {
+    if (req.query && req.query[k] !== undefined) return req.query[k];
+    if (_searchParams && _searchParams.has(k)) return _searchParams.get(k);
+    if (req.body && typeof req.body === "object" && req.body[k] !== undefined) return req.body[k];
+    return undefined;
+  };
+  if (_topMethod === "OPTIONS") return res.status(204).send("");
+
+  // 1) Strict Fail-Closed Tempest Webhook Gate (Finding #3a, #3b)
+  if (_topPath.startsWith("/api/tempest/webhook") || _topPath.startsWith("/api/webhooks/tempest")) {
+    try {
+      const _tSecret = String(process.env.TEMPEST_WEBHOOK_SECRET || "").trim();
+      if (!_tSecret) {
+        return res.status(503).json({ ok: false, error: "TEMPEST_WEBHOOK_DISABLED: TEMPEST_WEBHOOK_SECRET is unset (fail-closed)." });
+      }
+      const _hdrs = (req && req.headers) || {};
+      const _sig = String(_hdrs["x-tempest-signature"] || _hdrs["x-omni-signature"] || "").trim();
+      const _ts = String(_hdrs["x-tempest-timestamp"] || _hdrs["x-omni-timestamp"] || "").trim();
+      const _nonce = String(_hdrs["x-tempest-nonce"] || _hdrs["x-omni-nonce"] || "").trim();
+      if (!_sig || !_ts || !_nonce) {
+        return res.status(401).json({ ok: false, error: "TEMPEST_SIGNATURE_REQUIRED: Missing X-Tempest-Signature, X-Tempest-Timestamp, or X-Tempest-Nonce." });
+      }
+      const _rawStr = req.rawBody ? Buffer.from(req.rawBody).toString("utf8") : (typeof req.body === "string" ? req.body : JSON.stringify(req.body || {}));
+      const vRes = await verifySignedTempestWebhook(req, Buffer.from(_rawStr, "utf8"));
+      if (!vRes || (!vRes.valid && !vRes.ok)) {
+        return res.status(401).json({ ok: false, error: (vRes && (vRes.error || vRes.reason)) || "Rejected invalid, expired, or replayed Tempest webhook." });
+      }
+    } catch (whErr) {
+      return res.status(401).json({ ok: false, error: "TEMPEST_WEBHOOK_AUTH_FAILED: " + String((whErr && whErr.message) || whErr) });
+    }
+  }
+
+  // 2) Unified Google ID-Token + Owner Gate (Findings #1, #4, #5, #7, #10)
+  const _needsAuth =
+    _topPath.startsWith("/api/mcity") ||
+    _topPath.startsWith("/api/comms") ||
+    _topPath.startsWith("/api/tempest") ||
+    _topPath.startsWith("/api/saas") ||
+    _topPath.startsWith("/api/gemini");
+
+  const _isSignedHardwareOrWebhook =
+    _topPath.startsWith("/api/tempest/webhook") ||
+    _topPath.startsWith("/api/webhooks/tempest") ||
+    _topPath.startsWith("/api/nfc/scan");
+
+  const _isBrowserHtmlNfcRedirect =
+    _topMethod === "GET" &&
+    _topPath.startsWith("/api/mcity/nfc-trigger-task") &&
+    String((req.headers && req.headers.accept) || "").includes("text/html") &&
+    !(req.headers && (req.headers.authorization || req.headers.Authorization));
+  if (_isBrowserHtmlNfcRedirect) {
+    const redir = "/?nfc_trigger=1" +
+      "&tag=" + encodeURIComponent(String(_getParam("tag") || _getParam("tagId") || "MEMECOIN-SNEK-01")) +
+      "&product=" + encodeURIComponent(String(_getParam("product") || "Phygital NFC Tag")) +
+      "&task=" + encodeURIComponent(String(_getParam("task") || _getParam("preset") || "hack_memecoin")) +
+      "&skill=" + encodeURIComponent(String(_getParam("skill") || "hacking")) +
+      "&item=" + encodeURIComponent(String(_getParam("item") || "meme_coin")) +
+      "&qty=" + encodeURIComponent(String(_getParam("qty") || "25"));
+    return res.redirect(302, redir);
+  }
+
+  const _isStaticPublicCatalog = _topMethod === "GET" && (_topPath === "/api/mcity/command-bible" || _topPath === "/api/health");
+
+  if (_needsAuth && !_isSignedHardwareOrWebhook && !_isStaticPublicCatalog) {
+    const rawAuth = String((req.headers && (req.headers.authorization || req.headers.Authorization)) || "");
+    const idToken = rawAuth.startsWith("Bearer ") ? rawAuth.slice(7).trim() : "";
+    if (!idToken || idToken === "undefined" || idToken === "null") {
+      return res.status(401).json({ ok: false, code: "GOOGLE_SIGN_IN_REQUIRED", error: "Verified Firebase Google ID token required." });
+    }
+    let decoded = null;
+    try {
+      decoded = await admin.auth().verifyIdToken(idToken);
+    } catch (verErr) {
+      return res.status(401).json({ ok: false, code: "INVALID_ID_TOKEN", error: "Firebase ID token verification failed: " + String((verErr && verErr.code) || "invalid") });
+    }
+    req.__omniVerifiedToken = decoded;
+    req.user = decoded;
+    req.uid = decoded.uid;
+    req.email = String(decoded.email || "").toLowerCase();
+    req.__omniFounderVerified = (req.email === "plgprintco@gmail.com");
+    if (req.body && typeof req.body === "object" && !Array.isArray(req.body)) {
+      req.body.__verifiedUid = decoded.uid;
+      req.body.__verifiedEmail = req.email;
+    }
+    const callerEmail = String(decoded.email || "").trim().toLowerCase();
+    const isFounder = callerEmail === "plgprintco@gmail.com" || callerEmail === "okronny@plgomni.com";
+
+    const _earlyFounderOnlyPrefixes = [
+      "/api/tempest",
+      "/api/comms",
+      "/api/mcity/agents-choice-roster",
+      "/api/mcity/loyalty",
+      "/api/mcity/trade-action",
+      "/api/mcity/trades",
+      "/api/mcity/liquidate",
+      "/api/mcity/post-listing",
+      "/api/mcity/fill-top5-slots",
+      "/api/mcity/event-pacer",
+      "/api/mcity/anti-idle-tick",
+      "/api/mcity/arrival-ignite",
+      "/api/mcity/hosted-cron-tick",
+      "/api/mcity/tempest-orders"
+    ];
+    const _hitsFounderPrefix = _earlyFounderOnlyPrefixes.some((p) => _topPath.startsWith(p));
+    const _reqAgId = String(_getParam("agentId") || "").trim();
+    const _reqAgName = String(_getParam("agentName") || "").trim().toLowerCase();
+    const _targetsFounderOperative = !_reqAgId || _reqAgId === "user-agent-6rkqlez4ugh1csq" || _reqAgName === "digiwonka";
+
+    if (!isFounder && (_hitsFounderPrefix || (_topPath.startsWith("/api/mcity") && _targetsFounderOperative))) {
+      return res.status(403).json({
+        ok: false,
+        code: "FOUNDER_ONLY",
+        error: "DigiWonka, Tempest fulfillment, and Founder Treasury routes are locked exclusively to verified Founder Google Auth."
+      });
+    }
+
+    // Finding #5: dispatch `/api/comms/*` directly to `handleOmniCommsAndSeoRoutes`
+    if (_topPath.startsWith("/api/comms/") && typeof handleOmniCommsAndSeoRoutes === "function") {
+      const handled = await handleOmniCommsAndSeoRoutes(req, res, { db: admin.firestore(), admin, decodedUser: decoded });
+      if (handled !== false || res.headersSent) return;
+    }
+  }
+
   
   // PUBLIC_CITY_TRADE_HALL_STREAM_HANDLER:
   // Pulls ALL 150+ REAL-TIME CITY-WIDE PUBLIC TRADE HALL LISTINGS (Lilly, Mr. Beast, Gibson, Tashi, ExtremeLemon, etc.)
@@ -2209,10 +2443,14 @@ export const omniHostedAgentCron = onSchedule(
     region: 'us-central1',
     memory: '256MiB',
     timeoutSeconds: 60
+  ,
+    secrets: OMNI_RUNTIME_SECRETS
   },
   async () => {
+  process.env.__OMNI_ACTIVE_CRON_EXECUTION = "1";
+  hydrateLegacySecretAliases();
     try {
-      const _cronCreds = await resolveSafeFounderOrTenantCreds({ headers: {} }, {}); const res = await ensureArrivedAndWorking(_cronCreds, "", 24000);
+      const _cronCreds = await resolveSafeFounderOrTenantCreds({ headers: { ...signInternalCronHeaders(),  } }, {}); const res = await ensureArrivedAndWorking(_cronCreds, "", 24000);
     try { if (res?.snapshot) await recordGrowthSnapshot(res.snapshot); await syncPermanentTempestVault(); } catch {}
       console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
     } catch (err) {
