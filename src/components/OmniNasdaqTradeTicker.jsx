@@ -166,6 +166,7 @@ export default function OmniNasdaqTradeTicker({
   const [recentTapeFills, setRecentTapeFills] = useState([]);
   const [filterMode, setFilterMode] = useState('ALL'); // ALL | MINE | CITY_FILLS | ARB
   const [paused, setPaused] = useState(false);
+  const [slowExtra, setSlowExtra] = useState(true); // true = ultra-chill readable crawl, false = standard cruise
   const [sfxEnabled, setSfxEnabled] = useState(() => {
     try {
       const saved = localStorage.getItem(SFX_STORAGE_KEY);
@@ -378,7 +379,9 @@ export default function OmniNasdaqTradeTicker({
         .omni-nasdaq-track {
           display: flex;
           width: max-content;
-          animation: omniNasdaqMarquee 48s linear infinite;
+          animation-name: omniNasdaqMarquee;
+          animation-timing-function: linear;
+          animation-iteration-count: infinite;
         }
         .omni-nasdaq-track.paused, .omni-nasdaq-track:hover {
           animation-play-state: paused;
@@ -455,7 +458,12 @@ export default function OmniNasdaqTradeTicker({
                   : '📡 Connecting to OMNIDAQ Live City Orderbook Stream...'}
             </div>
           ) : (
-            <div className={`omni-nasdaq-track ${paused ? 'paused' : ''}`}>
+            <div
+              className={`omni-nasdaq-track ${paused ? 'paused' : ''}`}
+              style={{
+                animationDuration: `${Math.max(150, Math.round(tapeItems.length * (slowExtra ? 4.8 : 2.8)))}s`
+              }}
+            >
               {[...tapeItems, ...tapeItems].map((t, idx) => {
                 const isDiscount = t.spreadPct < 0;
                 const arrow = t.spreadPct < 0 ? '▼' : t.spreadPct > 0 ? '▲' : '•';
@@ -540,6 +548,18 @@ export default function OmniNasdaqTradeTicker({
             title={sfxEnabled ? 'OMNIDAQ Cash-Register Chime: ON (click to mute)' : 'OMNIDAQ Cash-Register Chime: MUTED (click to enable)'}
           >
             {sfxEnabled ? '🔔' : '🔇'}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSlowExtra((s) => !s);
+            }}
+            className="border-r border-zinc-800 px-2 py-1 text-[10px] font-bold text-cyan-300 hover:text-white cursor-pointer"
+            title={slowExtra ? 'Ticker Speed: Chill Crawl (click for Medium)' : 'Ticker Speed: Medium (click for Chill Crawl)'}
+          >
+            {slowExtra ? '🐢' : '🚶'}
           </button>
 
           <button

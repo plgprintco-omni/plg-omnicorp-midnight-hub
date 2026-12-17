@@ -3048,21 +3048,25 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
     ''
   ).trim();
 
-  // Pool ALL candidate veins across ALL unlocked sources for this skill so we NEVER walk 120 tiles
-  // for source[0] when source[1] (or an adjacent ore vein) is free 3 tiles away!
   const allCandidates = [];
+  let stickyKnownInAllNodes = null;
 
   for (const s of unlockedSources) {
     const sourceId = String(s.sourceId || s.id || '').trim();
     if (!sourceId) continue;
     const reqLvl = Number(s.requiredLevel || 1);
 
+    const allNodeIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter(
+      (id) => !/-interior-/.test(id) || curSpaceId.includes('interior')
+    );
+    if (stickyNodeId && allNodeIds.includes(stickyNodeId)) {
+      stickyKnownInAllNodes = { sourceId, nodeId: stickyNodeId };
+    }
+
     const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter(
       (id) => !/-interior-/.test(id) || curSpaceId.includes('interior')
     );
-    const fallbackIds = !Array.isArray(s.availableNodeIds) && Array.isArray(s.nodeIds)
-      ? s.nodeIds.filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'))
-      : [];
+    const fallbackIds = !Array.isArray(s.availableNodeIds) ? allNodeIds : [];
     const pool = availIds.length > 0 ? availIds : fallbackIds;
     if (pool.length === 0) continue;
 
@@ -3091,21 +3095,19 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
         coords,
         isExactSticky: Boolean(stickyNodeId && cid === stickyNodeId),
         isHeldByUs: Boolean(n && n.reservedBy === agentId),
-        isAdjacentSpot: Boolean(hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.2)
+        isAdjacentSpot: Boolean(hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.5)
       });
     }
   }
 
-  if (allCandidates.length === 0) return null;
-
-  // 1) STAY PLANTED ON THE EXACT SAME ROCK (0 WALK!) UNTIL IT DEPLETES OR BECOMES UNAVAILABLE!
+  // 1) STAY PLANTED ON THE EXACT SAME ROCK (0 WALK!) UNTIL DEPLETED / OVERSATURATED!
   const stayPut =
     allCandidates.find((c) => c.isExactSticky) ||
     allCandidates.find((c) => c.isHeldByUs) ||
     allCandidates.find((c) => c.isAdjacentSpot);
 
   if (stayPut) {
-    __stickyNodeMemory.set(agKey, { nodeId: stayPut.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+    __stickyNodeMemory.set(agKey, { nodeId: stayPut.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
     return {
       kind: 'gather',
       sourceId: stayPut.sourceId,
@@ -3114,15 +3116,44 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
     };
   }
 
-  // 2) WHEN DEPLETED IN A CROWDED CAVE: Pick the CLOSEST open rock across ALL unlocked sources
-  //    (tie-breaking higher-level ore only when within <= 4 tiles of each other!)
+  // 2) LOCAL CLUSTER ANCHOR: Prefer any open vein within <= 24 tiles of DigiWonka right now!
   allCandidates.sort((a, b) => {
     if (Math.abs(a.dist - b.dist) <= 4 && a.reqLvl !== b.reqLvl) return b.reqLvl - a.reqLvl;
     return a.dist - b.dist;
   });
 
+  const nearbyClusterVein = allCandidates.find((c) => c.dist <= 24);
+  if (nearbyClusterVein) {
+    __stickyNodeMemory.set(agKey, { nodeId: nearbyClusterVein.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
+    return {
+      kind: 'gather',
+      sourceId: nearbyClusterVein.sourceId,
+      nodeId: nearbyClusterVein.id,
+      label: '⛏️ Local Cluster Vein (' + nearbyClusterVein.sourceId + ' @ ' + nearbyClusterVein.id + ', ' + Math.round(nearbyClusterVein.dist) + ' tiles)'
+    };
+  }
+
+  // 3) ANTI-PING-PONG RESPAWN HOLD: If all local veins (<= 24 tiles) just depleted and the only open vein is
+  //    way down the cave (> 24 tiles away), hold position on our current rock for up to 14s so it respawns right in front of us!
+  if (stickyKnownInAllNodes && remembered && remembered.spaceId === curSpaceId) {
+    const nowMs = Date.now();
+    const holdSince = remembered.holdSince || nowMs;
+    if (nowMs - holdSince < 14000) {
+      __stickyNodeMemory.set(agKey, { ...remembered, holdSince });
+      // Attempt direct re-mine on our sticky rock if respawned mid-tick; caller ignores cleanly if still cooling down!
+      return {
+        kind: 'gather',
+        sourceId: stickyKnownInAllNodes.sourceId,
+        nodeId: stickyKnownInAllNodes.nodeId,
+        label: '⛏️ Holding Same Spot for Vein Respawn (' + stickyKnownInAllNodes.nodeId + ')'
+      };
+    }
+  }
+
+  if (allCandidates.length === 0) return null;
+
   const nearest = allCandidates[0];
-  __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+  __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
   return {
     kind: 'gather',
     sourceId: nearest.sourceId,
@@ -4828,10 +4859,13 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
     ? navRaw.enterableBuildings
     : extractRealNavLists(navRaw, preSnap.areas || []).buildings;
   const curSpaceId = String(preSnap.currentSpace?.id || ag?.position?.spaceId || '').toLowerCase();
+  const isInsideMatchingMineCave = targetSkillId === 'mining' && /cave|mine|quarry/i.test(curSpaceId);
   const isCurrentlyIndoors =
-    Boolean(navRaw.exitBuilding) ||
-    String(preSnap.currentSpace?.kind || '').toLowerCase() === 'interior' ||
-    /interior|house|hall|arena|goodtimes|hoskbrew|nexifuse|pet-shop/.test(curSpaceId);
+    !isInsideMatchingMineCave && (
+      Boolean(navRaw.exitBuilding) ||
+      String(preSnap.currentSpace?.kind || '').toLowerCase() === 'interior' ||
+      /interior|house|hall|arena|goodtimes|hoskbrew|nexifuse|pet-shop/.test(curSpaceId)
+    );
 
   let chosenAction = null;
 
@@ -6961,7 +6995,7 @@ function registerMcityDirectRoutes(app) {
           if (corr.needsIntraDistrictWalk) {
             const mv = await executeSafeCityAction(creds, { kind: 'move', x: corr.station.x, y: corr.station.y }, { fromAutonomousLoop: true }).catch((e) => ({ ok: false, error: e.message }));
             out.cmd1000ZeroIdleCorrection = { law: 'CMD-0003_PORTAL_EDGE_WALK', targetStation: corr.station, moveResult: mv };
-          } else if (corr.inTargetDistrict) {
+          } else if (corr.inTargetDistrict && !OUTDOOR_NODE_GATHER_SKILLS.has(corr.skillId)) {
             const wk = await executeSafeCityAction(creds, corr.recommendedWorkAction, { fromAutonomousLoop: true }).catch((e) => ({ ok: false, error: e.message }));
             out.cmd1000ZeroIdleCorrection = { law: 'CMD-0004_STATION_WORK_IGNITE', targetStation: corr.station, workResult: wk };
           }
