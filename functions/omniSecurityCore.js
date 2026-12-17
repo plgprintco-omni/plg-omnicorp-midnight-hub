@@ -194,7 +194,8 @@ export async function verifySignedTempestWebhook(req) {
     }
   }
 
-  return true;
+  if (req && typeof req === 'object') req.__tempestWebhookVerified = true;
+  return { ok: true, valid: true };
 }
 
 export function assertStrictTradeBounds({ giveQuantity, wantQuantity, quantity }) {
