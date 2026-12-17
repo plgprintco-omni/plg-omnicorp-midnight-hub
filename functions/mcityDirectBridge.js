@@ -3057,7 +3057,14 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
     }
 
     if (freeWalkable.length > 0) {
-      freeWalkable.sort((a, b) => a.distance - b.distance);
+      const agXNow = Number(snapshot?.agent?.position?.x ?? 0);
+        const agYNow = Number(snapshot?.agent?.position?.y ?? 0);
+        for (const fn of freeWalkable) {
+          if (typeof fn.distance !== "number" && fn.position && fn.position.x !== undefined && fn.position.y !== undefined) {
+            fn.distance = Math.hypot(Number(fn.position.x) - agXNow, Number(fn.position.y) - agYNow);
+          }
+        }
+        freeWalkable.sort((a, b) => (a.distance ?? 9999) - (b.distance ?? 9999));
       return {
         kind: 'gather',
         sourceId,
@@ -4669,6 +4676,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
     }
 
     const hasLocalGather = pickPinnedOutdoorGatherNode(beforeSnap, targetSkillId, creds.agentId, 10);
+    const alreadyInMatchingCaveOrZone = /cave|mine|quarry|bison/i.test(curSpNow) && targetSkillId === "mining";
     if (hasLocalGather) {
       const gEx = await executeSafeCityAction(creds, hasLocalGather, { fromAutonomousLoop: true }).catch(() => null);
       if (gEx) {
@@ -4677,6 +4685,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
         return { ok: true, triggered: true, recoveryKind: 'universal_skill_gather', action: hasLocalGather, execution: gEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
       }
     } else if (
+      !alreadyInMatchingCaveOrZone &&
       skPlan.primaryDistrict &&
       curSpNow !== skPlan.primaryDistrict &&
       !(skPlan.altDistricts || []).includes(curSpNow) &&
