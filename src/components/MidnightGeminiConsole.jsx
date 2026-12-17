@@ -246,7 +246,8 @@ export default function MidnightGeminiConsole({
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
   const [pushToasts, setPushToasts] = useState([]);
   const prevSkillLevelsRef = useRef(new Map());
-  const prevOpenOffersCountRef = useRef(null);
+  const prevPersonalOffersMapRef = useRef(null);
+  const prevCrystalBalanceRef = useRef(null);
 
   // FLOATING IN-GAME AGENT POPUP STATE
   const [isFloatingPopup, setIsFloatingPopup] = useState(true);
@@ -547,21 +548,43 @@ export default function MidnightGeminiConsole({
       }
     }
 
-    // 2. Check for Trade Hall Offer Fills (open slot count decreased -> Crystal sale completed!)
-    if (Array.isArray(nextSnap.tradeOffers)) {
-      const curOffers = nextSnap.tradeOffers.length;
-      if (
-        prevOpenOffersCountRef.current !== null &&
-        curOffers < prevOpenOffersCountRef.current
-      ) {
-        const filled = prevOpenOffersCountRef.current - curOffers;
-        sendOmniPushNotification({
-          title: `💰 Trade Hall Offer Filled (${filled} sold)!`,
-          body: `${nextSnap.agent?.name || 'DigiWonka'} now has ${curOffers}/5 open Trade Hall slots—ready to list next surplus stack!`,
-          tag: `trade-fill-${Date.now()}`
-        });
+    // 2. STRICT PERSONAL SALE VERIFIER (Never fires on city-wide trades or passive empty snapshots!)
+    if (nextSnap.leaseActive && Array.isArray(nextSnap.tradeOffers) && Array.isArray(nextSnap.inventory)) {
+      const myId = String(nextSnap.agent?.id || 'user-agent-6rkqlez4ugh1csq');
+      const crystalRow = nextSnap.inventory.find((i) => String(i?.itemId || '').toLowerCase() === 'crystal');
+      const liveCrystals = crystalRow ? Number(crystalRow.quantity || 0) : null;
+
+      const myOffersNow = new Map();
+      for (const o of nextSnap.tradeOffers) {
+        const maker = String(o?.makerAgentId || o?.creatorAgentId || o?.agentId || myId);
+        const oid = String(o?.offerId || o?.id || '');
+        if (oid && maker === myId) myOffersNow.set(oid, o);
       }
-      prevOpenOffersCountRef.current = curOffers;
+
+      const prevOffers = prevPersonalOffersMapRef.current;
+      const prevCrystals = prevCrystalBalanceRef.current;
+
+      if (prevOffers && prevOffers.size > 0 && liveCrystals !== null && prevCrystals !== null) {
+        const closedMine = [];
+        for (const [oldId, oldObj] of prevOffers.entries()) {
+          if (!myOffersNow.has(oldId)) closedMine.push(oldObj);
+        }
+        const crystalGain = liveCrystals - prevCrystals;
+        // Require actual positive Crystal delta so cancels/expiries/passive polls NEVER false-alert!
+        if (closedMine.length > 0 && crystalGain > 0) {
+          const soldDesc = closedMine
+            .map((o) => `${o.giveQuantity || o.quantity || 1}× ${o.giveItemId || o.itemId}`)
+            .join(', ');
+          sendOmniPushNotification({
+            title: `👑 MY OFFER SOLD (+${crystalGain.toLocaleString()}c)!`,
+            body: `DigiWonka sold ${soldDesc} on the Trade Hall! Open personal slots: ${myOffersNow.size}/5.`,
+            tag: `my-trade-fill-${Date.now()}`
+          });
+        }
+      }
+
+      prevPersonalOffersMapRef.current = myOffersNow;
+      if (liveCrystals !== null) prevCrystalBalanceRef.current = liveCrystals;
     }
   }, []);
 

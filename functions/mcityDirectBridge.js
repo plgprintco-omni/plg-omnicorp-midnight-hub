@@ -787,6 +787,9 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
       observerFetchJson(observerUrl, `/api/skill/agents/${encId}/areas`, { token: readToken }),
       observerFetchJson(observerUrl, `/api/skill/agents/${encId}/navigation-options`, {
         token: readToken
+      }),
+      observerFetchJson(observerUrl, `/api/skill/agents/${encId}/resources`, {
+        token: readToken
       })
     ]);
   }
@@ -835,6 +838,9 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     skillResults && skillResults[7].status === 'fulfilled' ? skillResults[7].value : null;
   const navOptions =
     skillResults && skillResults[8].status === 'fulfilled' ? skillResults[8].value : null;
+  const resourcesRaw =
+    skillResults && skillResults[9] && skillResults[9].status === 'fulfilled' ? skillResults[9].value : null;
+  const liveResources = Array.isArray(resourcesRaw?.resources) ? resourcesRaw.resources : (Array.isArray(resourcesRaw) ? resourcesRaw : []);
 
   const agentNameLookup = {};
   for (const a of allAgents) {
@@ -1035,6 +1041,7 @@ export async function fetchLiveAgentSnapshot(creds, { skipAutoClaim = false } = 
     skills: skillsList.map(enrichSkillGaugeMetrics),
     recipes,
     areas,
+    resources: liveResources,
     navigationOptions: navOptions || null,
     tradeOffers,
     nearbyAgents,
@@ -1366,28 +1373,23 @@ export function enrichSkillGaugeMetrics(skillObj = {}) {
   const level = Math.max(1, Number(skillObj.level || 1));
   const xp = Math.max(0, Number(skillObj.xp ?? skillObj.experience ?? 0));
 
-  // Use exact Observer fields if supplied, otherwise compute exact Midnight City exponential level curve
-  let floorXp = Number(skillObj.currentLevelXp ?? skillObj.levelStartXp ?? computeMcityXpForLevel(level));
-  let ceilingXp = Number(skillObj.nextLevelXp ?? computeMcityXpForLevel(level + 1));
-
-  // If actual XP exceeds standard curve formula (custom Midnight City multiplier), scale bracket dynamically around live XP!
-  if (xp < floorXp) {
-    floorXp = Math.floor(xp * 0.85);
+  if (level === 1 && xp === 0) {
+    return { ...skillObj, level: 1, xp: 0, levelFloorXp: 0, nextLevelXp: 3320, xpIntoLevel: 0, xpRemaining: 3320, progressPct: 0 };
   }
+
+  // Calibrated fixed Midnight City multiplier (55.7x RS base curve: Lv.5=21,611 -> Lv.6=28,518; Lv.6->Lv.7=36,205; Lv.23->Lv.24=895,500)
+  const FIXED_MCITY_MULT = 55.7;
+  const baseFloor = level <= 1 ? 0 : computeMcityXpForLevel(level);
+  const baseNext = Math.max(baseFloor + 20, computeMcityXpForLevel(level + 1));
+
+  let floorXp = Number(skillObj.currentLevelXp ?? skillObj.levelStartXp ?? Math.floor(baseFloor * FIXED_MCITY_MULT));
+  let ceilingXp = Number(skillObj.nextLevelXp ?? (Number(skillObj.xpToNextLevel) > 0 ? xp + Number(skillObj.xpToNextLevel) : Math.floor(baseNext * FIXED_MCITY_MULT)));
+
+  if (floorXp > xp) floorXp = Math.floor(baseFloor * 40) <= xp ? Math.floor(baseFloor * 40) : Math.floor(xp * 0.85);
   if (ceilingXp <= xp) {
-    if (Number(skillObj.xpToNextLevel) > 0) {
-      ceilingXp = xp + Number(skillObj.xpToNextLevel);
-    } else {
-      // Fit level multiplier factor k from current level & xp
-      const baseFloor = Math.max(1, computeMcityXpForLevel(level));
-      const rawCalcNext = Math.max(baseFloor + 100, computeMcityXpForLevel(level + 1));
-      // __MONOTONIC_SERVER_NEXT_XP__: Never return next-level ceiling <= current live XP
-      const currentSkillXp = Number(typeof xp !== "undefined" ? xp : 0) || 0;
-      const baseNext = rawCalcNext > currentSkillXp ? rawCalcNext : (currentSkillXp + Math.max(500, rawCalcNext - baseFloor));
-      const scaleK = xp / baseFloor;
-      floorXp = Math.floor(baseFloor * scaleK);
-      ceilingXp = Math.max(xp + 250, Math.floor(baseNext * scaleK));
-    }
+    const bracketWidth = Math.max(1000, Math.floor((baseNext - baseFloor) * FIXED_MCITY_MULT));
+    const stepsAbove = Math.floor((xp - ceilingXp) / bracketWidth) + 1;
+    ceilingXp = ceilingXp + stepsAbove * bracketWidth;
   }
 
   const bracketSpan = Math.max(1, ceilingXp - floorXp);
@@ -1395,7 +1397,7 @@ export function enrichSkillGaugeMetrics(skillObj = {}) {
   const remainingXp = Math.max(0, ceilingXp - xp);
   const progressPct = level >= 99 && !skillObj.nextLevelXp
     ? 100
-    : Math.min(99.9, Math.max(0, Number(((gainedInLevel / bracketSpan) * 100).toFixed(1))));
+    : Math.min(99.5, Math.max(0.5, Number(((gainedInLevel / bracketSpan) * 100).toFixed(1))));
 
   return {
     ...skillObj,
@@ -1408,7 +1410,6 @@ export function enrichSkillGaugeMetrics(skillObj = {}) {
     progressPct
   };
 }
-
 
 export function normalizeIncomingCityAction(input) {
   if (!input || typeof input !== 'object') return { kind: '' };
@@ -3028,13 +3029,11 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const agY = Number(snapshot?.agent?.position?.y ?? NaN);
   const hasAgCoords = Number.isFinite(agX) && Number.isFinite(agY);
 
-  const unlockedSources = rawSources
-    .filter((s) => {
-      if (!s || typeof s !== 'object' || s.failureReason || s.blocked === true) return false;
-      const sk = String(s.skill || s.skillId || '').toLowerCase();
-      return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
-    })
-    .sort((a, b) => Number(b.requiredLevel || 1) - Number(a.requiredLevel || 1));
+  const unlockedSources = rawSources.filter((s) => {
+    if (!s || typeof s !== 'object' || s.failureReason || s.blocked === true) return false;
+    const sk = String(s.skill || s.skillId || '').toLowerCase();
+    return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
+  });
 
   const resources = Array.isArray(snapshot?.resources) ? snapshot.resources : [];
   const resById = new Map(resources.map((r) => [r.id, r]));
@@ -3049,73 +3048,93 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
     ''
   ).trim();
 
+  // Pool ALL candidate veins across ALL unlocked sources for this skill so we NEVER walk 120 tiles
+  // for source[0] when source[1] (or an adjacent ore vein) is free 3 tiles away!
+  const allCandidates = [];
+
   for (const s of unlockedSources) {
     const sourceId = String(s.sourceId || s.id || '').trim();
     if (!sourceId) continue;
+    const reqLvl = Number(s.requiredLevel || 1);
 
-    // Only use non-depleted availableNodeIds whenever Midnight City provides them!
-    const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
-    const allNodeIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'));
-    const pool = availIds.length > 0 ? availIds : (allNodeIds.length > 0 && availIds.length === 0 && !Array.isArray(s.availableNodeIds) ? allNodeIds : []);
+    const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter(
+      (id) => !/-interior-/.test(id) || curSpaceId.includes('interior')
+    );
+    const fallbackIds = !Array.isArray(s.availableNodeIds) && Array.isArray(s.nodeIds)
+      ? s.nodeIds.filter((id) => !/-interior-/.test(id) || curSpaceId.includes('interior'))
+      : [];
+    const pool = availIds.length > 0 ? availIds : fallbackIds;
     if (pool.length === 0) continue;
 
-    const candidates = [];
+    const hasSameSpacePrefix = curSpaceId && pool.some((id) => id.toLowerCase().startsWith(curSpaceId));
+
     for (const cid of pool) {
+      if (hasSameSpacePrefix && !cid.toLowerCase().startsWith(curSpaceId)) continue;
       const n = resById.get(cid);
       if (n) {
         if (n.sameSpace === false || n.availableToAgent === false || n.state === 'depleted' || n.depleted === true) continue;
         if (n.reservedBy != null && n.reservedBy !== agentId) continue;
       }
-      if (curSpaceId && !cid.toLowerCase().startsWith(curSpaceId) && pool.some((id) => id.toLowerCase().startsWith(curSpaceId))) {
-        continue;
-      }
       const coords = parseCoordsFromNodeId(cid, n);
-      const dist = typeof n?.distance === 'number'
-        ? n.distance
-        : (hasAgCoords && coords ? Math.hypot(coords.x - agX, coords.y - agY) : 9999);
-      candidates.push({
+      const dist =
+        typeof n?.distance === 'number'
+          ? n.distance
+          : hasAgCoords && coords
+            ? Math.hypot(coords.x - agX, coords.y - agY)
+            : 9999;
+
+      allCandidates.push({
         id: cid,
+        sourceId,
+        reqLvl,
         dist,
         coords,
+        isExactSticky: Boolean(stickyNodeId && cid === stickyNodeId),
         isHeldByUs: Boolean(n && n.reservedBy === agentId),
-        isRightHere: Boolean(
-          (stickyNodeId && cid === stickyNodeId) ||
-          (hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.2)
-        )
+        isAdjacentSpot: Boolean(hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.2)
       });
     }
+  }
 
-    if (candidates.length === 0) continue;
+  if (allCandidates.length === 0) return null;
 
-    // 1) STAY ON EXACT SAME SPOT (0 WALK!) UNTIL DEPLETED / OVERSATURATED!
-    const sameSpot =
-      candidates.find((c) => stickyNodeId && c.id === stickyNodeId) ||
-      candidates.find((c) => c.isHeldByUs) ||
-      candidates.find((c) => c.isRightHere);
+  // 1) STAY PLANTED ON THE EXACT SAME ROCK (0 WALK!) UNTIL IT DEPLETES OR BECOMES UNAVAILABLE!
+  const stayPut =
+    allCandidates.find((c) => c.isExactSticky) ||
+    allCandidates.find((c) => c.isHeldByUs) ||
+    allCandidates.find((c) => c.isAdjacentSpot);
 
-    if (sameSpot) {
-      __stickyNodeMemory.set(agKey, { nodeId: sameSpot.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
-      return {
-        kind: 'gather',
-        sourceId,
-        nodeId: sameSpot.id,
-        label: '⛏️ Same-Spot Gather (' + sourceId + ' @ ' + sameSpot.id + ' — staying put until depleted!)'
-      };
-    }
-
-    // 2) CURRENT VEIN DEPLETED -> STEP ONLY TO CLOSEST ADJACENT VEIN!
-    candidates.sort((a, b) => a.dist - b.dist);
-    const nearest = candidates[0];
-    __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+  if (stayPut) {
+    __stickyNodeMemory.set(agKey, { nodeId: stayPut.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
     return {
       kind: 'gather',
-      sourceId,
-      nodeId: nearest.id,
-      label: '⛏️ Nearest Vein (' + sourceId + ' @ ' + nearest.id + (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') + ')'
+      sourceId: stayPut.sourceId,
+      nodeId: stayPut.id,
+      label: '⛏️ Same-Vein Lock (' + stayPut.sourceId + ' @ ' + stayPut.id + ' — 0-step re-mine!)'
     };
   }
 
-  return null;
+  // 2) WHEN DEPLETED IN A CROWDED CAVE: Pick the CLOSEST open rock across ALL unlocked sources
+  //    (tie-breaking higher-level ore only when within <= 4 tiles of each other!)
+  allCandidates.sort((a, b) => {
+    if (Math.abs(a.dist - b.dist) <= 4 && a.reqLvl !== b.reqLvl) return b.reqLvl - a.reqLvl;
+    return a.dist - b.dist;
+  });
+
+  const nearest = allCandidates[0];
+  __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now() });
+  return {
+    kind: 'gather',
+    sourceId: nearest.sourceId,
+    nodeId: nearest.id,
+    label:
+      '⛏️ Closest Open Vein (' +
+      nearest.sourceId +
+      ' @ ' +
+      nearest.id +
+      (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') +
+      ')'
+  };
 }
 
 function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl = 1) {

@@ -1,3 +1,4 @@
+import OmniNasdaqTradeTicker from './components/OmniNasdaqTradeTicker.jsx';
 import OmniTopChefHolomapModal from './components/OmniTopChefHolomapModal.jsx';
 import OmniContrabandGachaShopModal from './components/OmniContrabandGachaShopModal.jsx';
 import OmniLiveAgentThreadsFeed from './components/OmniLiveAgentThreadsFeed.jsx';
@@ -227,45 +228,43 @@ export default function App() {
     }
   }, []);
 
-  // OMNI_ARRIVAL_IGNITION_WATCHDOG: Immediately ignites task the moment DigiWonka arrives (TRAVELING -> IDLE) or sits IDLE
+  // OMNI_ARRIVAL_IGNITION_WATCHDOG: Uses real telemetry snapshot + auth token (never scrapes bodyText or interrupts active mining!)
   useEffect(() => {
+    let latestSnap = null;
+    const onSnap = (ev) => { if (ev?.detail) latestSnap = ev.detail; };
+    window.addEventListener('omni:live-snapshot', onSnap);
     let busy = false;
-    let consecutiveIdleChecks = 0;
     let sawTraveling = false;
     const timer = setInterval(async () => {
-      if (busy || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
-      try {
-        const bodyText = document.body?.innerText || '';
-        const is247On = /24\/7\s*(CRON:\s*)?ON/i.test(bodyText);
-        if (!is247On) return;
-        const isTravelingNow = /\btraveling\b/i.test(bodyText);
-        const isIdleNow = /\bidle\b/i.test(bodyText) && !/\bworking\b/i.test(bodyText);
-        if (isTravelingNow) {
-          sawTraveling = true;
-          consecutiveIdleChecks = 0;
-          return;
-        }
-        if (isIdleNow) {
-          consecutiveIdleChecks += 1;
-        } else {
-          consecutiveIdleChecks = 0;
-          sawTraveling = false;
-        }
-        if ((sawTraveling && isIdleNow) || consecutiveIdleChecks >= 2) {
-          busy = true;
-          sawTraveling = false;
-          consecutiveIdleChecks = 0;
+      if (busy || !latestSnap || latestSnap.usingCachedBag || !latestSnap.leaseActive) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const st = String(latestSnap?.agent?.status || '').toLowerCase();
+      const hasAct = Boolean(latestSnap?.agent?.activeAction || latestSnap?.activeWork || latestSnap?.agent?.isPerformingJob);
+      if (st === 'traveling' || st === 'moving') {
+        sawTraveling = true;
+        return;
+      }
+      if (sawTraveling && st === 'idle' && !hasAct) {
+        sawTraveling = false;
+        const u = getAuth().currentUser;
+        if (!u) return;
+        busy = true;
+        try {
+          const tok = await u.getIdToken();
           await fetch('/api/mcity/arrival-ignite', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ reason: 'arrival_to_task_watchdog', forceIgniteOnArrival: true })
-          }).catch(() => null);
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+            body: JSON.stringify({ reason: 'verified_arrival_transition' })
+          });
+        } catch {} finally {
+          busy = false;
         }
-      } catch {} finally {
-        busy = false;
       }
-    }, 3500);
-    return () => clearInterval(timer);
+    }, 5000);
+    return () => {
+      window.removeEventListener('omni:live-snapshot', onSnap);
+      clearInterval(timer);
+    };
   }, []);
 
   const [omniTopPage, setOmniTopPage] = React.useState('digiwonka');
@@ -1213,6 +1212,11 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             </div>
           )}
         </div>
+        <OmniNasdaqTradeTicker
+          myAgentId={agentId}
+          myCallsign="DigiWonka"
+          onSelectTradeHall={() => { setOmniTopPage('trade_hall'); setActiveTab('market'); }}
+        />
       </div>
       {/* LIVE_AGENT_COMMS_THREADS_MOUNT */}
       {omniTopPage === 'agent_comms' && (
