@@ -41,7 +41,7 @@ export async function syncBrainFocusAndHub(agentId, patch = {}) {
   if (!agentId) return null;
   try {
     const db = getFirestore();
-    const ref = db.collection("omniHostedAgentBrains").doc(String(agentId));
+    const ref = db.collection("omniAgentHostedBrain").doc(String(agentId));
     if (Object.keys(patch).length > 0) await ref.set(patch, { merge: true });
     const doc = await ref.get();
     return doc.exists ? doc.data() : null;
@@ -65,7 +65,7 @@ function isActivelyWorkingNonMove(snap, sk) {
   const st = String(snap?.agent?.status || "").toLowerCase();
   const act = snap?.agent?.activeAction;
   const spaceId = String(snap?.currentSpace?.id || "").toLowerCase();
-  if (/hacker-house/i.test(spaceId) && sk !== "hacking") return false;
+  if ((/hacker-house/i.test(spaceId) || /crypto|hack/i.test(String(act?.label || act?.name || snap?.agent?.activity || ""))) && sk !== "hacking") return false;
   if (act && act.kind && act.kind !== "move_to") return true;
   if (st === "working" && (!act || act.kind !== "move_to")) return true;
   return false;

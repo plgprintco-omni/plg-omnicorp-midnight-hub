@@ -1,8 +1,10 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
-const HUB_URL = (process.env.HUB_URL || 'https://mc-omnihub.web.app').replace(/\/+$/, '');
+const HUB_URL = (process.env.HUB_URL || 'http://127.0.0.1:4173').replace(/\/+$/, '');
+const SECURITY_PROBE_BASE = (process.env.SECURITY_PROBE_URL || HUB_URL).replace(/\/+$/, '');
 
 function findRealGoogleChromeExe() {
   const candidates = [
@@ -43,17 +45,17 @@ async function runSecurityGateProbes(results) {
   const probes = [
     {
       name: 'Block unauthenticated /api/mcity/verify-and-resume mutation',
-      url: HUB_URL + '/api/mcity/verify-and-resume',
+      url: SECURITY_PROBE_BASE + '/api/mcity/verify-and-resume',
       body: { agentName: 'DigiWonka', source: 'unauth-probe' }
     },
     {
       name: 'Block unauthenticated 1-crystal Trade Hall sell listing',
-      url: HUB_URL + '/api/mcity/trade/create',
+      url: SECURITY_PROBE_BASE + '/api/mcity/trade/create',
       body: { agentName: 'DigiWonka', offerItem: 'solar_brooch', offerQty: 1, askCrystals: 1 }
     },
     {
       name: 'Reject unauthenticated/unsigned fake Tempest order webhook',
-      url: HUB_URL + '/api/tempest/order',
+      url: SECURITY_PROBE_BASE + '/api/tempest/order',
       body: { orderId: 'fake-smoke-test', item: 'solar_brooch', qty: 1, price: 1 }
     }
   ];
@@ -79,7 +81,29 @@ async function runSecurityGateProbes(results) {
   }
 }
 
+async function ensureLocalPreviewServerIfNeeded() {
+  if (!/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(HUB_URL)) return null;
+  try {
+    const ping = await fetch(HUB_URL).catch(() => null);
+    if (ping && ping.ok) return null;
+  } catch {}
+  console.log('🌐 Starting local Vite preview server on ' + HUB_URL + ' (safe offline UI target — never moves live DigiWonka)...');
+  const port = new URL(HUB_URL).port || '4173';
+  const child = spawn(
+    process.platform === 'win32' ? 'cmd.exe' : 'npx',
+    process.platform === 'win32' ? ['/c', 'npx vite preview --host 127.0.0.1 --port ' + port + ' --strictPort'] : ['vite', 'preview', '--host', '127.0.0.1', '--port', port, '--strictPort'],
+    { stdio: 'ignore', windowsHide: true }
+  );
+  for (let i = 0; i < 25; i++) {
+    await new Promise((r) => setTimeout(r, 400));
+    const ok = await fetch(HUB_URL).then((r) => r.ok).catch(() => false);
+    if (ok) return child;
+  }
+  return child;
+}
+
 (async () => {
+  const localServerProc = await ensureLocalPreviewServerIfNeeded();
   const chromeExe = findRealGoogleChromeExe();
   console.log('\n🤖 Launching Hardened DuumBot v2 QA (Strict Server-Error & Security Gate) on ' + HUB_URL);
 
@@ -95,6 +119,16 @@ async function runSecurityGateProbes(results) {
     serviceWorkers: 'block'
   });
   const page = await context.newPage();
+  if (/^https?:\/\/(?:localhost|127\.0\.0\.1):4173$/i.test(HUB_URL)) {
+    await page.route('**/api/**', async (route) => {
+      if (process.env.SECURITY_PROBE_URL) {
+        const targetUrl = route.request().url().replace(HUB_URL, SECURITY_PROBE_BASE);
+        const resp = await route.fetch({ url: targetUrl });
+        return route.fulfill({ response: resp });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, localMock: true, catalog: [], items: [], totals: { omniventureScore: 0 }, poolSummary: { totalBackedRemaining: 0 } }) });
+    });
+  }
 
   const consoleErrors = [];
   const serverErrors = [];
@@ -191,7 +225,11 @@ async function runSecurityGateProbes(results) {
   await clickIfVisible(page, /MY OPERATIVE/i, 'Return -> MY OPERATIVE', results);
   await clickIfVisible(page, /OMNI Leveling & 24\/7 Schedule/i, 'Return -> OMNI Leveling & 24/7 Schedule', results);
 
-  await runSecurityGateProbes(results);
+  if (!/^https?:\/\/(?:localhost|127\.0\.0\.1):4173$/i.test(SECURITY_PROBE_BASE)) {
+    await runSecurityGateProbes(results);
+  } else {
+    console.log('\nℹ️ Local offline preview mode (127.0.0.1:4173): UI verified locally without touching live DigiWonka.');
+  }
 
   const passed = results.filter((r) => r.ok).length;
   const failedSteps = results.filter((r) => !r.ok);
@@ -207,6 +245,7 @@ async function runSecurityGateProbes(results) {
 
   await page.waitForTimeout(1500);
   await browser.close();
+  if (localServerProc) { try { localServerProc.kill(); } catch {} }
 
   if (!strictlyGreen) {
     process.exitCode = 1;

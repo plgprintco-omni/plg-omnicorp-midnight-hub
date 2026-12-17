@@ -1392,7 +1392,101 @@ export default function MidnightGeminiConsole({
               { ...step.action, label: step.label },
               true
             );
-            initializedSteps[i].detail = `Lease #${String(out?.sessionId || '').slice(0, 8)}`;
+            const leaseTag = `Lease #${String(out?.sessionId || '').slice(0, 8)}`;
+            initializedSteps[i].detail = leaseTag;
+
+            // PHYSICAL CHECKPOINT VERIFICATION GATE:
+            // If this step travels to a space/station OR grinds toward a skill level, DO NOT mark DONE in 6s while still in Central/Hacker House!
+            // Sync with /api/mcity/master-gameplan to load the full chain string & verify physical arrival / milestone progress!
+            const isLongSkillOrTravelMission = /DEPLOYMENT|Lv\.|Cave|Workshops|Quarry|Forge|Mine|Smelt|Craft|Grind/i.test(
+              String(missionObj.title || '') + ' ' + String(step.label || '')
+            );
+            if (isLongSkillOrTravelMission && !abortMissionRef.current) {
+              try {
+                const gpHeaders = await getAuthHeaders();
+                const gpRes = await fetch('/api/mcity/master-gameplan', {
+                  method: 'POST',
+                  headers: { ...gpHeaders, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ title: missionObj.title, advanceNow: true })
+                });
+                const gpData = await gpRes.json().catch(() => null);
+                if (gpRes.ok && gpData?.ok && gpData?.gameplan?.checkpoints?.length > initializedSteps.length) {
+                  // Expand the 2-step card into the COMPLETE multi-checkpoint Master Gameplan!
+                  const mappedFullChain = gpData.gameplan.checkpoints.map((cp, cpIdx) => ({
+                    id: cp.id || `cp-${cpIdx}`,
+                    label: cp.label,
+                    status: cp.completed ? 'done' : (cpIdx === gpData.gameplan.activeCheckpointIndex ? 'running' : 'pending'),
+                    detail: cp.completed
+                      ? '✓ Checkpoint Met'
+                      : (cpIdx === gpData.gameplan.activeCheckpointIndex
+                          ? `${gpData.gameplan.awareness?.status?.toUpperCase() || 'ACTIVE'}: ${gpData.gameplan.awareness?.currentActivity || ''} @ ${gpData.gameplan.awareness?.spaceName || ''}`
+                          : `Verify: ${cp.verifyRule}`),
+                    checkpointMeta: cp
+                  }));
+                  setActiveMission({
+                    title: `${gpData.gameplan.title} (${gpData.gameplan.completedCount}/${gpData.gameplan.totalCheckpoints} MET)`,
+                    planString: gpData.gameplan.planString,
+                    running: !gpData.gameplan.allCompleted,
+                    steps: mappedFullChain
+                  });
+                  appendChatMessage({
+                    id: `gp-pack-${Date.now()}`,
+                    role: 'assistant',
+                    model: activeModelBadge,
+                    timestamp: new Date().toLocaleTimeString(),
+                    text: `🗺️ MASTER GAMEPLAN PACKAGED (${gpData.gameplan.totalCheckpoints} Checkpoints Armed to 24/7 Cloud Brain):\n${gpData.gameplan.planString}`
+                  });
+
+                  // Continuous physical checkpoint watcher loop: polls & drives transitions until ALL checkpoints complete or user aborts!
+                  let lastMetCount = gpData.gameplan.completedCount;
+                  while (!abortMissionRef.current) {
+                    await new Promise((r) => setTimeout(r, 15000));
+                    if (abortMissionRef.current) break;
+                    const tickHeaders = await getAuthHeaders();
+                    const tickRes = await fetch('/api/mcity/master-gameplan', {
+                      method: 'POST',
+                      headers: { ...tickHeaders, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ title: missionObj.title, advanceNow: true })
+                    }).catch(() => null);
+                    if (!tickRes || !tickRes.ok) continue;
+                    const tickJson = await tickRes.json().catch(() => null);
+                    const gp = tickJson?.gameplan;
+                    if (!gp) continue;
+
+                    const refreshedSteps = (gp.checkpoints || []).map((cp, cpIdx) => ({
+                      id: cp.id || `cp-${cpIdx}`,
+                      label: cp.label,
+                      status: cp.completed ? 'done' : (cpIdx === gp.activeCheckpointIndex ? 'running' : 'pending'),
+                      detail: cp.completed
+                        ? '✓ Checkpoint Met'
+                        : (cpIdx === gp.activeCheckpointIndex
+                            ? `${gp.awareness?.status?.toUpperCase() || 'WORKING'}: ${gp.awareness?.currentActivity || ''} @ ${gp.awareness?.spaceName || ''} (${gp.awareness?.x},${gp.awareness?.y})`
+                            : `Verify: ${cp.verifyRule}`)
+                    }));
+
+                    setActiveMission({
+                      title: `${gp.title} (${gp.completedCount}/${gp.totalCheckpoints} MET)`,
+                      planString: gp.planString,
+                      running: !gp.allCompleted,
+                      steps: refreshedSteps
+                    });
+
+                    if (gp.completedCount > lastMetCount) {
+                      lastMetCount = gp.completedCount;
+                      appendChatMessage({
+                        id: `cp-met-${Date.now()}`,
+                        role: 'assistant',
+                        model: activeModelBadge,
+                        timestamp: new Date().toLocaleTimeString(),
+                        text: `🎯 CHECKPOINT MET (${gp.completedCount}/${gp.totalCheckpoints})! Auto-transitioning to next goal: ${gp.activeCheckpoint?.label || 'FINAL GOAL COMPLETE!'}`
+                      });
+                    }
+                    if (gp.allCompleted) break;
+                  }
+                  return;
+                }
+              } catch {}
+            }
           }
 
           initializedSteps[i].status = 'done';

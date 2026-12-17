@@ -1,3 +1,4 @@
+import { compileUltimateMasterGameplan, extractLiveTelemetryAwareness } from './omniMasterGameplanEngine.js';
 import { normalizeConjuredExecutionPlan, shouldKeepDrivingExecutionPlan } from './omniUnifiedExecutionDriver.js';
 import { OMNI_1000_COMMANDMENTS, SKILL_STATION_ATLAS, MASTER_RECIPES, matchCommandmentsForGoal, computeZeroIdleStationCorrection, format1000CommandmentsForPrompt } from './omni1000Commandments.js';
 import { AsyncLocalStorage as __OmniAls } from 'node:async_hooks';
@@ -45,7 +46,6 @@ const ALLOWED_CITY_ACTION_KINDS = new Set([
   'engage',
   'offer_trade',
   'cancel_trade',
-  'trade',
   'craft',
   'craft_recipe',
   'craft_item',
@@ -1442,21 +1442,55 @@ export function normalizeIncomingCityAction(input) {
   }
   return raw;
 }
+const ALLOWED_OFFER_TRADE_KEYS = new Set([
+  'kind', 'giveItemId', 'giveQuantity', 'wantItemId', 'wantQuantity',
+  'takerAgentId', 'recipientAgentId', 'targetAgentId', 'label', 'note', 'reason'
+]);
+
+function containsCrystalSlug(val) {
+  if (!val) return false;
+  if (typeof val === 'string') return /^crystals?$/i.test(val.trim()) || /\bcrystals?\b/i.test(val.trim());
+  if (Array.isArray(val)) return val.some(containsCrystalSlug);
+  if (typeof val === 'object') {
+    return containsCrystalSlug(val.itemId || val.item || val.slug || val.offerItem || val.giveItemId || val.currency || val.asset);
+  }
+  return false;
+}
+
 export function validateSafeActionObject(rawAction) {
   if (!rawAction || typeof rawAction !== 'object') {
     throw new Error('Invalid action payload.');
   }
-  assertStrictTradeBounds(rawAction);
   const kind = String(rawAction.kind || '').trim();
-  if (FORBIDDEN_ACTION_KINDS.has(kind) || /crystal_transfer|send[-_]?crystal/i.test(kind)) {
-    throw new Error(`SECURITY FIREWALL: Action "${kind}" is hard-blocked by OMNIcorp Treasury Guardrails.`);
+  if (kind === 'trade' || FORBIDDEN_ACTION_KINDS.has(kind) || /crystal_transfer|send[-_]?crystal|^trade$/i.test(kind)) {
+    throw new Error('SECURITY FIREWALL: Action "' + kind + '" is hard-blocked by OMNIcorp Treasury Guardrails.');
   }
   if (!ALLOWED_CITY_ACTION_KINDS.has(kind)) {
-    throw new Error(`Action kind "${kind}" is not in the approved safe-execution allowlist.`);
+    throw new Error('Action kind "' + kind + '" is not in the approved safe-execution allowlist.');
   }
-  if (kind === 'offer_trade' && /^crystals?$/i.test(String(rawAction.giveItemId || '').trim())) {
-    throw new Error('SECURITY FIREWALL: Outbound Crystal giveaways in offer_trade are blocked by "Never send Crystal" policy.');
+  if (
+    containsCrystalSlug(rawAction.giveItemId) ||
+    containsCrystalSlug(rawAction.offerItem) ||
+    containsCrystalSlug(rawAction.give) ||
+    containsCrystalSlug(rawAction.offer?.give) ||
+    containsCrystalSlug(rawAction.offer?.offerItem) ||
+    containsCrystalSlug(rawAction.offer?.giveItemId)
+  ) {
+    throw new Error('SECURITY FIREWALL: Outbound Crystal giveaways in trade payloads are hard-blocked across all field shapes.');
   }
+  if (kind === 'offer_trade') {
+    for (const k of Object.keys(rawAction)) {
+      if (!ALLOWED_OFFER_TRADE_KEYS.has(k)) {
+        throw new Error('SECURITY FIREWALL: Unexpected field "' + k + '" on offer_trade is refused. Allowed: giveItemId, giveQuantity, wantItemId, wantQuantity, takerAgentId.');
+      }
+    }
+    const gId = String(rawAction.giveItemId || '').trim();
+    const wId = String(rawAction.wantItemId || '').trim();
+    if (!gId || !wId || /^crystals?$/i.test(gId)) {
+      throw new Error('SECURITY FIREWALL: offer_trade requires explicit non-crystal giveItemId and wantItemId.');
+    }
+  }
+  assertStrictTradeBounds(rawAction);
   if (rawAction.text && PUBLIC_SPEECH_SECRET_RE.test(String(rawAction.text))) {
     throw new Error('SECURITY FIREWALL: Blocked secret token pattern inside public speech payload.');
   }
@@ -2222,7 +2256,12 @@ async function loadHostedBrainState(agentId) {
 }
 
 async function saveHostedBrainState(agentId, patch = {}) {
-  const cleanId = String(agentId || DEFAULT_AGENT_ID).trim();
+  const cleanId = String(agentId || '').trim();
+  if (!cleanId) {
+    const err = new Error('AGENT_ID_REQUIRED: Missing explicit agentId for saveHostedBrainState (refusing fallback to default agent).');
+    err.status = 400;
+    throw err;
+  }
   const existing = await loadHostedBrainState(cleanId);
   for (const [k, label] of [
     ['soulMd', 'SOUL.md'],
@@ -4982,14 +5021,23 @@ async function enforceRequestAgentOwnership(req, params = {}, explicitAgentId = 
     }
   } catch {}
 
+  const _qAid = String((req && req.query && req.query.agentId) || '').trim();
+  const _bAid = String((req && req.body && req.body.agentId) || '').trim();
+  if (_qAid && _bAid && _qAid !== _bAid) {
+    return { allowed: false, status: 400, code: 'AGENT_ID_MISMATCH', error: 'URL query agentId does not match request body agentId.' };
+  }
   const targetAgentId = String(
     explicitAgentId ||
+    _bAid ||
+    _qAid ||
     params.agentId ||
-    (req && req.body && req.body.agentId) ||
-    (req && req.query && req.query.agentId) ||
-    (resolvedCreds && resolvedCreds.agentId) ||
-    "user-agent-6rkqlez4ugh1csq"
+    ((resolvedCreds && (resolvedCreds.isFounder || resolvedCreds.isInternalCron)) ? resolvedCreds.agentId : (resolvedCreds && resolvedCreds.agentId)) ||
+    ''
   ).trim();
+  if (!targetAgentId) {
+    return { allowed: false, status: 400, code: 'AGENT_ID_REQUIRED', error: 'Missing agentId (no default fallback allowed).' };
+  }
+  if (req && typeof req === 'object') req.__omniApprovedAgentId = targetAgentId;
 
   const targetAgentName = String(
     params.agentName ||
@@ -6648,7 +6696,33 @@ function registerMcityDirectRoutes(app) {
     }
   });
 
-    app.get('/api/mcity/shadow-pacer', async (req, res) => {
+  async function resolveSingleCheckedWriteAgent(req) {
+  const queryId = String(req?.query?.agentId || '').trim();
+  const bodyId = String(req?.body?.agentId || '').trim();
+  if (queryId && bodyId && queryId !== bodyId) {
+    const err = new Error('AGENT_ID_MISMATCH: URL query agentId does not match request body agentId.');
+    err.status = 400;
+    throw err;
+  }
+  const explicitId = bodyId || queryId;
+  const creds = await resolveMcityCredentials(req, { ...(req?.query || {}), ...(req?.body || {}), ...(explicitId ? { agentId: explicitId } : {}) });
+  const candidateAgentId = explicitId || ((creds.isFounder || creds.isInternalCron) ? String(creds.agentId || '').trim() : '');
+  if (!candidateAgentId) {
+    const err = new Error('AGENT_ID_REQUIRED: Explicit agentId is required (no fallback to default operative).');
+    err.status = 400;
+    throw err;
+  }
+  const access = await enforceRequestAgentOwnership(req, { agentId: candidateAgentId }, candidateAgentId);
+  if (!access || !access.allowed) {
+    const err = new Error(access?.error || access?.reason || 'Forbidden: You do not own the requested agentId.');
+    err.status = access?.status || 403;
+    throw err;
+  }
+  req.__omniApprovedAgentId = candidateAgentId;
+  return { creds: { ...creds, agentId: candidateAgentId }, approvedAgentId: candidateAgentId };
+}
+
+  app.get('/api/mcity/shadow-pacer', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
       const brain = await loadHostedBrainState(creds.agentId);
@@ -6665,9 +6739,9 @@ function registerMcityDirectRoutes(app) {
 
   app.post('/api/mcity/shadow-pacer', async (req, res) => {
     try {
-      const creds = await resolveMcityCredentials(req, req.body || {});
+      const { creds, approvedAgentId } = await resolveSingleCheckedWriteAgent(req);
       const enabled = Boolean(req.body?.enabled);
-      const brain = await saveHostedBrainState(creds.agentId, {
+      const brain = await saveHostedBrainState(approvedAgentId, {
         shadowPacerEnabled: enabled,
         lastCronSummary: enabled
           ? '🏃 Live Shadow Pacer ARMED by operator.'
@@ -6684,6 +6758,88 @@ function registerMcityDirectRoutes(app) {
     }
   });
 
+
+  // ============================================================================
+  // ULTIMATE MASTER GAMEPLAN COMPILER & PHYSICAL CHECKPOINT STEPPER
+  // Packages full multi-goal string + verifies checkpoint completion -> starts next step!
+  // ============================================================================
+  app.get('/api/mcity/master-gameplan', async (req, res) => {
+    try {
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const targetId = String(req.query?.agentId || creds.agentId || 'user-agent-6rkqlez4ugh1csq').trim();
+      const brain = await loadHostedBrainState(targetId);
+      const snap = creds.hasApiToken ? await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => ({})) : {};
+      const gameplan = compileUltimateMasterGameplan({ snap, brain });
+      res.json({ ok: true, gameplan });
+    } catch (err) {
+      res.status(err?.status || 400).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/mcity/master-gameplan', async (req, res) => {
+    try {
+      const { creds, approvedAgentId } = await resolveSingleCheckedWriteAgent(req);
+      if (!creds.hasApiToken) {
+        return res.status(400).json({ ok: false, error: 'Missing Midnight City API key for operative.' });
+      }
+      const brain = await loadHostedBrainState(approvedAgentId);
+      const snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }).catch(() => ({}));
+      const gameplan = compileUltimateMasterGameplan({
+        snap,
+        brain,
+        overrideStages: Array.isArray(req.body?.stages) ? req.body.stages : null,
+        goalTitle: String(req.body?.title || '').trim()
+      });
+
+      let dispatchOut = null;
+      if (!gameplan.allCompleted && gameplan.activeCheckpoint && req.body?.advanceNow !== false) {
+        const activeSkill = gameplan.activeCheckpoint.skillId;
+        const awareness = extractLiveTelemetryAwareness(snap);
+        const needsMoveOrIdle =
+          awareness.status === 'idle' ||
+          awareness.isRogueCryptoOrWrongSpaceFor(activeSkill) ||
+          Boolean(req.body?.forcePreempt);
+
+        if (needsMoveOrIdle) {
+          dispatchOut = await executeAutonomousHostedStep(creds, {
+            focusSkill: activeSkill,
+            forceOverrideCooldown: true,
+            forcePreempt: true,
+            triggerSource: 'master_gameplan_checkpoint_driver'
+          }).catch((e) => ({ ok: false, error: e?.message }));
+        }
+      }
+
+      const freshSnap = dispatchOut?.snapshot || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => snap));
+      const updatedGameplan = compileUltimateMasterGameplan({
+        snap: freshSnap,
+        brain: { ...brain, masterGameplan: gameplan },
+        overrideStages: Array.isArray(req.body?.stages) ? req.body.stages : null,
+        goalTitle: gameplan.title
+      });
+
+      await saveHostedBrainState(approvedAgentId, {
+        serverCronEnabled: true,
+        focusSkill: updatedGameplan.activeCheckpoint?.skillId || brain.focusSkill || 'mining',
+        hostedGoal: updatedGameplan.planString,
+        masterGameplan: updatedGameplan,
+        lastCronTickAt: new Date().toISOString(),
+        lastCronSummary: updatedGameplan.activeCheckpoint
+          ? `Active CP #${updatedGameplan.activeCheckpointIndex + 1}/${updatedGameplan.totalCheckpoints}: ${updatedGameplan.activeCheckpoint.label}`
+          : 'All Master Gameplan Checkpoints Completed!'
+      });
+
+      res.json({
+        ok: true,
+        gameplan: updatedGameplan,
+        dispatched: dispatchOut ? (dispatchOut.summary || dispatchOut.reason || 'Step dispatched') : 'Monitoring active station work',
+        sessionId: dispatchOut?.sessionId || null
+      });
+    } catch (err) {
+      res.status(err?.status || 400).json({ ok: false, error: err.message });
+    }
+  });
+
   app.get('/api/mcity/hosted-brain', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
@@ -6696,15 +6852,15 @@ function registerMcityDirectRoutes(app) {
 
   app.post('/api/mcity/hosted-brain', async (req, res) => {
     try {
-      const creds = await resolveMcityCredentials(req, req.body || {});
+      const { approvedAgentId } = await resolveSingleCheckedWriteAgent(req);
       const patch = {};
       for (const k of ['serverCronEnabled', 'shadowPacerEnabled', 'hostedGoal', 'temporaryTask', 'selectedFocusSkills', 'skillSchedule', 'soulMd', 'userMd', 'memoryMd', 'roadmapMd']) {
         if (req.body?.[k] !== undefined) patch[k] = req.body[k];
       }
-      const brain = await saveHostedBrainState(creds.agentId, patch);
+      const brain = await saveHostedBrainState(approvedAgentId, patch);
       res.json({ ok: true, brain });
     } catch (error) {
-      res.status(400).json({ ok: false, error: error.message });
+      res.status(error?.status || 400).json({ ok: false, error: error.message });
     }
   });
 
@@ -6721,7 +6877,7 @@ function registerMcityDirectRoutes(app) {
 
   app.post('/api/mcity/anti-idle-tick', async (req, res) => {
     try {
-      const creds = await resolveMcityCredentials(req, req.body || {});
+      const { creds } = await resolveSingleCheckedWriteAgent(req);
       if (!creds.hasApiToken) return res.status(400).json({ ok: false, error: 'Missing MCITY_API_KEY' });
       const out = await executeAutonomousHostedStep(creds, {
         isScheduledCron: false,
@@ -6752,7 +6908,7 @@ function registerMcityDirectRoutes(app) {
 
   app.post('/api/mcity/replan-step', async (req, res) => {
     try {
-      const creds = await resolveMcityCredentials(req, req.body || {});
+      const { creds } = await resolveSingleCheckedWriteAgent(req);
       if (!creds.hasGeminiKey) return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY required.' });
       const failedStep = req.body?.failedStep || {};
       const errorMessage = String(req.body?.errorMessage || 'Action rejected');
