@@ -346,9 +346,7 @@ export async function resolveMcityCredentials(req = null, params = {}) {
 
   const isInternalCron = Boolean(
     process.env.__OMNI_ACTIVE_CRON_EXECUTION === "1" ||
-    r.__omniInternalCron === true ||
-    p.__omniInternalCron === true ||
-    (r.body && r.body.__omniInternalCron === true)
+    r.__omniInternalCron === true
   );
   const isVerifiedFounder = Boolean(email === "plgprintco@gmail.com" || r.__omniFounderVerified === true);
 

@@ -2,6 +2,31 @@ import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from
 import * as __cardputerCrypto from 'node:crypto';
 
 
+// Runs first in omniApi, so the sign-in gate, the Tempest check and every route read the same request.
+// 1) One address: lower case, single slashes, no trailing slash, always starting with /api/, and always with the
+//    mcity part on the routes that also answer without it. IDs at the end of an address keep their capitals.
+// 2) No caller can send our own __omni* / __verified* fields, in the query or in the body.
+const OMNI_ROUTES_WITHOUT_MCITY = /^\/api\/(?=trade-offers|trade-action|trades|liquidate|post-listing|fill-top5-slots|loyalty|agent-comms|chats|assess-loyalty|agent-chats)/;
+const OMNI_ROUTES_ENDING_IN_ID = /^(\/api\/(?:mcity\/thread|tempest\/orders|nfc\/scan)\/)(.+)$/i;
+const OMNI_SERVER_ONLY_FIELD = /^\[?__(?:omni|verified)/i;
+function cleanOmniRequest(req) {
+  const raw = String(req.originalUrl || req.url || "/").replace(/^https?:\/\/[^/?#]*/i, "");
+  const u = new URL("https://mc-omnihub.web.app" + (raw.startsWith("/") ? raw : "/" + raw));
+  let p = u.pathname.replace(/\/+/g, "/").replace(/(.)\/$/, "$1");
+  if (!/^\/(?:llms\.txt|sitemap\.xml)$/.test(p)) {
+    p = ("/api" + p).replace(/^.*\/api(?=\/|$)/i, "/api");
+    const withId = p.match(OMNI_ROUTES_ENDING_IN_ID);
+    p = withId ? withId[1].toLowerCase() + withId[2] : p.toLowerCase();
+    p = p.replace(OMNI_ROUTES_WITHOUT_MCITY, "/api/mcity/");
+  }
+  for (const k of [...u.searchParams.keys()]) if (OMNI_SERVER_ONLY_FIELD.test(k)) u.searchParams.delete(k);
+  req.url = req.originalUrl = p + u.search;
+  for (const sent of [req.query, req.body]) {
+    if (!sent || typeof sent !== "object" || Array.isArray(sent) || Buffer.isBuffer(sent)) continue;
+    for (const k of Object.keys(sent)) if (OMNI_SERVER_ONLY_FIELD.test(k)) delete sent[k];
+  }
+}
+
 function signInternalCronHeaders() {
   const secret = String(process.env.OMNI_BRIDGE_SECRET || "").trim();
   if (!secret) return {};
@@ -21,7 +46,6 @@ function verifyInternalCronHmac(req) {
     const expected = __cardputerCrypto.createHmac("sha256", secret).update(`OMNI_CRON_V1:${ts}`).digest("hex");
     if (!__cardputerCrypto.timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"))) return null;
     req.__omniInternalCron = true;
-    if (req.body && typeof req.body === "object") req.body.__omniInternalCron = true;
     return { uid: "omni_cloud_scheduler_cron", email: "plgprintco@gmail.com", email_verified: true, __omniInternalCron: true };
   } catch { return null; }
 }
@@ -646,6 +670,7 @@ export const omniApi = onRequest(
   },
   async (req, res) => {
   if (!req.__omniAlsEntered && globalThis.__omniReqContextStorage) { req.__omniAlsEntered = true; return globalThis.__omniReqContextStorage.run(req, () => omniApi(req, res)); }
+  cleanOmniRequest(req);
   hydrateLegacySecretAliases();
   // OMNI_ROUND4_UNIFIED_TOP_GATE (Pure ESM — zero require() calls!)
   res.set("Access-Control-Allow-Origin", "*");
