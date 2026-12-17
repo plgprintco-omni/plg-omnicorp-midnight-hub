@@ -485,7 +485,7 @@ export default function OmniContrabandGachaShopModal(props = {}) {
         <span>🎰</span>
         <span>CONTRABAND GACHA &amp; 3D SHOP</span>
         <span style={{ padding: '1px 6px', borderRadius: '999px', background: 'rgba(57,255,20,0.2)', color: '#39FF14', fontSize: '10px' }}>
-          {market.totals.totalBackedRemaining} 1:1
+          {market.totals?.totalBackedRemaining} 1:1
         </span>
       </button>
 
@@ -770,7 +770,7 @@ export default function OmniContrabandGachaShopModal(props = {}) {
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
                 <div style={{ padding: '6px 12px', borderRadius: '10px', background: 'rgba(57,255,20,0.1)', border: '1px solid rgba(57,255,20,0.4)', fontSize: '11.5px', fontWeight: 800, color: '#39FF14' }}>
-                  🔒 Vault Backed: {market.totals.totalBackedRemaining} Units ({market.agentName})
+                  🔒 Vault Backed: {market.totals?.totalBackedRemaining} Units ({market.agentName})
                 </div>
                 <button
                   type="button"
@@ -921,7 +921,7 @@ export default function OmniContrabandGachaShopModal(props = {}) {
                     🗺️ OMNIVENTURE QUESTLINE • HOLOGRAM CITADEL PROGRESSION
                   </div>
                   <h3 style={{ margin: '3px 0 8px 0', fontSize: '18px', fontWeight: 900, color: '#fff' }}>
-                    Contraband Syndicate Track ({market.totals.omniventureScore} / 500 Pts)
+                    Contraband Syndicate Track ({market.totals?.omniventureScore} / 500 Pts)
                   </h3>
                   <p style={{ fontSize: '12px', color: '#94a3b8', marginBottom: '12px' }}>
                     1 Contraband acquired in Midnight City = <strong>+1 Track Pt &amp; +1 Physical Print Slot</strong>. Every 3D Print sold via Stripe = <strong>+5 Track Pts</strong>!

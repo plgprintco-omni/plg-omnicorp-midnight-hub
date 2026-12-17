@@ -1,4 +1,4 @@
-import { normalizeConjuredExecutionPlan, shouldKeepDrivingExecutionPlan } from './omniUnifiedExecutionDriver.js';
+import { normalizeConjuredExecutionPlan } from './omniUnifiedExecutionDriver.js';
 // ============================================================================
 // PLG OMNICORP • EXECUTION PLAN QUANTITY SIZER, PASSIVE .MD ISOLATOR &
 // STRICT CHECK-AND-RESUME VERIFIER (`omniExecutionPlanVerifier.js`)
@@ -147,16 +147,6 @@ export function computeRequiredRunsForLevelTarget({
 //    - NEVER marks a task or plan complete until `completedRuns >= targetRuns`!
 //    - Only checks live telemetry & resumes execution if idle with work remaining.
 export async function verifyAndResumeExecutionPlan({
-  // __UNIFIED_VERIFIER_CONTINUITY__: Auto-expand 1-step move plans & keep driving until target skill level is reached!
-  try {
-    if (arguments[0] && arguments[0].plan && typeof arguments[0].plan === 'object') {
-      arguments[0].plan = normalizeConjuredExecutionPlan(arguments[0].plan, {
-        promptText: arguments[0].plan?.goalText || arguments[0].plan?.prompt || arguments[0].plan?.summary || '',
-        scheduleStage: arguments[0].activeStage || arguments[0].scheduleStage || null,
-        snapshot: arguments[0].snapshot || arguments[0].liveState || null
-      });
-    }
-  } catch {}
   creds,
   fetchLiveAgentSnapshot,
   loadHostedBrainState,

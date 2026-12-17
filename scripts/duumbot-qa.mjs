@@ -116,7 +116,7 @@ async function runSecurityGateProbes(results) {
     const url = res.url();
     const status = res.status();
     if (/\/api\/|run\.app|cloudfunctions/i.test(url)) {
-      const isExpectedUnauthGate = (status === 401 || status === 403); // Logged-out Playwright session expects 401/403 on auth-gated routes, while 5xx/404/502/503 hard-fail!
+      const isExpectedUnauthGate = (status === 401 || status === 403) && res.request().method() !== 'GET'; // GET telemetry must NEVER 401; POST writes MUST 401 when logged out!
       if (status >= 500 || (status >= 400 && !isExpectedUnauthGate)) {
         serverErrors.push('HTTP_' + status + ' ' + res.request().method() + ' ' + url);
       }
@@ -128,7 +128,9 @@ async function runSecurityGateProbes(results) {
 
   const results = [];
 
-  await clickIfVisible(page, /^↻ Sync$|^Sync$/i, 'OMNIscan v2 -> Sync Telemetry', results);
+  if (await page.getByRole('button', { name: /^↻ Sync$|^Sync$/i }).first().isVisible({ timeout: 2000 }).catch(() => false)) {
+    await clickIfVisible(page, /^↻ Sync$|^Sync$/i, 'OMNIscan v2 -> Sync Telemetry', results);
+  }
   await clickIfVisible(page, /Got It — Enter Hub|Minimize \(Alt\+B\)/i, 'OMNIscan v2 -> Enter Hub', results);
 
   if (await clickIfVisible(page, /TOP CHEF HOLOMAP/i, 'Top Bar -> Open MCity TOP Chef Holomap', results)) {

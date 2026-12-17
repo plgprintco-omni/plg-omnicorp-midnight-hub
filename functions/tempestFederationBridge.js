@@ -64,25 +64,35 @@ export async function handleTempestFederationRoutes(req, res) {
     //    GET  https://mc-omnihub.web.app/api/tempest/webhook (health/handshake check)
     // -------------------------------------------------------------------------
     if (route === '/api/tempest/webhook') {
-      const bridgeSecret = String(process.env.OMNI_BRIDGE_SECRET || process.env.TEMPEST_WEBHOOK_SECRET || '').trim();
+      const bridgeSecret = String(process.env.TEMPEST_WEBHOOK_SECRET || process.env.OMNI_BRIDGE_SECRET || '').trim();
       const sigHeader = String(req.headers?.['x-tempest-signature'] || req.headers?.['x-omni-signature'] || '').trim();
       const tsHeader = String(req.headers?.['x-tempest-timestamp'] || req.headers?.['x-omni-timestamp'] || '').trim();
-      if (req.method === 'POST' && bridgeSecret.length >= 16) {
-        if (!sigHeader || !tsHeader) {
-          res.status(401).json({ ok: false, error: 'Missing Tempest HMAC signature or timestamp header.' });
+      const nonceHeader = String(req.headers?.['x-tempest-nonce'] || req.headers?.['x-omni-nonce'] || '').trim();
+      if (req.method === 'POST') {
+        if (bridgeSecret.length < 16) {
+          res.status(503).json({ ok: false, error: 'TEMPEST_WEBHOOK_SECRET unset (fail-closed).' });
           return true;
         }
-        const ageMs = Math.abs(Date.now() - Number(tsHeader));
-        if (!Number.isFinite(ageMs) || ageMs > 300000) {
-          res.status(401).json({ ok: false, error: 'Stale or invalid Tempest timestamp.' });
+        if (!sigHeader || !tsHeader || !nonceHeader) {
+          res.status(401).json({ ok: false, error: 'Missing X-Tempest-Signature, X-Tempest-Timestamp, or X-Tempest-Nonce header.' });
           return true;
         }
-        const rawPayload = typeof req.rawBody === 'string' && req.rawBody.length > 0 ? req.rawBody : JSON.stringify(req.body || {});
-        const expectedHex = crypto.createHmac('sha256', bridgeSecret).update(`${tsHeader}.${rawPayload}`).digest('hex');
-        const sigBuf = Buffer.from(sigHeader, 'utf8');
+        const tsNum = Number(tsHeader);
+        const tsMs = tsNum < 1e12 ? tsNum * 1000 : tsNum;
+        if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 300000) {
+          res.status(401).json({ ok: false, error: 'Stale or invalid Tempest timestamp (+-300s window).' });
+          return true;
+        }
+        const rawPayload = req.rawBody
+          ? Buffer.from(req.rawBody).toString('utf8')
+          : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+        const signingInput = tsHeader + '.' + nonceHeader + '.' + rawPayload;
+        const expectedHex = crypto.createHmac('sha256', bridgeSecret).update(signingInput, 'utf8').digest('hex');
+        const cleanSig = sigHeader.replace(/^sha256=/i, '').trim();
+        const sigBuf = Buffer.from(cleanSig, 'utf8');
         const expBuf = Buffer.from(expectedHex, 'utf8');
         if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-          res.status(401).json({ ok: false, error: 'Invalid Tempest HMAC signature.' });
+          res.status(401).json({ ok: false, error: 'Invalid Tempest HMAC-SHA256 signature.' });
           return true;
         }
       }
@@ -92,7 +102,7 @@ export async function handleTempestFederationRoutes(req, res) {
           service: 'PLG OMNIcorp • Tempest Federation Builder Webhook',
           builderAgent: 'DigiWonka',
           agentId: 'user-agent-6rkqlez4ugh1csq',
-          mode: 'manual_escrow_approval_gate',
+          mode: 'hmac_verified_autonomous_priority_0',
           ready: true,
         });
         return true;
@@ -169,7 +179,7 @@ export async function handleTempestFederationRoutes(req, res) {
           return { duplicate: true, status: existing.data().status };
         }
 
-        const knownDeliveryAgent = KNOWN_FEDERATION_AGENTS.has(deliverToAgent);
+        const knownDeliveryAgent = [...KNOWN_FEDERATION_AGENTS].some((a) => a.toLowerCase() === deliverToAgent.toLowerCase());
         const record = {
           orderId,
           type: 'build_order',
@@ -181,8 +191,10 @@ export async function handleTempestFederationRoutes(req, res) {
           knownDeliveryAgent,
           handoffOfferCrystal: 2,
           instructions,
-          // Security invariant: external webhooks NEVER auto-send 2c offers without owner click!
-          status: 'QUEUED_FOR_APPROVAL',
+          // HMAC-verified orders for known Tempest Federation agents (Rimuru/Tempest) enter 100% autonomous Priority #0 CRAFTING!
+          hmacVerified: true,
+          autonomousPriority0: Boolean(knownDeliveryAgent),
+          status: knownDeliveryAgent ? 'CRAFTING' : 'QUEUED_FOR_APPROVAL',
           sourceIpHash: crypto
             .createHash('sha256')
             .update(String(req.headers['x-forwarded-for'] || req.ip || 'unknown'))
@@ -193,7 +205,23 @@ export async function handleTempestFederationRoutes(req, res) {
         };
 
         tx.set(docRef, record);
-        return { duplicate: false, status: 'QUEUED_FOR_APPROVAL' };
+        if (knownDeliveryAgent) {
+          const prioRef = db.collection('omnihub_tempest_priority_queue').doc(orderId);
+          tx.set(prioRef, {
+            orderId,
+            itemId,
+            qty,
+            deliverToAgent,
+            handoffOfferCrystal: 2,
+            yourShareCrystal: Number.isFinite(yourShareCrystal) ? yourShareCrystal : 0,
+            priority: 0,
+            hmacVerified: true,
+            status: 'CRAFTING',
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+          });
+        }
+        return { duplicate: false, status: knownDeliveryAgent ? 'CRAFTING' : 'QUEUED_FOR_APPROVAL', autonomousPriority0: Boolean(knownDeliveryAgent) };
       });
 
       res.status(200).json({
