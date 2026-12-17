@@ -4359,13 +4359,13 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     const currentLiveLvl = Number(currentCandidate.currentLevel || 1);
 
       // OMNI_QUEST_CHAIN_WATCHDOG
-  const _actQ = brainState && brainState.activeQuestChain;
-  if ((!brainState?.activeNfcOverride || brainState.activeNfcOverride.status !== "in_progress") && _actQ && _actQ.status === "in_progress" && Array.isArray(_actQ.stages)) {
+  const _actQ = brain && brain.activeQuestChain;
+  if ((!brain?.activeNfcOverride || brain.activeNfcOverride.status !== "in_progress") && _actQ && _actQ.status === "in_progress" && Array.isArray(_actQ.stages)) {
     const qi = Math.max(0, Math.min(_actQ.stages.length - 1, Number(_actQ.currentStageIndex || 0)));
     const cs = _actQ.stages[qi];
     if (cs) {
-      const qb = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
-      const qx = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+      const qb = new Map(((preSnap && preSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+      const qx = new Map(((preSnap && preSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
       const curI = qb.get(String(cs.targetItem || "").toLowerCase());
       const curX = qx.get(String(cs.focusSkill || "").toLowerCase());
       const dI = (curI !== undefined && typeof cs.baselineItemQty === "number") ? Math.max(0, curI - cs.baselineItemQty) : 0;
@@ -4377,19 +4377,19 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
       if (doneU >= reqU) {
         nextSt[qi].status = "completed"; nextSt[qi].completionPct = 100;
         if (qi + 1 < nextSt.length) {
-          nextSt[qi + 1] = { ...nextSt[qi + 1], ...captureQuestStageBase(snapshot, nextSt[qi + 1]), status: "in_progress" };
+          nextSt[qi + 1] = { ...nextSt[qi + 1], ...captureQuestStageBase(preSnap, nextSt[qi + 1]), status: "in_progress" };
           await saveStandingDirectives(creds, { focusSkill: nextSt[qi + 1].focusSkill });
           await saveHostedBrainState(creds.agentId, { activeQuestChain: { ..._actQ, currentStageIndex: qi + 1, stages: nextSt } });
-          focusSkill = nextSt[qi + 1].focusSkill; scheduleRotated = true;
+          options.focusSkill = nextSt[qi + 1].focusSkill; scheduleRotated = true;
         } else {
           const pv = _actQ.previousTaskState || {};
-          const doneList = [{ chainId: _actQ.chainId, title: _actQ.title, rewardBadge: _actQ.rewardBadge, completedAt: new Date().toISOString() }, ...(brainState.completedQuestChains || [])].slice(0, 50);
+          const doneList = [{ chainId: _actQ.chainId, title: _actQ.title, rewardBadge: _actQ.rewardBadge, completedAt: new Date().toISOString() }, ...(brain.completedQuestChains || [])].slice(0, 50);
           await saveStandingDirectives(creds, { focusSkill: pv.focusSkill || "cooking" });
           await saveHostedBrainState(creds.agentId, { activeQuestChain: null, completedQuestChains: doneList, ...(pv.skillSchedule !== undefined ? { skillSchedule: pv.skillSchedule } : {}), ...(pv.hostedGoal !== undefined ? { hostedGoal: pv.hostedGoal } : {}) });
-          focusSkill = pv.focusSkill || "cooking"; scheduleRotated = true;
+          options.focusSkill = pv.focusSkill || "cooking"; scheduleRotated = true;
         }
       } else {
-        focusSkill = cs.focusSkill;
+        options.focusSkill = cs.focusSkill;
         if (doneU !== Number(cs.completedUnits || 0)) { try { await saveHostedBrainState(creds.agentId, { activeQuestChain: { ..._actQ, stages: nextSt } }); } catch {} }
       }
     }
@@ -4397,14 +4397,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
   // OMNI_ACTIVE_NFC_OVERRIDE_WATCHDOG: enforce pushed NFC task & auto-resume previous task the moment repeatQty finishes!
   let nfcForcePreemptNow = Boolean(options && options.forcePreempt);
-  const activeNfcOv = brainState && brainState.activeNfcOverride;
+  const activeNfcOv = brain && brain.activeNfcOverride;
   if (activeNfcOv && activeNfcOv.status === "in_progress") {
     const dbForNfc = typeof getDb === "function" ? getDb() : null;
     const reqUnits = Math.max(1, Number(activeNfcOv.repeatQty || 1));
     const ovItem = String(activeNfcOv.targetItem || "").toLowerCase();
     const ovSkill = String(activeNfcOv.focusSkill || "hacking").toLowerCase();
-    const bagLookup = new Map(((snapshot && snapshot.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
-    const xpLookup = new Map(((snapshot && snapshot.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
+    const bagLookup = new Map(((preSnap && preSnap.inventory) || []).map((i) => [String(i.itemId || "").toLowerCase(), Number(i.quantity || 0)]));
+    const xpLookup = new Map(((preSnap && preSnap.skills) || []).map((s) => [String(s.id || s.skillId || "").toLowerCase(), Number(s.xp || 0)]));
     const curItemQty = bagLookup.has(ovItem) ? bagLookup.get(ovItem) : null;
     const curSkillXp = xpLookup.has(ovSkill) ? xpLookup.get(ovSkill) : null;
     const itemGain = (curItemQty !== null && typeof activeNfcOv.baselineItemQty === "number") ? Math.max(0, curItemQty - activeNfcOv.baselineItemQty) : 0;
@@ -4429,14 +4429,14 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     if (doneUnits >= reqUnits) {
       // 100% COMPLETE! Restore previous OMNI Leveling schedule / task immediately!
       const resumed = await restorePreviousTaskAfterNfcComplete(dbForNfc, creds.agentId, creds, activeNfcOv, "completed_100_pct");
-      try { brainState = (await loadHostedBrainState(creds.agentId)) || {}; } catch {}
+      try { Object.assign(brain, (await loadHostedBrainState(creds.agentId)) || {}); } catch {}
       if (resumed && resumed.activeFocusSkill) {
-        focusSkill = resumed.activeFocusSkill;
+        options.focusSkill = resumed.activeFocusSkill;
         nfcForcePreemptNow = true;
       }
     } else {
       // Keep driving the pushed NFC task exclusively until 100% complete!
-      focusSkill = ovSkill;
+      options.focusSkill = ovSkill;
       if (doneUnits !== Number(activeNfcOv.completedUnits || 0)) {
         try {
           await saveHostedBrainState(creds.agentId, {
@@ -4574,9 +4574,13 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
     }
   }
 
-  const targetSkillId = activeScheduleStage
-    ? String(activeScheduleStage.skillId || '').toLowerCase()
-    : String(directives.focusSkill || 'cooking').toLowerCase();
+  const targetSkillId = String(
+    (options && options.focusSkill) ||
+    (activeScheduleStage && activeScheduleStage.skillId) ||
+    (Array.isArray(brain?.selectedFocusSkills) && brain.selectedFocusSkills[0]) ||
+    directives.focusSkill ||
+    'mining'
+  ).toLowerCase();
   // MIN_100_INGREDIENT_RESTOCK_GATE:
   // If active recipe skill is out of raw ingredients, lock onto gathering a MINIMUM of 100+ units before returning to craft/cook!
 
@@ -4678,19 +4682,60 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
       !(skPlan.altDistricts || []).includes(curSpNow) &&
       !skPlan.indoorBuildingRegex
     ) {
-      if (/interior|house|cave|mine|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpNow) && !/cave|mine/.test(skPlan.primaryDistrict)) {
+      const toolCandidates = targetSkillId === 'mining' ? ['obsidian_pickaxe', 'iron_pickaxe'] : (targetSkillId === 'woodcutting' ? ['basalt_axe', 'iron_axe'] : []);
+      if (toolCandidates.length > 0) {
+        const eqStr = JSON.stringify(beforeSnap?.agent?.equipment || beforeSnap?.equipped || {}).toLowerCase();
+        const bestTool = toolCandidates.find((t) => (beforeSnap?.inventory || []).some((i) => i.itemId === t && Number(i.quantity) > 0));
+        if (bestTool && !eqStr.includes(bestTool)) {
+          await executeSafeCityAction(creds, { kind: 'equip', itemId: bestTool, label: 'Equip ' + bestTool + ' for ' + targetSkillId }, { fromAutonomousLoop: true }).catch(() => null);
+        }
+      }
+      if (/interior|house|goodtimes|hoskbrew|nexifuse|arena/i.test(curSpNow) && !curSpNow.includes(skPlan.primaryDistrict)) {
         const exOut = await executeSafeCityAction(creds, { kind: 'exit_building', label: 'Exit building to travel to ' + skPlan.primaryDistrict }, { fromAutonomousLoop: true });
         return { ok: true, triggered: true, recoveryKind: 'universal_exit_for_district', summary: '🚪 Exiting building to travel to ' + skPlan.primaryDistrict + ' for ' + targetSkillId, execution: exOut, snapshot: await fetchLiveAgentSnapshot(creds) };
       }
-      const trEx = await executeSafeCityAction(
-        creds,
-        { kind: 'travel_to_district', destination: skPlan.primaryDistrict, label: 'Travel to ' + skPlan.primaryDistrict + ' for ' + targetSkillId },
-        { fromAutonomousLoop: true }
-      ).catch(() => null);
-      if (trEx) {
-        const sum = '✈️ Traveling to ' + skPlan.primaryDistrict + ' for deterministic ' + targetSkillId.toUpperCase() + ' training!';
-        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, triggered: true, recoveryKind: 'universal_skill_travel', summary: sum, execution: trEx, snapshot: await fetchLiveAgentSnapshot(creds) };
+      const navNow = extractRealNavLists(beforeSnap?.navigationOptions || {}, beforeSnap?.areas || []);
+      const desiredTargets = [skPlan.primaryDistrict, ...(skPlan.altDistricts || [])].map((d) => String(d).toLowerCase());
+      const matchingBld = navNow.buildings.find((b) => {
+        const bid = String(b?.id || b?.buildingId || '').toLowerCase();
+        return desiredTargets.some((dt) => bid === dt || bid.includes(dt) || dt.includes(bid)) || scoreEntityForSkill(b, targetSkillId) >= 14;
+      });
+      if (matchingBld) {
+        const entEx = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: matchingBld.id, label: 'Enter ' + (matchingBld.name || matchingBld.id) + ' for ' + targetSkillId }, { fromAutonomousLoop: true }).catch(() => null);
+        if (entEx) {
+          const sum = '⛏️ Entering ' + (matchingBld.name || matchingBld.id) + ' for ' + targetSkillId.toUpperCase() + '!';
+          await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+          return { ok: true, triggered: true, recoveryKind: 'universal_skill_enter', summary: sum, execution: entEx, snapshot: await fetchLiveAgentSnapshot(creds) };
+        }
+      }
+      const matchingDist =
+        navNow.districts.find((d) => desiredTargets.some((dt) => String(d.id).toLowerCase().includes(dt) || dt.includes(String(d.id).toLowerCase()))) ||
+        navNow.districts.find((d) => scoreEntityForSkill(d, targetSkillId) >= 7) ||
+        (targetSkillId === 'mining' ? navNow.districts.find((d) => /bison|mine|cave|quarry|forest|wilderness/i.test(String(d.id || d.name))) : null);
+      const destCandidates = [...new Set([
+        ...(matchingDist ? [matchingDist.id] : []),
+        skPlan.primaryDistrict,
+        ...(skPlan.altDistricts || []),
+        ...(targetSkillId === 'mining' && curSpNow === 'central' ? ['bison-valley', 'copper-bison-miners-cave'] : [])
+      ].filter((d) => d && String(d).toLowerCase() !== curSpNow))];
+      for (const destId of destCandidates) {
+        const trEx = await executeSafeCityAction(creds, { kind: 'travel_to_district', destination: destId, label: 'Travel to ' + destId + ' for ' + targetSkillId }, { fromAutonomousLoop: true }).catch(() => null);
+        if (trEx) {
+          let afterTrSnap = await fetchLiveAgentSnapshot(creds).catch(() => beforeSnap);
+          const immediateGather = pickPinnedOutdoorGatherNode(afterTrSnap, targetSkillId, creds.agentId, 10);
+          if (immediateGather && String(afterTrSnap?.agent?.status || '').toLowerCase() === 'idle') {
+            const gEx2 = await executeSafeCityAction(creds, immediateGather, { fromAutonomousLoop: true }).catch(() => null);
+            if (gEx2) {
+              afterTrSnap = await fetchLiveAgentSnapshot(creds).catch(() => afterTrSnap);
+              const sum2 = '🚀 Traveled to ' + destId + ' & immediately started ' + targetSkillId.toUpperCase() + ' (' + immediateGather.sourceId + ')!';
+              await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum2 });
+              return { ok: true, triggered: true, recoveryKind: 'universal_travel_and_gather', summary: sum2, execution: gEx2, snapshot: afterTrSnap };
+            }
+          }
+          const sum = '✈️ Traveling to ' + destId + ' for deterministic ' + targetSkillId.toUpperCase() + ' training!';
+          await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+          return { ok: true, triggered: true, recoveryKind: 'universal_skill_travel', summary: sum, execution: trEx, snapshot: afterTrSnap };
+        }
       }
     }
   }
@@ -4805,10 +4850,10 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
   if (!chosenAction && OUTDOOR_NODE_GATHER_SKILLS.has(targetSkillId)) {
     chosenAction = pickPinnedOutdoorGatherNode(preSnap, targetSkillId, creds.agentId);
     if (!chosenAction) {
-      const targetMeta = SKILL_PRIMARY_TARGETS[targetSkillId];
+      const targetMeta = ALL_20_SKILLS_COMPLETION_MATRIX[targetSkillId] || {};
       const availIds = travelDistricts.map((d) => String(d.id || '').toLowerCase());
       const prefDist =
-        (targetMeta?.preferredDistricts || []).find((pd) => pd !== curSpaceId && availIds.includes(pd)) ||
+        ([targetMeta?.primaryDistrict, ...(targetMeta?.altDistricts || []), "bison-valley"].filter(Boolean)).find((pd) => pd !== curSpaceId && availIds.includes(pd)) ||
         availIds.find((id) => id !== curSpaceId && scoreEntityForSkill(id, targetSkillId) > 0) ||
         (curSpaceId !== 'central' && availIds.includes('central') ? 'central' : null);
 
@@ -6818,8 +6863,20 @@ function registerMcityDirectRoutes(app) {
         goalTitle: gameplan.title
       });
 
+      const nextSchedPatch = (Array.isArray(req.body?.stages) && req.body.stages.length > 0)
+        ? {
+            skillSchedule: {
+              ...(brain.skillSchedule || {}),
+              enabled: true,
+              mode: req.body?.mode || brain?.skillSchedule?.mode || (req.body.stages.length > 1 ? 'concurrent' : 'sequential'),
+              stages: req.body.stages
+            },
+            selectedFocusSkills: req.body.stages.map((s) => String(s.skillId || s.skill || '').toLowerCase()).filter(Boolean)
+          }
+        : {};
       await saveHostedBrainState(approvedAgentId, {
         serverCronEnabled: true,
+        ...nextSchedPatch,
         focusSkill: updatedGameplan.activeCheckpoint?.skillId || brain.focusSkill || 'mining',
         hostedGoal: updatedGameplan.planString,
         masterGameplan: updatedGameplan,

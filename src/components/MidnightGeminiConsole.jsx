@@ -928,11 +928,11 @@ export default function MidnightGeminiConsole({
     setArmingSchedule(true);
     try {
       const skillsMap = new Map(allSkillsOrdered.map((s) => [s.id, s]));
-      const builtSchedule = buildIdleProofScheduleFromSkills(
+      const builtSchedule = { ...buildIdleProofScheduleFromSkills(
         highlightedSkills,
         skillsMap,
         scheduleTargetPreset
-      );
+      ), mode: scheduleMode };
       const stage1Goal = builtSchedule.stages[0]?.prompt || standingHostedGoal;
 
       setSkillSchedule(builtSchedule);
@@ -1407,7 +1407,7 @@ export default function MidnightGeminiConsole({
                 const gpRes = await fetch('/api/mcity/master-gameplan', {
                   method: 'POST',
                   headers: { ...gpHeaders, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ title: missionObj.title, advanceNow: true })
+                  body: JSON.stringify({ title: missionObj.title, stages: Array.isArray(missionObj.stages) ? missionObj.stages : (Array.isArray(skillSchedule?.stages) ? skillSchedule.stages : null), mode: scheduleMode, advanceNow: true })
                 });
                 const gpData = await gpRes.json().catch(() => null);
                 if (gpRes.ok && gpData?.ok && gpData?.gameplan?.checkpoints?.length > initializedSteps.length) {
@@ -1446,7 +1446,7 @@ export default function MidnightGeminiConsole({
                     const tickRes = await fetch('/api/mcity/master-gameplan', {
                       method: 'POST',
                       headers: { ...tickHeaders, 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ title: missionObj.title, advanceNow: true })
+                      body: JSON.stringify({ title: missionObj.title, stages: Array.isArray(missionObj.stages) ? missionObj.stages : (Array.isArray(skillSchedule?.stages) ? skillSchedule.stages : null), mode: scheduleMode, advanceNow: true })
                     }).catch(() => null);
                     if (!tickRes || !tickRes.ok) continue;
                     const tickJson = await tickRes.json().catch(() => null);
@@ -1594,7 +1594,9 @@ export default function MidnightGeminiConsole({
       triggerLoyaltyScan,
       syncLocalOmnimdNest,
       handleEnhanceOmnimdWithAi,
-      appendChatMessage
+      appendChatMessage,
+      skillSchedule,
+      scheduleMode
     ]
   );
 
@@ -2120,11 +2122,11 @@ export default function MidnightGeminiConsole({
     lastAutoIdleKickRef.current = now;
     const curSt = skillSchedule?.stages?.[skillSchedule?.currentStageIndex || 0];
     const targetSk = liveFusedSynergyPlan?.recommendedActionSkill || curSt?.skillId || directives?.focusSkill || 'cooking';
-    fetch('/api/mcity/anti-idle-tick', {
+    getAuthHeaders().then((hdrs) => fetch('/api/mcity/master-gameplan', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ focusSkill: targetSk, selectedSkills: activeSelectedSkillIds })
-    }).catch(() => {});
+      headers: hdrs,
+      body: JSON.stringify({ stages: skillSchedule?.stages || null, mode: scheduleMode, advanceNow: true })
+    })).catch(() => {});
   }, [snapshot?.agent?.status, snapshot?.agent?.activeAction, skillSchedule?.enabled, skillSchedule?.currentStageIndex]);
 // [OMNI FUSED ATLAS & FLAWLESS ROUND-ROBIN WATCHER]
   const activeSelectedSkillIds = React.useMemo(() => {
@@ -2172,11 +2174,11 @@ export default function MidnightGeminiConsole({
     }
         // ZERO_IDLE_STAGE_TRANSITION_KICK
     if (evalRes.rotated) {
-      fetch('/api/mcity/anti-idle-tick', {
+      getAuthHeaders().then((hdrs) => fetch('/api/mcity/master-gameplan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ focusSkill: nextFocus, selectedSkills: activeSelectedSkillIds })
-      }).catch(() => {});
+        headers: hdrs,
+        body: JSON.stringify({ stages: evalRes.schedule?.stages || null, mode: scheduleMode, advanceNow: true, forcePreempt: true })
+      })).catch(() => {});
     }
     if (evalRes.rotated && typeof syncServerHostedBrain === 'function') {
       try {
