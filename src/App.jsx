@@ -90,6 +90,7 @@ import XaoSenateAndCoopDrawer from './components/XaoSenateAndCoopDrawer.jsx';
 import HolomapWidgetPopup from './components/HolomapWidgetPopup.jsx';
 import OmniLoreBiblePage from './components/OmniLoreBiblePage.jsx';
 import GroundZeroModFoundryModal from './components/GroundZeroModFoundryModal.jsx';
+import DigiWonkaSplashAndDeliverableModal from './components/DigiWonkaSplashAndDeliverableModal.jsx';
 
 import MidnightGeminiConsole from './components/MidnightGeminiConsole';
 function parseCsvRow(line) {
@@ -1129,6 +1130,14 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-digidrop-splash"))}
+                className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-fuchsia-500/35 to-cyan-500/35 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.4)] hover:brightness-115 transition-all cursor-pointer"
+                title="Zero-Login DigiWonka HoloCity Splash, 3D Asset Dropzone & Self-Hosted DigiDrop Store (/digidrop)"
+              >
+                🎩 DIGIDROP
+              </button>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent("omni:open-ground-zero", { detail: { mode: "ground_zero" } }))}
@@ -2618,6 +2627,19 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
   const [showNightStreetModal, setShowNightStreetModal] = React.useState(false);
   const [xaoCoopOpen, setXaoCoopOpen] = React.useState(false);
   const [xaoCoopTab, setXaoCoopTab] = React.useState('xao');
+  const [digiDropSplashOpen, setDigiDropSplashOpen] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    const p = window.location.pathname.toLowerCase().replace(//+$/, '');
+    return Boolean(
+      p === '/digidrop' ||
+      p === '/splash' ||
+      p === '/holocity' ||
+      sp.get('splash') === '1' ||
+      sp.get('splash') === 'digidrop' ||
+      sp.get('digidrop') === '1'
+    );
+  });
   const [groundZeroOpen, setGroundZeroOpen] = React.useState(() => {
     if (typeof window === 'undefined') return false;
     const sp = new URLSearchParams(window.location.search);
@@ -2660,13 +2682,16 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'lorebible' && onOpenLoreBible) {
       onOpenLoreBible();
     }
+    const onOpenDigiDrop = () => setDigiDropSplashOpen(true);
     window.addEventListener('omni:open-night-street', onOpenNightStreet);
     window.addEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
     window.addEventListener('omni:open-ground-zero', onOpenGroundZero);
+    window.addEventListener('omni:open-digidrop-splash', onOpenDigiDrop);
     return () => {
       window.removeEventListener('omni:open-night-street', onOpenNightStreet);
       window.removeEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
       window.removeEventListener('omni:open-ground-zero', onOpenGroundZero);
+      window.removeEventListener('omni:open-digidrop-splash', onOpenDigiDrop);
     };
   }, []);
 
@@ -2711,6 +2736,23 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
         onGoogleSignIn={onGoogleSignIn}
         onOpenLoreBible={onOpenLoreBible}
         onClose={() => setGroundZeroOpen(false)}
+      />
+      <DigiWonkaSplashAndDeliverableModal
+        open={digiDropSplashOpen}
+        authUser={authUser}
+        onClose={() => setDigiDropSplashOpen(false)}
+        onOpenFullGroundZero={() => {
+          setDigiDropSplashOpen(false);
+          setGroundZeroMode('ground_zero');
+          setGroundZeroOpen(true);
+        }}
+        onLoginAndActivateKey={async () => {
+          if (!authUser && onGoogleSignIn) {
+            await onGoogleSignIn();
+          }
+          setDigiDropSplashOpen(false);
+          if (onOpenEnlistVault) onOpenEnlistVault();
+        }}
       />
     </>
   );

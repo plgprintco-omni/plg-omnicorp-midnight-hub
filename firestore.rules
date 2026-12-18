@@ -55,6 +55,10 @@ service cloud.firestore {
       allow read: if isFounder();
       allow write: if false;
     }
+    match /omni_digidrop_orders/{orderId} {
+      allow read: if isFounder() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow write: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

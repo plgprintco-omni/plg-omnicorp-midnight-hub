@@ -3,6 +3,7 @@ import { ingestOmnidaqOrderbookSnapshot, getWolfOfNightStreetState } from './omn
 import { registerSyndicateXaoCoopRoutes } from './omniSyndicateXaoCoopBridge.js';
 import { registerHolomapWidgetRoutes } from './omniHolomapWidgetRoutes.js';
 import { registerGroundZeroAndLoreBibleRoutes, plugGeminiRunIntoDigiWonka } from './omniGroundZeroAndLoreBibleEngine.js';
+import { registerDigiDropPublicRoutes } from './omniDigiDropPublicBridge.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
 
 const __omniFusionRouteTable = [];
@@ -14,6 +15,7 @@ const __omniFusionRouteTable = [];
   registerSyndicateXaoCoopRoutes(miniApp);
   registerHolomapWidgetRoutes(miniApp);
   registerGroundZeroAndLoreBibleRoutes(miniApp);
+  registerDigiDropPublicRoutes(miniApp);
 })();
 import * as __cardputerCrypto from 'node:crypto';
 
