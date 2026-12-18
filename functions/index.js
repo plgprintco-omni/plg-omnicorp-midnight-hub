@@ -922,7 +922,9 @@ export const omniApi = onRequest(
         catalog: cat,
         items: cat
       };
-      globalThis.__omniContrabandStateCache = { atMs: nowMs, payload: contrabandPayload };
+      if (totalRealBacked > 0 || realCrystals > 0 || (Array.isArray(realBagItems) && realBagItems.length > 0)) {
+        globalThis.__omniContrabandStateCache = { atMs: nowMs, payload: contrabandPayload };
+      }
       return res.status(200).json(contrabandPayload);
     }
 

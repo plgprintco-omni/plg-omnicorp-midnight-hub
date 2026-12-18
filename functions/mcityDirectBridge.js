@@ -3705,7 +3705,10 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   const db = getDb();
   let ordersSnap;
   try {
-    ordersSnap = await db.collection('omniTempestOrders').where('archived', '==', false).get();
+    ordersSnap = await db
+      .collection('omniTempestOrders')
+      .where('status', 'in', ['queued', 'pending', 'crafting', 'gathering', 'awaiting_materials', 'posting_escrow', 'escrow_offered'])
+      .get();
     if (ordersSnap.empty) {
       ordersSnap = await db
         .collection('omniTempestOrders')
@@ -3731,7 +3734,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   }
 
   let openAgentOffers = Array.isArray(snapshot?.tradeOffers) ? [...snapshot.tradeOffers] : [];
-  let verifiedLiveOffersRead = Boolean(snapshot && !snapshot.usingCachedBag && Array.isArray(snapshot.tradeOffers));
+  let verifiedLiveOffersRead = false;
   if (lease?.token) {
     try {
       const enc = encodeURIComponent(creds.agentId);
@@ -3938,14 +3941,38 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       return { ok: true, active: false, skippedAlreadyClaimed: true, orderId: ordKey, summary: 'Order ' + ordKey + ' already claimed by another worker.' };
     }
 
-    // 2) Re-check live open offers BEFORE freeing a slot or posting (adopts existing offer after a timeout or mid-post crash!)
-    const alreadyOpenMatch = (verifiedLiveOffersRead ? openAgentOffers : []).find((o) => {
-      const gId = String(o.giveItemId || o.offerItemId || o.give?.itemId || '').toLowerCase();
-      const gQty = Number(o.giveQuantity ?? o.offerQuantity ?? o.give?.quantity ?? 0);
-      const wQty = Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 0);
-      const tId = String(o.takerAgentId || o.recipientAgentId || o.targetAgentId || '').trim();
-      return gId === String(effectiveItemId || '').toLowerCase() && gQty === Number(targetQty) && wQty <= 5 && (!tId || tId === resolvedTakerId);
-    });
+    // 2) Adopt an existing offer ONLY if this order was already in posting_escrow & reserve offers owned by other orders
+    const wasAlreadyPostingEscrow = String(order.status || '').toLowerCase() === 'posting_escrow';
+    const claimedOfferIds = new Set(
+      allOrders
+        .filter((o) => String(o.orderId || o._docId) !== ordKey && String(o.escrowOfferId || '').trim())
+        .map((o) => String(o.escrowOfferId).trim())
+    );
+    const otherOpenMatchesCount = allOrders.filter((o) => {
+      if (String(o.orderId || o._docId) === ordKey) return false;
+      const st = String(o.status || '').toLowerCase();
+      if (!['posting_escrow', 'escrow_offered', 'delivered'].includes(st)) return false;
+      return (
+        String(o.itemId || '').toLowerCase() === String(effectiveItemId || '').toLowerCase() &&
+        Number(o.quantity || 0) === Number(targetQty) &&
+        String(o.deliverToAgentId || '').trim() === resolvedTakerId
+      );
+    }).length;
+    let skipRemaining = otherOpenMatchesCount;
+    const alreadyOpenMatch = wasAlreadyPostingEscrow
+      ? (verifiedLiveOffersRead ? openAgentOffers : []).find((o) => {
+          const oid = String(o.offerId || o.id || '').trim();
+          if (oid && claimedOfferIds.has(oid)) return false;
+          const gId = String(o.giveItemId || o.offerItemId || o.give?.itemId || '').toLowerCase();
+          const gQty = Number(o.giveQuantity ?? o.offerQuantity ?? o.give?.quantity ?? 0);
+          const wQty = Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 0);
+          const tId = String(o.takerAgentId || o.recipientAgentId || o.targetAgentId || '').trim();
+          const matches = gId === String(effectiveItemId || '').toLowerCase() && gQty === Number(targetQty) && wQty <= 5 && tId === resolvedTakerId;
+          if (!matches) return false;
+          if (skipRemaining > 0) { skipRemaining -= 1; return false; }
+          return true;
+        })
+      : null;
 
     let postedOfferId = '';
     if (alreadyOpenMatch) {
@@ -5327,9 +5354,23 @@ async function enforceRequestAgentOwnership(req, params = {}, explicitAgentId = 
       mcityApiKey: playerToken,
       hasApiToken: true
     };
-    const leaseProof = await ensureActiveObserverSession(probeCreds, { forceRefresh: true }).catch(() => null);
+    let leaseProof = null;
+    try {
+      leaseProof = await ensureActiveObserverSession(probeCreds, { forceFresh: true });
+    } catch (leaseErr) {
+      const msg = String((leaseErr && leaseErr.message) || leaseErr || "");
+      if (msg.includes("409")) {
+        return {
+          allowed: false,
+          status: 409,
+          code: "HOSTED_AI_CONFLICT",
+          message: "pause Hosted AI before verifying key ownership for agent " + targetAgentId + "."
+        };
+      }
+      leaseProof = null;
+    }
     const verifiedLeaseAgentId = String((leaseProof && (leaseProof.agentId || leaseProof.id)) || "").trim();
-    if (!leaseProof || !leaseProof.token || (verifiedLeaseAgentId && verifiedLeaseAgentId !== targetAgentId)) {
+    if (!leaseProof || !leaseProof.token || !verifiedLeaseAgentId || verifiedLeaseAgentId !== targetAgentId) {
       return {
         allowed: false,
         status: 403,
