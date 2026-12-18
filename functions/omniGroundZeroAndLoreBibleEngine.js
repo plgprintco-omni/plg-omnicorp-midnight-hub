@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
+import { getLiveCityLinkedHolomapBlips } from './omniLiveBlipTelemetry.js';
 
 const DIGIWONKA_AGENT_ID = process.env.MCITY_AGENT_ID || 'user-agent-6rkqlez4ugh1csq';
 const PUBLIC_HUB_ORIGIN = 'https://mc-omnihub.web.app';
@@ -994,9 +995,12 @@ export function registerGroundZeroAndLoreBibleRoutes(app) {
         String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
       );
 
-      const radarBlips = [];
-      if (modsSnap && typeof modsSnap.forEach === 'function') modsSnap.forEach((d) => radarBlips.push(sanitizePublicModPreview(d.data())));
-      if (coopSnap && typeof coopSnap.forEach === 'function') coopSnap.forEach((d) => radarBlips.push(sanitizePublicModPreview(d.data())));
+      const liveTelemetry = await getLiveCityLinkedHolomapBlips().catch(() => null);
+      let radarBlips = Array.isArray(liveTelemetry?.blips) && liveTelemetry.blips.length > 0 ? liveTelemetry.blips : [];
+      if (radarBlips.length === 0) {
+        if (modsSnap && typeof modsSnap.forEach === 'function') modsSnap.forEach((d) => radarBlips.push(sanitizePublicModPreview(d.data())));
+        if (coopSnap && typeof coopSnap.forEach === 'function') coopSnap.forEach((d) => radarBlips.push(sanitizePublicModPreview(d.data())));
+      }
 
       const brainData = brainDoc?.exists ? brainDoc.data() : {};
       return res.status(200).json({

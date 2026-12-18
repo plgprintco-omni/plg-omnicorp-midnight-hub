@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useLiveHolomapBlips } from '../utils/useLiveHolomapBlips';
 
 const DEFAULT_WORLD_ASSETS = [
   { id: 'rooftop-bison-farms', shortLabel: 'Bison Farms', x: 138, y: 86, color: '#10b981', glyph: '🌱', assetPath: '/holomap/rooftop-bison-farms.png' },
@@ -76,7 +77,8 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
     return en.entryType === 'LOREBIBLE_CHRONICLE_EDITION' || en.entryType === 'FOUNDER_LORE_CHRONICLE';
   });
 
-  const radarBlips = Array.isArray(feed?.radarBlips) ? feed.radarBlips : [];
+  const { liveBlips, liveMovingCount, lastSyncedAt, refreshBlips } = useLiveHolomapBlips(true, 14000);
+  const radarBlips = liveBlips.length > 0 ? liveBlips : (Array.isArray(feed?.radarBlips) ? feed.radarBlips : []);
   const worldAssets = Array.isArray(feed?.worldAssets) && feed.worldAssets.length > 0 ? feed.worldAssets : DEFAULT_WORLD_ASSETS;
 
   return (
@@ -180,7 +182,7 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
             <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
               🛰️ Sector 74 Holomap Assets &amp; Live Blips ({worldAssets.length + radarBlips.length})
             </span>
-            <span className="text-[10px] text-amber-300 font-bold">★ Gold Tag = Lv.0 Recruit Blip</span>
+            <span className="text-[10px] text-emerald-300 font-bold">📡 {liveMovingCount} Live City GPS Moving {lastSyncedAt ? '• ' + lastSyncedAt : ''}</span>
           </div>
 
           <svg viewBox="0 0 740 360" className="w-full h-auto rounded-xl border border-cyan-500/25 bg-[#040914]">
@@ -211,19 +213,31 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
               </g>
             ))}
 
-            {/* Confirmed Recruit Level 0 Basic Blips & Co-Op Squad Blips */}
+            {/* Live City-Moving Player Blips & Static Lv.0 Blips (Smooth CSS SVG Glide!) */}
             {radarBlips.map((bl) => {
               const bx = Number(bl.coords?.x || 320);
               const by = Number(bl.coords?.y || 180);
-              const col = bl.kind === 'COOP_STORY_MOD' ? '#e879f9' : (bl.accent || '#fde047');
+              const isLive = Boolean(bl.liveSyncActive);
+              const isTraveling = bl.cityStatus === 'traveling' || bl.cityStatus === 'moving';
+              const col = isLive ? '#34d399' : bl.kind === 'COOP_STORY_MOD' ? '#e879f9' : (bl.accent || '#fde047');
+              const badgeText = (isLive ? (isTraveling ? '✈️ ' : '📡 ') : '★ ') + bl.agentCallsign + (bl.cityCoords ? ' (' + bl.cityCoords.x + ',' + bl.cityCoords.y + ')' : '');
               return (
-                <g key={bl.modId}>
-                  <circle cx={bx} cy={by} r="20" fill={col} fillOpacity="0.22" stroke="#fde047" strokeWidth="1.8" strokeDasharray="3 3" />
-                  <circle cx={bx} cy={by} r="6.5" fill="#fde047" stroke="#ffffff" strokeWidth="2" />
-                  <rect x={Math.max(10, Math.min(610, bx - 58))} y={Math.max(8, by - 32)} width="116" height="14" rx="4" fill="#fde047" />
-                  <text x={Math.max(68, Math.min(668, bx))} y={Math.max(18, by - 22)} textAnchor="middle" fill="#050915" fontSize="8.5" fontWeight="900">
-                    ★ {bl.agentCallsign}
+                <g
+                  key={bl.blipId || bl.modId}
+                  transform={'translate(' + bx + ', ' + by + ')'}
+                  style={{ transition: 'transform 1.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
+                >
+                  <circle cx="0" cy="0" r={isLive ? '24' : '19'} fill={col} fillOpacity={isLive ? '0.26' : '0.18'} stroke={isLive ? '#34d399' : '#fde047'} strokeWidth="1.8" strokeDasharray={isLive ? '5 3' : '3 3'} />
+                  <circle cx="0" cy="0" r="7" fill={isLive ? '#34d399' : '#fde047'} stroke="#ffffff" strokeWidth="2.2" />
+                  <rect x="-74" y="-33" width="148" height="15" rx="4" fill={isLive ? '#10b981' : '#fde047'} />
+                  <text x="0" y="-22.5" textAnchor="middle" fill="#040812" fontSize="8.2" fontWeight="900">
+                    {badgeText.slice(0, 26)}
                   </text>
+                  {bl.citySpace && (
+                    <text x="0" y="34" textAnchor="middle" fill="#a7f3d0" fontSize="8" fontWeight="800">
+                      @{bl.citySpace}
+                    </text>
+                  )}
                 </g>
               );
             })}

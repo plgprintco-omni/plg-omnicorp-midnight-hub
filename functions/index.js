@@ -5,6 +5,7 @@ import { registerHolomapWidgetRoutes } from './omniHolomapWidgetRoutes.js';
 import { registerGroundZeroAndLoreBibleRoutes, plugGeminiRunIntoDigiWonka } from './omniGroundZeroAndLoreBibleEngine.js';
 import { registerDigiDropPublicRoutes } from './omniDigiDropPublicBridge.js';
 import { registerCompanionAndSauceRoutes } from './omniCompanionAndSauceEngine.js';
+import { registerLiveHolomapBlipRoutes } from './omniLiveBlipTelemetry.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
 
 const __omniFusionRouteTable = [];
@@ -18,6 +19,7 @@ const __omniFusionRouteTable = [];
   registerGroundZeroAndLoreBibleRoutes(miniApp);
   registerDigiDropPublicRoutes(miniApp);
   registerCompanionAndSauceRoutes(miniApp);
+  registerLiveHolomapBlipRoutes(miniApp);
 })();
 import * as __cardputerCrypto from 'node:crypto';
 

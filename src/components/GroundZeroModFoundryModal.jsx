@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useLiveHolomapBlips } from '../utils/useLiveHolomapBlips';
 
 const TRACK_OPTIONS = [
   { id: 'cipher-uplink', label: '💻 Cipher Uplink & Zero-Day Breacher (Sector 74-H)' },
@@ -476,9 +477,17 @@ export default function GroundZeroModFoundryModal({
     }
   };
 
-  // Compute live nearby Holomap assets around the active Ground Zero blip
-  const blipX = Number(activeMod?.coords?.x || 598);
-  const blipY = Number(activeMod?.coords?.y || 242);
+  // Live City GPS Sync: If this operative (or peer city-linked players) is moving in Midnight City, track their live coordinates!
+  const { liveBlips } = useLiveHolomapBlips(open, 12000);
+  const matchingLiveBlip = liveBlips.find(
+    (b) =>
+      b.liveSyncActive &&
+      ((activeMod?.modId && b.modId === activeMod.modId) ||
+       (activeMod?.agentId && b.agentId === activeMod.agentId) ||
+       (activeMod?.agentCallsign && String(b.agentCallsign || '').toLowerCase() === String(activeMod.agentCallsign).toLowerCase()))
+  );
+  const blipX = Number(matchingLiveBlip?.coords?.x ?? activeMod?.coords?.x ?? 598);
+  const blipY = Number(matchingLiveBlip?.coords?.y ?? activeMod?.coords?.y ?? 242);
   const sortedWorldAssets = [...CLIENT_HOLOMAP_ASSETS]
     .map((lm) => ({ ...lm, dist: Math.round(Math.hypot(lm.x - blipX, lm.y - blipY)) }))
     .sort((a, b) => a.dist - b.dist);
@@ -820,36 +829,47 @@ export default function GroundZeroModFoundryModal({
                           );
                         })}
 
-                        {/* Ground Zero Recruit Blip */}
-                        <circle
-                          cx={blipX}
-                          cy={blipY}
-                          r="30"
-                          fill={activeMod.accent || '#a855f7'}
-                          fillOpacity="0.2"
-                          stroke="#fde047"
-                          strokeWidth="1.8"
-                          strokeDasharray="4 3"
-                        />
-                        <circle cx={blipX} cy={blipY} r="8" fill="#fde047" stroke="#ffffff" strokeWidth="2.2" />
-                        <rect
-                          x={Math.max(12, Math.min(585, blipX - 72))}
-                          y={Math.max(14, blipY - 38)}
-                          width="144"
-                          height="16"
-                          rx="4"
-                          fill="#fde047"
-                        />
-                        <text
-                          x={Math.max(84, Math.min(657, blipX))}
-                          y={Math.max(25, blipY - 27)}
-                          textAnchor="middle"
-                          fill="#050915"
-                          fontSize="9.5"
-                          fontWeight="900"
+                        {/* Other Live City-Linked Players Moving Across Sector 74 */}
+                        {liveBlips
+                          .filter((b) => b.liveSyncActive && (!matchingLiveBlip || b.blipId !== matchingLiveBlip.blipId))
+                          .map((peer) => (
+                            <g
+                              key={peer.blipId || peer.modId}
+                              transform={'translate(' + Number(peer.coords?.x || 432) + ', ' + Number(peer.coords?.y || 82) + ')'}
+                              style={{ transition: 'transform 1.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
+                              opacity="0.88"
+                            >
+                              <circle cx="0" cy="0" r="14" fill="#10b981" fillOpacity="0.22" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3 3" />
+                              <circle cx="0" cy="0" r="5" fill="#34d399" stroke="#fff" strokeWidth="1.5" />
+                              <text x="0" y="-17" textAnchor="middle" fill="#6ee7b7" fontSize="8.2" fontWeight="900">
+                                📡 {peer.agentCallsign}
+                              </text>
+                            </g>
+                          ))}
+
+                        {/* Active Operative Blip (Smoothly Glides With Live City Location When Linked!) */}
+                        <g
+                          transform={'translate(' + blipX + ', ' + blipY + ')'}
+                          style={{ transition: 'transform 1.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
                         >
-                          ★ {activeMod.agentCallsign} [LV.0]
-                        </text>
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="30"
+                            fill={matchingLiveBlip ? '#10b981' : (activeMod.accent || '#a855f7')}
+                            fillOpacity="0.24"
+                            stroke={matchingLiveBlip ? '#34d399' : '#fde047'}
+                            strokeWidth="2"
+                            strokeDasharray="4 3"
+                          />
+                          <circle cx="0" cy="0" r="8" fill={matchingLiveBlip ? '#34d399' : '#fde047'} stroke="#ffffff" strokeWidth="2.2" />
+                          <rect x="-82" y="-38" width="164" height="16" rx="4" fill={matchingLiveBlip ? '#34d399' : '#fde047'} />
+                          <text x="0" y="-27" textAnchor="middle" fill="#050915" fontSize="9" fontWeight="900">
+                            {matchingLiveBlip
+                              ? '📡 ' + activeMod.agentCallsign + (matchingLiveBlip.cityCoords ? ' (' + matchingLiveBlip.cityCoords.x + ',' + matchingLiveBlip.cityCoords.y + ')' : ' [LIVE]')
+                              : '★ ' + activeMod.agentCallsign + ' [LV.0]'}
+                          </text>
+                        </g>
                       </svg>
                     </div>
 
