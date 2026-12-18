@@ -585,6 +585,21 @@ export default function OmniTopChefHolomapModal(props = {}) {
             >
               <span>🚢 BARÓMNIÉ 4-Tier Fleet</span>
             </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('omni:open-xao-coop-drawer', { detail: { tab: 'coop' } }))}
+              className="rounded-lg border border-purple-400 bg-gradient-to-r from-purple-600/30 via-fuchsia-500/25 to-amber-500/20 px-3 py-1.5 text-xs font-black text-amber-100 shadow-[0_0_14px_rgba(168,85,247,0.35)] hover:brightness-125 cursor-pointer flex items-center gap-1.5"
+            >
+              <span>🎵 ADA Hall &amp; XAO Co-Op</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.open('/?widget=holomap', 'omni_holomap_widget', 'popup,width=980,height=720')}
+              title="Open Standalone Pop-Out Holomap Widget (Tempest Fed / Partner API Bridge)"
+              className="rounded-lg border border-emerald-400/80 bg-emerald-500/20 px-3 py-1.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/30 cursor-pointer flex items-center gap-1.5"
+            >
+              <span>↗ Pop-Out Widget</span>
+            </button>
           </div>
 
           <button

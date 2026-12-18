@@ -84,6 +84,10 @@ import {
   connectTradeOffersWebSocket, isSaasAccessUnlocked } from './mcityApi';
 import TenantVaultBar from './components/TenantVaultBar';
 import NightCasinoManager from './components/NightCasinoManager';
+import WolfOfNightStreetModal from './components/WolfOfNightStreetModal.jsx';
+import LuckyHashSyndicateDeck from './components/LuckyHashSyndicateDeck.jsx';
+import XaoSenateAndCoopDrawer from './components/XaoSenateAndCoopDrawer.jsx';
+import HolomapWidgetPopup from './components/HolomapWidgetPopup.jsx';
 
 import MidnightGeminiConsole from './components/MidnightGeminiConsole';
 function parseCsvRow(line) {
@@ -1467,7 +1471,16 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
       <MidnightGeminiConsole
         showFullBagWall={omniTopPage === 'digiwonka' && digiSubSection === 'bag_vault'}
         onOpenFullBag={() => { setOmniTopPage('digiwonka'); setDigiSubSection('bag_vault'); }} user={authUser} onNavigateTab={setActiveTab} />
-      {omniTopPage === 'casino' && <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />}
+      {omniTopPage === 'casino' && (
+        <div className="mx-auto max-w-[1660px] px-3 sm:px-5 pt-3 space-y-4">
+          <LuckyHashSyndicateDeck
+            agentName={authUser?.displayName || 'DigiWonka'}
+            onOpenXaoSenate={() => window.dispatchEvent(new CustomEvent('omni:open-xao-coop-drawer', { detail: { tab: 'xao' } }))}
+            onOpenCoopMap={() => window.dispatchEvent(new CustomEvent('omni:open-xao-coop-drawer', { detail: { tab: 'coop' } }))}
+          />
+          <NightCasinoManager defaultCallsign={authUser?.displayName || 'DigiWonka'} />
+        </div>
+      )}
         {/* DEDICATED SINGLE-FEATURE WORKSPACE BAR — ONLY THE SELECTED DOMAIN IS VISIBLE */}
       <nav className="omni-legacy-workspace-nav hidden my-4 rounded-2xl border border-cyan-500/40 bg-[#050a15]/95 p-2 font-mono shadow-[0_0_30px_rgba(34,211,238,0.12)] sticky top-2 z-30 backdrop-blur">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -2561,6 +2574,11 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         </div>
       )}
           <OmniTopChefHolomapModal />
+      <OmniFusionOverlayController
+        authUser={omniLiveAuthUser || authUser}
+        onOpenEnlistVault={() => setShowKeyVaultModal(true)}
+        onSelectOfferOnMarket={handleFocusMarketOfferFromOmnidaq}
+      />
       <OmniContrabandGachaShopModal
         isOpen={showContrabandGacha}
         open={showContrabandGacha}
@@ -2568,5 +2586,75 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
         setOpen={setShowContrabandGacha}
       />
     </div>
+  );
+}
+
+function OmniFusionOverlayController({ authUser, onOpenEnlistVault, onSelectOfferOnMarket }) {
+  const [showNightStreetModal, setShowNightStreetModal] = React.useState(false);
+  const [xaoCoopOpen, setXaoCoopOpen] = React.useState(false);
+  const [xaoCoopTab, setXaoCoopTab] = React.useState('xao');
+  const [authToken, setAuthToken] = React.useState('');
+  const [widgetMode, setWidgetMode] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return window.location.pathname === '/widget/holomap' || sp.get('widget') === 'holomap';
+  });
+
+  React.useEffect(() => {
+    if (authUser && typeof authUser.getIdToken === 'function') {
+      authUser.getIdToken().then((t) => setAuthToken(t || '')).catch(() => setAuthToken(''));
+    } else {
+      setAuthToken('');
+    }
+  }, [authUser]);
+
+  React.useEffect(() => {
+    const onOpenNightStreet = () => setShowNightStreetModal(true);
+    const onOpenXaoCoop = (ev) => {
+      setXaoCoopTab((ev && ev.detail && ev.detail.tab) || 'xao');
+      setXaoCoopOpen(true);
+    };
+    window.addEventListener('omni:open-night-street', onOpenNightStreet);
+    window.addEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
+    return () => {
+      window.removeEventListener('omni:open-night-street', onOpenNightStreet);
+      window.removeEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
+    };
+  }, []);
+
+  if (widgetMode) {
+    return (
+      <div className="fixed inset-0 z-[10000] overflow-y-auto bg-[#070510]">
+        <HolomapWidgetPopup
+          onClose={() => {
+            if (typeof window !== 'undefined' && window.opener) window.close();
+            else setWidgetMode(false);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const isFounder = Boolean(
+    authUser?.email &&
+    ['plgprintco@gmail.com', 'okronny@plgomni.com'].includes(String(authUser.email).toLowerCase())
+  );
+
+  return (
+    <>
+      <WolfOfNightStreetModal
+        open={showNightStreetModal}
+        onClose={() => setShowNightStreetModal(false)}
+        onOpenEnlistVault={onOpenEnlistVault}
+        onSelectOfferOnMarket={onSelectOfferOnMarket}
+      />
+      <XaoSenateAndCoopDrawer
+        open={xaoCoopOpen}
+        initialTab={xaoCoopTab}
+        isFounder={isFounder}
+        authToken={authToken}
+        onClose={() => setXaoCoopOpen(false)}
+      />
+    </>
   );
 }

@@ -24,3 +24,5 @@ omni-master-completion-atlas.json
 *secret*.json
 playwright-report/
 test-results/
+.duumscan-cache/
+omnify-reviews/

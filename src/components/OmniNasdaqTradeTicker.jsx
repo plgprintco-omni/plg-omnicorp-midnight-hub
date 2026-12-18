@@ -395,9 +395,30 @@ export default function OmniNasdaqTradeTicker({
       <div className="flex items-center">
         <div className="z-10 flex shrink-0 items-center gap-1.5 border-r border-cyan-500/35 bg-[#050b18] px-2.5 py-1 shadow-[8px_0_16px_rgba(0,0,0,0.85)]">
           <span className={`inline-block h-2.5 w-2.5 rounded-full ${flashTone ? 'bg-amber-300 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
-          <span className="font-black tracking-wider bg-gradient-to-r from-cyan-300 via-emerald-300 to-amber-300 bg-clip-text text-transparent">
-            OMNIDAQ
-          </span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('omni:open-night-street'))}
+            title="Open Wolf of Night Street // Stock Bytes ($SBYTE) Ledger & Unclaimed Enlistment Vault"
+            className="inline-flex items-center gap-1 rounded border border-amber-400/60 bg-amber-500/15 px-1.5 py-0.5 font-black tracking-wider text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+          >
+            <span>🐺 OMNIDAQ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('omni:open-xao-coop-drawer', { detail: { tab: 'xao' } }))}
+            title="Open Read-Only XRPL XAO Governance Senate (Proposal #74 & Honest Labels)"
+            className="inline-flex items-center gap-1 rounded border border-emerald-400/55 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+          >
+            <span>🏛️ XAO</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('omni:open-xao-coop-drawer', { detail: { tab: 'coop' } }))}
+            title="Open Maestro Durante × DIGIWONKA Co-Op Holomap & ADA Hall Music Studio"
+            className="inline-flex items-center gap-1 rounded border border-purple-400/55 bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-purple-200 hover:bg-purple-500/25 cursor-pointer"
+          >
+            <span>🎵 CO-OP</span>
+          </button>
 
           <button
             type="button"

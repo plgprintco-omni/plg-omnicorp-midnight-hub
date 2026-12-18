@@ -1,5 +1,18 @@
 import { compileUltimateMasterGameplan } from './omniMasterGameplanEngine.js';
+import { ingestOmnidaqOrderbookSnapshot, getWolfOfNightStreetState } from './omniNightStreetLedger.js';
+import { registerSyndicateXaoCoopRoutes } from './omniSyndicateXaoCoopBridge.js';
+import { registerHolomapWidgetRoutes } from './omniHolomapWidgetRoutes.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
+
+const __omniFusionRouteTable = [];
+(function initOmniFusionMiniRouter() {
+  const miniApp = {
+    get: (path, handler) => __omniFusionRouteTable.push({ method: 'GET', path: path.toLowerCase(), handler }),
+    post: (path, handler) => __omniFusionRouteTable.push({ method: 'POST', path: path.toLowerCase(), handler })
+  };
+  registerSyndicateXaoCoopRoutes(miniApp);
+  registerHolomapWidgetRoutes(miniApp);
+})();
 import * as __cardputerCrypto from 'node:crypto';
 
 
@@ -675,7 +688,7 @@ export const omniApi = onRequest(
   hydrateLegacySecretAliases();
   // OMNI_ROUND4_UNIFIED_TOP_GATE (Pure ESM — zero require() calls!)
   res.set("Access-Control-Allow-Origin", "*");
-  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Timestamp, X-Tempest-Nonce");
+  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Tempest-Signature, X-Tempest-Timestamp, X-Tempest-Nonce, X-Omni-Signature, X-Omni-Timestamp, X-Omni-Nonce, X-LuckyHash-Signature, X-LuckyHash-Timestamp, X-LuckyHash-Nonce");
   res.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   const _rawUrl = String(req.url || req.originalUrl || "/");
   let _topPath = String(req.path || "").trim();
@@ -754,7 +767,7 @@ export const omniApi = onRequest(
     const _isPublicReadOnlyTelemetryGet = (_topMethod === "GET" || _topMethod === "HEAD") && (
       _topPath === "/api/mcity/command-bible" ||
       _topPath === "/api/health" || _topPath === "/api/tempest/webhook" ||
-      /^\/(?:api\/)?mcity\/(?:live-state|agents-choice-roster|nfc-active-check|hosted-brain|contraband(?:\/state)?|world-impact-stats|agent-threads|social-threads|snapshot|observer|public-telemetry)(?:\/|$)/.test(_topPath) ||
+      /^\/(?:api\/)?mcity\/(?:live-state|agents-choice-roster|nfc-active-check|hosted-brain|contraband(?:\/state)?|world-impact-stats|agent-threads|social-threads|snapshot|observer|public-telemetry|night-street|coop-holomap-pins)(?:\/|$)/.test(_topPath) ||
       /^\/(?:api\/)?tempest\/(?:permanent-vault|holo-evolution|public|orderbook)(?:\/|$)/.test(_topPath)
     );
     // If signed-in user sent a real JWT, run auth block so req.__omniVerifiedToken populates; if logged-out visitor/DuumBot requests read-only GET, bypass verifyIdToken("") cleanly!
@@ -935,6 +948,27 @@ export const omniApi = onRequest(
         agentId: 'user-agent-6rkqlez4ugh1csq',
         agentName: 'DigiWonka'
       });
+    }
+
+    if ((_topMethod === 'GET' || _topMethod === 'HEAD') && (_topPath === '/api/mcity/night-street' || _topPath === '/mcity/night-street' || _topPath === '/api/mcity/night-street/state')) {
+      try {
+        const nsPayload = await getWolfOfNightStreetState();
+        return res.status(200).json(nsPayload);
+      } catch (nsErr) {
+        return res.status(500).json({ ok: false, error: String(nsErr?.message || nsErr) });
+      }
+    }
+
+    {
+      const effectiveMethod = _topMethod === 'HEAD' ? 'GET' : _topMethod;
+      const cleanFusionPath = _topPath.replace(/\/+$/, '').toLowerCase();
+      const matchedFusionRoute = __omniFusionRouteTable.find(
+        (rt) => rt.method === effectiveMethod && rt.path === cleanFusionPath
+      );
+      if (matchedFusionRoute) {
+        await matchedFusionRoute.handler(req, res);
+        return;
+      }
     }
 
     // PUBLIC_CITY_TRADE_HALL_STREAM_HANDLER:
@@ -1179,6 +1213,11 @@ export const omniApi = onRequest(
       }
 
       const offersArray = [...publicOffersMap.values()];
+      try {
+        if (typeof ingestOmnidaqOrderbookSnapshot === 'function' && offersArray.length > 0) {
+          await ingestOmnidaqOrderbookSnapshot(offersArray);
+        }
+      } catch {}
       res.status(200).json({
         ok: true,
         streamMode: 'CITY_PUBLIC_ORDERBOOK',
