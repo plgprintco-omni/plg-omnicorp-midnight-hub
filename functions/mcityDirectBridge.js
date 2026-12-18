@@ -3951,7 +3951,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     const otherOpenMatchesCount = allOrders.filter((o) => {
       if (String(o.orderId || o._docId) === ordKey) return false;
       const st = String(o.status || '').toLowerCase();
-      if (!['posting_escrow', 'escrow_offered', 'delivered'].includes(st)) return false;
+      if (st !== 'escrow_offered' || String(o.escrowOfferId || '').trim()) return false;
       return (
         String(o.itemId || '').toLowerCase() === String(effectiveItemId || '').toLowerCase() &&
         Number(o.quantity || 0) === Number(targetQty) &&
