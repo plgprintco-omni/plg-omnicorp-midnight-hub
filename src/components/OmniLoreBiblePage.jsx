@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
 
+const DEFAULT_WORLD_ASSETS = [
+  { id: 'rooftop-bison-farms', shortLabel: 'Bison Farms', x: 138, y: 86, color: '#10b981', glyph: '🌱', assetPath: '/holomap/rooftop-bison-farms.png' },
+  { id: 'canal-eddy-baromnie', shortLabel: 'BARÓMNIÉ Pier', x: 144, y: 272, color: '#38bdf8', glyph: '🚢', assetPath: '/holomap/canal-eddy-fishing-dock.png' },
+  { id: 'central-workshops-stove', shortLabel: 'Central Stove', x: 342, y: 184, color: '#f59e0b', glyph: '🔥', assetPath: '/holomap/central-workshops-stove.png' },
+  { id: 'cypher-hacker-pantry', shortLabel: 'Cipher Uplink', x: 432, y: 82, color: '#22d3ee', glyph: '💻', assetPath: '/holomap/cypher-hacker-pantry.png' },
+  { id: 'wolf-night-street', shortLabel: 'Night St Bourse', x: 448, y: 244, color: '#fbbf24', glyph: '🐺', assetPath: '/holomap/wolf-of-night-street-transparent.svg' },
+  { id: 'xao-governance-senate', shortLabel: 'XAO Senate', x: 304, y: 288, color: '#34d399', glyph: '🏛️', assetPath: '/holomap/datas%20sauce%20packets%204%20tier.webp' },
+  { id: 'adahall-maestro-studio', shortLabel: 'ADA Hall Studio', x: 598, y: 96, color: '#e879f9', glyph: '🎵', assetPath: '/holomap/mcity-nyx.jpeg' },
+  { id: 'holomall-broadcast-stage', shortLabel: 'HoloMall Stage', x: 552, y: 192, color: '#ec4899', glyph: '🏆', assetPath: '/holomap/holomall-judge-broadcast-stage.png' },
+  { id: 'battle-world-sgate', shortLabel: 'Battle World S-Gate', x: 632, y: 274, color: '#a855f7', glyph: '🛡️', assetPath: '/holomap/BWSG-teir-holo.jpeg' }
+];
+
 export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZero }) {
   const [feed, setFeed] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -65,6 +77,7 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
   });
 
   const radarBlips = Array.isArray(feed?.radarBlips) ? feed.radarBlips : [];
+  const worldAssets = Array.isArray(feed?.worldAssets) && feed.worldAssets.length > 0 ? feed.worldAssets : DEFAULT_WORLD_ASSETS;
 
   return (
     <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5 font-mono space-y-5">
@@ -86,7 +99,7 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
               Midnight City <span className="text-amber-300">LoreBible</span> — Highlights, Events, Ground Zero Blips &amp; Co-Op Chronicles
             </h1>
             <p className="text-xs text-slate-300 mt-1 max-w-4xl">
-              Every confirmed <strong>Ground Zero (Level 0)</strong> enlistment and <strong>Co-Op Story Weaver</strong> campaign automatically uploads its Game Mod Report to Firebase Storage, alerts <strong>DigiWonka</strong>, and inscribes its sector blip into the live chronicle below.
+              Every confirmed <strong>Ground Zero (Level 0)</strong> enlistment and <strong>Co-Op Story Weaver</strong> campaign automatically uploads its Game Mod Report to Firebase Storage, alerts <strong>DigiWonka</strong>, and inscribes its sector blip beside all Sector 74 Holomap landmarks below.
             </p>
           </div>
 
@@ -165,9 +178,9 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
         <div className="lg:col-span-5 rounded-2xl border border-cyan-500/40 bg-[#06101d] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
-              🛰️ Live Ground Zero &amp; Co-Op Holomap Radar ({radarBlips.length + 4} Signals)
+              🛰️ Sector 74 Holomap Assets &amp; Live Blips ({worldAssets.length + radarBlips.length})
             </span>
-            <span className="text-[10px] text-amber-300 font-bold">● Pulse = Lv.0 Basic Blip</span>
+            <span className="text-[10px] text-amber-300 font-bold">★ Gold Tag = Lv.0 Recruit Blip</span>
           </div>
 
           <svg viewBox="0 0 740 360" className="w-full h-auto rounded-xl border border-cyan-500/25 bg-[#040914]">
@@ -175,28 +188,41 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
               {[60, 120, 180, 240, 300].map((y) => <line key={y} x1="15" y1={y} x2="725" y2={y} />)}
               {[120, 260, 400, 540, 660].map((x) => <line key={x} x1={x} y1="15" x2={x} y2="345" />)}
             </g>
-            {[
-              { label: '🎩 DigiWonka Uplink', x: 420, y: 82, c: '#22d3ee' },
-              { label: '🐺 Night St Bourse', x: 446, y: 230, c: '#f59e0b' },
-              { label: '🎵 ADA Hall × Maestro', x: 608, y: 108, c: '#e879f9' },
-              { label: '🚢 BARÓMNIÉ Pier', x: 145, y: 265, c: '#10b981' }
-            ].map((anc) => (
-              <g key={anc.label}>
-                <circle cx={anc.x} cy={anc.y} r="16" fill={anc.c} fillOpacity="0.2" stroke={anc.c} strokeWidth="2" />
-                <text x={anc.x} y={anc.y + 30} textAnchor="middle" fill="#fde047" fontSize="10" fontWeight="900">{anc.label}</text>
+
+            {/* All 9 Real Project Holomap Assets */}
+            {worldAssets.map((lm) => (
+              <g key={lm.id}>
+                <clipPath id={`lb-clip-${lm.id}`}>
+                  <circle cx={lm.x} cy={lm.y} r="15" />
+                </clipPath>
+                <circle cx={lm.x} cy={lm.y} r="17" fill="#071326" stroke={lm.color} strokeWidth="2" />
+                <image
+                  href={lm.assetPath}
+                  x={lm.x - 15}
+                  y={lm.y - 15}
+                  width="30"
+                  height="30"
+                  preserveAspectRatio="xMidYMid slice"
+                  clipPath={`url(#lb-clip-${lm.id})`}
+                />
+                <text x={lm.x} y={lm.y + 28} textAnchor="middle" fill="#cbd5e1" fontSize="8.8" fontWeight="800">
+                  {lm.glyph} {lm.shortLabel}
+                </text>
               </g>
             ))}
 
+            {/* Confirmed Recruit Level 0 Basic Blips & Co-Op Squad Blips */}
             {radarBlips.map((bl) => {
               const bx = Number(bl.coords?.x || 320);
               const by = Number(bl.coords?.y || 180);
-              const col = bl.kind === 'COOP_STORY_MOD' ? '#e879f9' : (bl.accent || '#38bdf8');
+              const col = bl.kind === 'COOP_STORY_MOD' ? '#e879f9' : (bl.accent || '#fde047');
               return (
                 <g key={bl.modId}>
-                  <circle cx={bx} cy={by} r="13" fill={col} fillOpacity="0.22" stroke={col} strokeWidth="1.6" strokeDasharray="3 3" />
-                  <circle cx={bx} cy={by} r="5.5" fill="#ffffff" stroke={col} strokeWidth="2" />
-                  <text x={bx} y={by - 16} textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="800">
-                    {bl.agentCallsign}
+                  <circle cx={bx} cy={by} r="20" fill={col} fillOpacity="0.22" stroke="#fde047" strokeWidth="1.8" strokeDasharray="3 3" />
+                  <circle cx={bx} cy={by} r="6.5" fill="#fde047" stroke="#ffffff" strokeWidth="2" />
+                  <rect x={Math.max(10, Math.min(610, bx - 58))} y={Math.max(8, by - 32)} width="116" height="14" rx="4" fill="#fde047" />
+                  <text x={Math.max(68, Math.min(668, bx))} y={Math.max(18, by - 22)} textAnchor="middle" fill="#050915" fontSize="8.5" fontWeight="900">
+                    ★ {bl.agentCallsign}
                   </text>
                 </g>
               );
@@ -253,6 +279,11 @@ export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZer
                 <div className="text-xs text-cyan-300 font-bold">
                   Operative / Squad: <span className="text-white">{item.callsign}</span> ({item.handle}) • Mentor: <span className="text-fuchsia-300">{item.mentor}</span>
                 </div>
+                {Array.isArray(item.nearbyLandmarks) && item.nearbyLandmarks.length > 0 && (
+                  <div className="text-[11px] text-amber-200">
+                    📍 Surrounding Sector Assets: {item.nearbyLandmarks.join(' • ')}
+                  </div>
+                )}
                 <p className="text-xs text-slate-200 leading-relaxed">{item.summary}</p>
 
                 {Array.isArray(item.highlights) && item.highlights.length > 0 && (
