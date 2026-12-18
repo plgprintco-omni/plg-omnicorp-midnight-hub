@@ -2,6 +2,7 @@ import { compileUltimateMasterGameplan } from './omniMasterGameplanEngine.js';
 import { ingestOmnidaqOrderbookSnapshot, getWolfOfNightStreetState } from './omniNightStreetLedger.js';
 import { registerSyndicateXaoCoopRoutes } from './omniSyndicateXaoCoopBridge.js';
 import { registerHolomapWidgetRoutes } from './omniHolomapWidgetRoutes.js';
+import { registerGroundZeroAndLoreBibleRoutes, plugGeminiRunIntoDigiWonka } from './omniGroundZeroAndLoreBibleEngine.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
 
 const __omniFusionRouteTable = [];
@@ -12,6 +13,7 @@ const __omniFusionRouteTable = [];
   };
   registerSyndicateXaoCoopRoutes(miniApp);
   registerHolomapWidgetRoutes(miniApp);
+  registerGroundZeroAndLoreBibleRoutes(miniApp);
 })();
 import * as __cardputerCrypto from 'node:crypto';
 
@@ -739,7 +741,8 @@ export const omniApi = onRequest(
     _topPath.startsWith("/api/comms") ||
     _topPath.startsWith("/api/tempest") ||
     _topPath.startsWith("/api/saas") ||
-    _topPath.startsWith("/api/gemini");
+    _topPath.startsWith("/api/gemini") ||
+    _topPath.startsWith("/api/mods");
 
   const _isSignedHardwareOrWebhook =
     _topPath.startsWith("/api/tempest/webhook") ||
@@ -2553,6 +2556,17 @@ RULES: Protect Bridge Vault bottlenecks (Encrypted Packet, Data Chip, Security S
         }
         const rawText = typeof response.text === 'function' ? response.text() : response.text;
         const safeFiles = assertSafeGeneratedFiles(JSON.parse(rawText));
+        await plugGeminiRunIntoDigiWonka({
+          sourceRoute: '/api/gemini/recruit',
+          eventType: 'RECRUIT_FORGE_GEMINI_SYNTHESIS',
+          modelUsed: usedModel,
+          operatorUid: caller.uid,
+          operatorEmail: caller.email || '',
+          operatorHandle: cleanForm.handle,
+          agentCallsign: cleanForm.agentName,
+          sectorLabel: cleanForm.track.label,
+          summary: `Recruit Forge Gemini synthesis (${usedModel}) for ${cleanForm.agentName} (${cleanForm.handle}) on track ${cleanForm.track.label}.`
+        }).catch(() => {});
         return res.json({ ok: true, model: usedModel, usedByok: Boolean(tenantGeminiKey), ...safeFiles });
       }
 

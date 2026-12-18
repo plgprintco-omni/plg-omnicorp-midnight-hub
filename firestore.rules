@@ -35,6 +35,26 @@ service cloud.firestore {
       allow read: if isFounder();
       allow write: if false;
     }
+    match /omni_lorebible_entries/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /omni_ground_zero_mods/{modId} {
+      allow read: if isFounder() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow write: if false;
+    }
+    match /omni_coop_mods/{coopModId} {
+      allow read: if isFounder() || (isSignedIn() && request.auth.uid in resource.data.authorizedUids);
+      allow write: if false;
+    }
+    match /omni_mod_reports_archive/{modId} {
+      allow read: if isFounder() || (isSignedIn() && request.auth.uid in resource.data.authorizedUids);
+      allow write: if false;
+    }
+    match /omni_digiwonka_inbox/{runId} {
+      allow read: if isFounder();
+      allow write: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

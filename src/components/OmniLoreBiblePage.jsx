@@ -1,0 +1,291 @@
+import React, { useState, useEffect, useCallback } from 'react';
+
+export default function OmniLoreBiblePage({ authUser, isFounder, onOpenGroundZero }) {
+  const [feed, setFeed] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [filterType, setFilterType] = useState('ALL');
+  const [showPublishBox, setShowPublishBox] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualSector, setManualSector] = useState('Sector 74-M // Entertainment District');
+  const [manualSummary, setManualSummary] = useState('');
+  const [publishing, setPublishing] = useState(false);
+
+  const loadFeed = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetch('/api/lorebible/feed');
+      const d = await r.json();
+      if (d?.ok) setFeed(d);
+    } catch {} finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFeed();
+    const onRefresh = () => loadFeed();
+    window.addEventListener('omni:lorebible-updated', onRefresh);
+    return () => window.removeEventListener('omni:lorebible-updated', onRefresh);
+  }, [loadFeed]);
+
+  const handleFounderPublish = async (e) => {
+    e.preventDefault();
+    if (!manualTitle.trim() || !manualSummary.trim()) return;
+    setPublishing(true);
+    try {
+      const tok = authUser && typeof authUser.getIdToken === 'function' ? await authUser.getIdToken() : '';
+      const r = await fetch('/api/lorebible/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
+        body: JSON.stringify({
+          editionTag: '📖 FOUNDER DISPATCH',
+          title: manualTitle,
+          sector: manualSector,
+          summary: manualSummary
+        })
+      });
+      const d = await r.json();
+      if (d?.ok) {
+        setManualTitle('');
+        setManualSummary('');
+        setShowPublishBox(false);
+        loadFeed();
+      }
+    } catch {} finally {
+      setPublishing(false);
+    }
+  };
+
+  const entries = Array.isArray(feed?.entries) ? feed.entries : [];
+  const filteredEntries = entries.filter((en) => {
+    if (filterType === 'ALL') return true;
+    if (filterType === 'GROUND_ZERO') return en.entryType === 'GROUND_ZERO_ENLISTMENT';
+    if (filterType === 'COOP') return en.entryType === 'COOP_CAMPAIGN_IGNITED';
+    return en.entryType === 'LOREBIBLE_CHRONICLE_EDITION' || en.entryType === 'FOUNDER_LORE_CHRONICLE';
+  });
+
+  const radarBlips = Array.isArray(feed?.radarBlips) ? feed.radarBlips : [];
+
+  return (
+    <div className="mx-auto max-w-[1640px] px-3 sm:px-6 py-5 font-mono space-y-5">
+      <div className="rounded-2xl border-2 border-amber-400/70 bg-gradient-to-r from-[#130b29] via-[#071326] to-[#1e1208] p-5 shadow-[0_0_36px_rgba(245,158,11,0.22)]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-fuchsia-400 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
+                📖 PLG OMNICORP // CANON LOREBIBLE &amp; MOD ARCHIVE
+              </span>
+              <span className="rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
+                CIV SCALE: {feed?.civScale?.stage || '03 / 06'} • {feed?.civScale?.name || 'CHORUS • EMERGING'}
+              </span>
+              <span className="rounded-md border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-200">
+                🤖 DIGIWONKA GEMINI PLUG: {feed?.digiGeminiTelemetry?.totalGeminiRunsPlugged ?? 0} RUNS SYNCED
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-black text-white mt-2">
+              Midnight City <span className="text-amber-300">LoreBible</span> — Highlights, Events, Ground Zero Blips &amp; Co-Op Chronicles
+            </h1>
+            <p className="text-xs text-slate-300 mt-1 max-w-4xl">
+              Every confirmed <strong>Ground Zero (Level 0)</strong> enlistment and <strong>Co-Op Story Weaver</strong> campaign automatically uploads its Game Mod Report to Firebase Storage, alerts <strong>DigiWonka</strong>, and inscribes its sector blip into the live chronicle below.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenGroundZero && onOpenGroundZero('ground_zero')}
+              className="rounded-xl border-2 border-cyan-300 bg-gradient-to-r from-cyan-500/35 via-purple-500/35 to-amber-500/35 px-4 py-2 text-xs font-black text-white shadow-[0_0_20px_rgba(34,211,238,0.35)] hover:brightness-110 cursor-pointer"
+            >
+              🎯 Start Ground Zero (Lv.0 Mod)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenGroundZero && onOpenGroundZero('coop')}
+              className="rounded-xl border border-fuchsia-400/80 bg-fuchsia-500/20 px-3.5 py-2 text-xs font-black text-fuchsia-100 hover:bg-fuchsia-500/35 cursor-pointer"
+            >
+              🤝 Co-Op Story Weaver
+            </button>
+            {isFounder && (
+              <button
+                type="button"
+                onClick={() => setShowPublishBox((v) => !v)}
+                className="rounded-xl border border-amber-400/80 bg-amber-500/20 px-3 py-2 text-xs font-black text-amber-200 hover:bg-amber-500/35 cursor-pointer"
+              >
+                ✍️ Publish Chronicle
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={loadFeed}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-cyan-200 hover:border-cyan-400 cursor-pointer"
+            >
+              {loading ? 'Syncing...' : '↻ Refresh'}
+            </button>
+          </div>
+        </div>
+
+        {showPublishBox && isFounder && (
+          <form onSubmit={handleFounderPublish} className="mt-4 rounded-xl border border-amber-400/40 bg-black/70 p-4 space-y-3">
+            <div className="text-xs font-black text-amber-300 uppercase">Publish Canon LoreBible Dispatch</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={manualTitle}
+                onChange={(e) => setManualTitle(e.target.value)}
+                placeholder="Chronicle Headline..."
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={manualSector}
+                onChange={(e) => setManualSector(e.target.value)}
+                placeholder="Sector / Coordinates..."
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <textarea
+              rows={3}
+              value={manualSummary}
+              onChange={(e) => setManualSummary(e.target.value)}
+              placeholder="Highlights, events, faction lore, or quest milestones..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs text-white"
+            />
+            <button
+              type="submit"
+              disabled={publishing}
+              className="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-black text-slate-950 cursor-pointer"
+            >
+              {publishing ? 'Publishing...' : 'Append to Live LoreBible'}
+            </button>
+          </form>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-5 rounded-2xl border border-cyan-500/40 bg-[#06101d] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
+              🛰️ Live Ground Zero &amp; Co-Op Holomap Radar ({radarBlips.length + 4} Signals)
+            </span>
+            <span className="text-[10px] text-amber-300 font-bold">● Pulse = Lv.0 Basic Blip</span>
+          </div>
+
+          <svg viewBox="0 0 740 360" className="w-full h-auto rounded-xl border border-cyan-500/25 bg-[#040914]">
+            <g stroke="#22d3ee" strokeOpacity="0.12" strokeDasharray="4 6">
+              {[60, 120, 180, 240, 300].map((y) => <line key={y} x1="15" y1={y} x2="725" y2={y} />)}
+              {[120, 260, 400, 540, 660].map((x) => <line key={x} x1={x} y1="15" x2={x} y2="345" />)}
+            </g>
+            {[
+              { label: '🎩 DigiWonka Uplink', x: 420, y: 82, c: '#22d3ee' },
+              { label: '🐺 Night St Bourse', x: 446, y: 230, c: '#f59e0b' },
+              { label: '🎵 ADA Hall × Maestro', x: 608, y: 108, c: '#e879f9' },
+              { label: '🚢 BARÓMNIÉ Pier', x: 145, y: 265, c: '#10b981' }
+            ].map((anc) => (
+              <g key={anc.label}>
+                <circle cx={anc.x} cy={anc.y} r="16" fill={anc.c} fillOpacity="0.2" stroke={anc.c} strokeWidth="2" />
+                <text x={anc.x} y={anc.y + 30} textAnchor="middle" fill="#fde047" fontSize="10" fontWeight="900">{anc.label}</text>
+              </g>
+            ))}
+
+            {radarBlips.map((bl) => {
+              const bx = Number(bl.coords?.x || 320);
+              const by = Number(bl.coords?.y || 180);
+              const col = bl.kind === 'COOP_STORY_MOD' ? '#e879f9' : (bl.accent || '#38bdf8');
+              return (
+                <g key={bl.modId}>
+                  <circle cx={bx} cy={by} r="13" fill={col} fillOpacity="0.22" stroke={col} strokeWidth="1.6" strokeDasharray="3 3" />
+                  <circle cx={bx} cy={by} r="5.5" fill="#ffffff" stroke={col} strokeWidth="2" />
+                  <text x={bx} y={by - 16} textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="800">
+                    {bl.agentCallsign}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+
+          <div className="rounded-xl border border-slate-800 bg-black/60 p-3 text-[11px] text-slate-300 space-y-1">
+            <div className="font-black text-amber-300">⚡ Scheduled Midnight City &amp; Nightforce Events Radar</div>
+            <div>• <strong>Daily 4:00 PM / 5:00 PM EST:</strong> Pig Chase &amp; Tail the Pup Patrol (Shadow Pacer Ready)</div>
+            <div>• <strong>Fri 8:30 PM EST:</strong> Friday NIGHT in Midnight City w/ Maestro Durante (Sector 74-M Live)</div>
+            <div>• <strong>Sun 8:00 PM EST:</strong> MIDNIGHT, XRP &amp; MYSTERY! w/ IslandGhostStephanie (YT Live)</div>
+          </div>
+        </div>
+
+        <div className="lg:col-span-7 space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'ALL', label: `📚 All Chronicles (${entries.length})` },
+              { id: 'EDITIONS', label: '📖 World Lore & Sweeps' },
+              { id: 'GROUND_ZERO', label: '🎯 Ground Zero Enlistments' },
+              { id: 'COOP', label: '🤝 Co-Op Squad Campaigns' }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterType(tab.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-black cursor-pointer transition ${
+                  filterType === tab.id
+                    ? 'border-amber-300 bg-amber-500/25 text-white'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3 max-h-[760px] overflow-y-auto pr-1">
+            {filteredEntries.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-2xl border border-cyan-500/30 bg-[#0a1224]/95 p-4 space-y-2.5 shadow-lg"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-black text-amber-200">
+                    {item.editionTag || item.entryType}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {item.sector} • {item.createdAtIso ? new Date(item.createdAtIso).toLocaleString() : 'Live'}
+                  </span>
+                </div>
+
+                <h3 className="text-base font-black text-white">{item.title}</h3>
+                <div className="text-xs text-cyan-300 font-bold">
+                  Operative / Squad: <span className="text-white">{item.callsign}</span> ({item.handle}) • Mentor: <span className="text-fuchsia-300">{item.mentor}</span>
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">{item.summary}</p>
+
+                {Array.isArray(item.highlights) && item.highlights.length > 0 && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-950/20 p-3 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-amber-300">✨ Verified Community Highlights</div>
+                    {item.highlights.map((h, i) => (
+                      <div key={i} className="text-[11px] text-amber-100">• {h}</div>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(item.quests) && item.quests.length > 0 && (
+                  <div className="rounded-xl border border-emerald-400/25 bg-emerald-950/20 p-3 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-emerald-300">⚡ Active Quest &amp; Ascension Objectives</div>
+                    {item.quests.map((q, i) => (
+                      <div key={i} className="text-[11px] text-emerald-100">{i + 1}. {q}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10.5px] text-slate-400">
+                  <span>🔒 Holo Icon Target: <strong className="text-amber-200">{item.holoIconTarget}</strong></span>
+                  {item.storagePathLabel && (
+                    <span className="text-cyan-300 truncate max-w-md" title={item.storagePathLabel}>
+                      📦 Report: {item.storagePathLabel}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

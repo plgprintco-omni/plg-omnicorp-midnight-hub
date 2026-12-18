@@ -88,6 +88,8 @@ import WolfOfNightStreetModal from './components/WolfOfNightStreetModal.jsx';
 import LuckyHashSyndicateDeck from './components/LuckyHashSyndicateDeck.jsx';
 import XaoSenateAndCoopDrawer from './components/XaoSenateAndCoopDrawer.jsx';
 import HolomapWidgetPopup from './components/HolomapWidgetPopup.jsx';
+import OmniLoreBiblePage from './components/OmniLoreBiblePage.jsx';
+import GroundZeroModFoundryModal from './components/GroundZeroModFoundryModal.jsx';
 
 import MidnightGeminiConsole from './components/MidnightGeminiConsole';
 function parseCsvRow(line) {
@@ -347,6 +349,7 @@ export default function App() {
     : omniTopPage === 'agent_comms' ? 'tandem_loyalty'
     : omniTopPage === 'daily_review' ? 'daily_review_only'
     : omniTopPage === 'casino' ? 'casino_only'
+    : omniTopPage === 'lorebible' ? 'lorebible_only'
     : digiSubSection;
   const setOmniWorkspaceTab = React.useCallback((tabId) => {
     if (tabId === 'tempest_desk') setOmniTopPage('tempest');
@@ -1101,6 +1104,7 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 { id: 'agent_comms', label: '💬 AGENT COMMS & CO-OP', cls: 'border-violet-400 bg-violet-500/25 text-white shadow-[0_0_16px_rgba(167,139,250,0.35)]' },
                 { id: 'daily_review', label: '📈 DAILY REVIEW', cls: 'border-emerald-400 bg-emerald-500/25 text-white shadow-[0_0_16px_rgba(16,185,129,0.35)]' },
                 { id: 'casino', label: '🎰 NIGHTCASINO', cls: 'border-fuchsia-400 bg-fuchsia-500/25 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]' },
+                { id: 'lorebible', label: '📖 LOREBIBLE', cls: 'border-amber-300 bg-gradient-to-r from-amber-500/35 via-purple-500/30 to-cyan-500/30 text-white shadow-[0_0_18px_rgba(251,191,36,0.4)]' },
                 ...(isSuperAdmin
                   ? [{ id: 'super_admin', label: '👑 SUPER ADMIN', cls: 'border-amber-300 bg-gradient-to-r from-amber-500/40 to-rose-500/35 text-amber-50 shadow-[0_0_20px_rgba(245,158,11,0.5)]' }]
                   : [])
@@ -1125,6 +1129,14 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-ground-zero", { detail: { mode: "ground_zero" } }))}
+                className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border border-cyan-300 bg-gradient-to-r from-cyan-500/35 via-purple-500/30 to-amber-500/30 text-cyan-50 shadow-[0_0_16px_rgba(34,211,238,0.35)] hover:brightness-115 transition-all cursor-pointer"
+                title="Ground Zero (Level 0) Onboarding & Co-Op Story Mod Foundry"
+              >
+                🎯 GROUND ZERO
+              </button>
               <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent("omni:open-top-chef"))}
@@ -1293,6 +1305,17 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             onRefreshSaas={() => refreshSaasProfile(typeof user !== 'undefined' ? user : null)}
           />
         </div>
+      )}
+
+      {omniTopPage === 'lorebible' && (
+        <OmniLoreBiblePage
+          authUser={omniLiveAuthUser || authUser}
+          isFounder={Boolean(
+            (omniLiveAuthUser || authUser)?.email &&
+            ['plgprintco@gmail.com', 'okronny@plgomni.com'].includes(String((omniLiveAuthUser || authUser).email).toLowerCase())
+          )}
+          onOpenGroundZero={(mode) => window.dispatchEvent(new CustomEvent('omni:open-ground-zero', { detail: { mode: mode || 'ground_zero' } }))}
+        />
       )}
 
       {omniTopPage === 'daily_review' && (
@@ -2576,6 +2599,8 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
           <OmniTopChefHolomapModal />
       <OmniFusionOverlayController
         authUser={omniLiveAuthUser || authUser}
+        onGoogleSignIn={handleOmniGoogleSignIn}
+        onOpenLoreBible={() => setOmniTopPage('lorebible')}
         onOpenEnlistVault={() => setShowKeyVaultModal(true)}
         onSelectOfferOnMarket={handleFocusMarketOfferFromOmnidaq}
       />
@@ -2589,10 +2614,24 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
   );
 }
 
-function OmniFusionOverlayController({ authUser, onOpenEnlistVault, onSelectOfferOnMarket }) {
+function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible, onOpenEnlistVault, onSelectOfferOnMarket }) {
   const [showNightStreetModal, setShowNightStreetModal] = React.useState(false);
   const [xaoCoopOpen, setXaoCoopOpen] = React.useState(false);
   const [xaoCoopTab, setXaoCoopTab] = React.useState('xao');
+  const [groundZeroOpen, setGroundZeroOpen] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return Boolean(sp.get('coopInvite') || sp.get('groundZero') === '1');
+  });
+  const [groundZeroMode, setGroundZeroMode] = React.useState(() => {
+    if (typeof window === 'undefined') return 'ground_zero';
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get('coopInvite') ? 'coop' : 'ground_zero';
+  });
+  const [initialInviteCode] = React.useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('coopInvite') || '';
+  });
   const [authToken, setAuthToken] = React.useState('');
   const [widgetMode, setWidgetMode] = React.useState(() => {
     if (typeof window === 'undefined') return false;
@@ -2614,11 +2653,20 @@ function OmniFusionOverlayController({ authUser, onOpenEnlistVault, onSelectOffe
       setXaoCoopTab((ev && ev.detail && ev.detail.tab) || 'xao');
       setXaoCoopOpen(true);
     };
+    const onOpenGroundZero = (ev) => {
+      setGroundZeroMode((ev && ev.detail && ev.detail.mode) || 'ground_zero');
+      setGroundZeroOpen(true);
+    };
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'lorebible' && onOpenLoreBible) {
+      onOpenLoreBible();
+    }
     window.addEventListener('omni:open-night-street', onOpenNightStreet);
     window.addEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
+    window.addEventListener('omni:open-ground-zero', onOpenGroundZero);
     return () => {
       window.removeEventListener('omni:open-night-street', onOpenNightStreet);
       window.removeEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
+      window.removeEventListener('omni:open-ground-zero', onOpenGroundZero);
     };
   }, []);
 
@@ -2654,6 +2702,15 @@ function OmniFusionOverlayController({ authUser, onOpenEnlistVault, onSelectOffe
         isFounder={isFounder}
         authToken={authToken}
         onClose={() => setXaoCoopOpen(false)}
+      />
+      <GroundZeroModFoundryModal
+        open={groundZeroOpen}
+        initialMode={groundZeroMode}
+        initialInviteCode={initialInviteCode}
+        authUser={authUser}
+        onGoogleSignIn={onGoogleSignIn}
+        onOpenLoreBible={onOpenLoreBible}
+        onClose={() => setGroundZeroOpen(false)}
       />
     </>
   );
