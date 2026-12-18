@@ -4,6 +4,7 @@ import { registerSyndicateXaoCoopRoutes } from './omniSyndicateXaoCoopBridge.js'
 import { registerHolomapWidgetRoutes } from './omniHolomapWidgetRoutes.js';
 import { registerGroundZeroAndLoreBibleRoutes, plugGeminiRunIntoDigiWonka } from './omniGroundZeroAndLoreBibleEngine.js';
 import { registerDigiDropPublicRoutes } from './omniDigiDropPublicBridge.js';
+import { registerCompanionAndSauceRoutes } from './omniCompanionAndSauceEngine.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
 
 const __omniFusionRouteTable = [];
@@ -16,6 +17,7 @@ const __omniFusionRouteTable = [];
   registerHolomapWidgetRoutes(miniApp);
   registerGroundZeroAndLoreBibleRoutes(miniApp);
   registerDigiDropPublicRoutes(miniApp);
+  registerCompanionAndSauceRoutes(miniApp);
 })();
 import * as __cardputerCrypto from 'node:crypto';
 
@@ -744,7 +746,8 @@ export const omniApi = onRequest(
     _topPath.startsWith("/api/tempest") ||
     _topPath.startsWith("/api/saas") ||
     _topPath.startsWith("/api/gemini") ||
-    _topPath.startsWith("/api/mods");
+    _topPath.startsWith("/api/mods") ||
+    _topPath.startsWith("/api/companion");
 
   const _isSignedHardwareOrWebhook =
     _topPath.startsWith("/api/tempest/webhook") ||

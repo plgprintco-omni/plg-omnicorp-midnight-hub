@@ -91,6 +91,7 @@ import HolomapWidgetPopup from './components/HolomapWidgetPopup.jsx';
 import OmniLoreBiblePage from './components/OmniLoreBiblePage.jsx';
 import GroundZeroModFoundryModal from './components/GroundZeroModFoundryModal.jsx';
 import DigiWonkaSplashAndDeliverableModal from './components/DigiWonkaSplashAndDeliverableModal.jsx';
+import OmniSoulCompanionAndSauceModal from './components/OmniSoulCompanionAndSauceModal.jsx';
 
 import MidnightGeminiConsole from './components/MidnightGeminiConsole';
 function parseCsvRow(line) {
@@ -1150,6 +1151,14 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
                 title="Standalone DigiDrop Shop — Only OMNIhub Account needed to shop, no API key required! (/digidrop-shop)"
               >
                 🛍️ DIGIDROP SHOP
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-soul-companion"))}
+                className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border border-emerald-300 bg-gradient-to-r from-emerald-500/35 via-cyan-500/30 to-fuchsia-500/35 text-emerald-50 shadow-[0_0_16px_rgba(16,185,129,0.35)] hover:brightness-115 transition-all cursor-pointer"
+                title="Talk to Your Soul-Adaptive Companion & Unlock Badge-Gated Event .MD Data Sauce Injections"
+              >
+                🧠 SOUL &amp; SAUCE
               </button>
               <button
                 type="button"
@@ -2638,6 +2647,11 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
 
 function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible, onOpenEnlistVault, onSelectOfferOnMarket }) {
   const [showNightStreetModal, setShowNightStreetModal] = React.useState(false);
+  const [soulCompanionOpen, setSoulCompanionOpen] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get('companion') === '1' || (window.location.pathname.toLowerCase().split('/').filter(Boolean)[0] || '') === 'companion';
+  });
   const [xaoCoopOpen, setXaoCoopOpen] = React.useState(false);
   const [xaoCoopTab, setXaoCoopTab] = React.useState('xao');
   const [digiDropInitialTab, setDigiDropInitialTab] = React.useState(() => {
@@ -2709,6 +2723,8 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
       setDigiDropInitialTab((ev && ev.detail && ev.detail.tab) || 'builder');
       setDigiDropSplashOpen(true);
     };
+    const onOpenSoulCompanion = () => setSoulCompanionOpen(true);
+    window.addEventListener('omni:open-soul-companion', onOpenSoulCompanion);
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'lorebible' && onOpenLoreBible) {
       onOpenLoreBible();
     }
@@ -2721,6 +2737,7 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
       window.removeEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
       window.removeEventListener('omni:open-ground-zero', onOpenGroundZero);
       window.removeEventListener('omni:open-digidrop-splash', onOpenDigiDrop);
+      window.removeEventListener('omni:open-soul-companion', onOpenSoulCompanion);
     };
   }, []);
 
@@ -2756,6 +2773,12 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
         isFounder={isFounder}
         authToken={authToken}
         onClose={() => setXaoCoopOpen(false)}
+      />
+      <OmniSoulCompanionAndSauceModal
+        open={soulCompanionOpen}
+        authUser={authUser}
+        onGoogleSignIn={onGoogleSignIn}
+        onClose={() => setSoulCompanionOpen(false)}
       />
       <GroundZeroModFoundryModal
         open={groundZeroOpen}

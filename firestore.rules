@@ -55,6 +55,14 @@ service cloud.firestore {
       allow read: if isFounder();
       allow write: if false;
     }
+    match /omni_user_event_badges/{uid} {
+      allow read: if isFounder() || (isSignedIn() && request.auth.uid == uid);
+      allow write: if false;
+    }
+    match /omni_companion_chats/{chatId} {
+      allow read: if false;
+      allow write: if false;
+    }
     match /omni_digidrop_orders/{orderId} {
       allow read: if isFounder() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow write: if false;
