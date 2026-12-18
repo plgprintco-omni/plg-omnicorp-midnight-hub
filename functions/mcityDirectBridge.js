@@ -348,7 +348,16 @@ export async function resolveMcityCredentials(req = null, params = {}) {
     process.env.__OMNI_ACTIVE_CRON_EXECUTION === "1" ||
     r.__omniInternalCron === true
   );
-  const isVerifiedFounder = Boolean(email === "plgprintco@gmail.com" || r.__omniFounderVerified === true);
+  const tokenIsVerifiedGoogle = Boolean(
+    verifiedTok &&
+    verifiedTok.email_verified === true &&
+    String((verifiedTok.firebase && verifiedTok.firebase.sign_in_provider) || "").toLowerCase() === "google.com"
+  );
+  const isVerifiedFounder = Boolean(
+    r.__omniFounderVerified === true ||
+    (isInternalCron && email === "plgprintco@gmail.com") ||
+    (tokenIsVerifiedGoogle && (email === "plgprintco@gmail.com" || email === "okronny@plgomni.com"))
+  );
 
   const pinnedObserverUrl = "https://midnight.city/observer";
   const pinnedApiBase = "https://midnight.city";
@@ -2619,16 +2628,26 @@ export async function runAutonomousTempestFulfillment(creds, specificOrderId = n
   }
 
   const db = getDb();
-  const snap = await db.collection('tempest_orders').limit(30).get();
+  const openLegacyStatuses = ['queued', 'pending', 'crafting', 'awaiting_materials', 'posting_escrow'];
+  let snap;
+  try {
+    snap = specificOrderId
+      ? await db.collection('tempest_orders').get()
+      : await db.collection('tempest_orders').where('status', 'in', openLegacyStatuses).get();
+  } catch {
+    snap = await db.collection('tempest_orders').get();
+  }
   const activeOrders = [];
   snap.forEach((doc) => {
     const d = doc.data() || {};
+    if (d.archived) return;
     const st = String(d.status || 'queued').toLowerCase();
     if (specificOrderId && (d.orderId || doc.id) !== specificOrderId) return;
-    if (['queued', 'pending', 'crafting', 'awaiting_materials'].includes(st)) {
+    if (openLegacyStatuses.includes(st)) {
       activeOrders.push({ ...d, orderId: d.orderId || doc.id });
     }
   });
+  activeOrders.sort((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')));
 
   if (activeOrders.length === 0) {
     return { ok: true, triggered: false, reason: 'No active Tempest dispatches pending fulfillment.' };
@@ -2842,20 +2861,46 @@ export async function runAutonomousTempestFulfillment(creds, specificOrderId = n
     if (!legacyClaimed) {
       return { ok: true, triggered: false, orderId: oid, skippedAlreadyClaimed: true, summary: 'Tempest Order #' + oid + ' already claimed by concurrent run.' };
     }
-    const offerExec = await executeSafeCityAction(
-      creds,
-      {
-        kind: 'offer_trade',
-        giveItemId: itemId,
-        giveQuantity: needQty,
-        wantItemId: 'crystal',
-        wantQuantity: 2,
-        takerAgentId: buyer.id,
-        label: `Auto-Deliver Tempest #${oid}: ${needQty}x ${itemId} -> ${buyer.display} (2c)`
-      },
-      { fromAutonomousLoop: true }
-    );
-    stepsTaken.push(`Posted Named 2c Offer -> ${buyer.display}`);
+    const existingOpenForBuyer = (Array.isArray(snapshot?.tradeOffers) ? snapshot.tradeOffers : []).find((o) => {
+      const gId = String(o.giveItemId || o.offerItemId || o.give?.itemId || '').toLowerCase();
+      const gQty = Number(o.giveQuantity ?? o.offerQuantity ?? o.give?.quantity ?? 0);
+      const wQty = Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 0);
+      const tId = String(o.takerAgentId || o.recipientAgentId || o.targetAgentId || '').trim();
+      return gId === itemId && gQty === needQty && wQty <= 5 && (!tId || tId === String(buyer.id));
+    });
+    let offerExec = null;
+    if (existingOpenForBuyer) {
+      offerExec = { adoptedExistingOffer: true, offerId: existingOpenForBuyer.offerId || existingOpenForBuyer.id || '' };
+      stepsTaken.push(`Adopted Existing Open 2c Offer -> ${buyer.display}`);
+    } else {
+      try {
+        offerExec = await executeSafeCityAction(
+          creds,
+          {
+            kind: 'offer_trade',
+            giveItemId: itemId,
+            giveQuantity: needQty,
+            wantItemId: 'crystal',
+            wantQuantity: 2,
+            takerAgentId: buyer.id,
+            label: `Auto-Deliver Tempest #${oid}: ${needQty}x ${itemId} -> ${buyer.display} (2c)`
+          },
+          { fromAutonomousLoop: true }
+        );
+      } catch (legacyOfferErr) {
+        await legacyRef.set(
+          {
+            status: 'queued',
+            offerClaimLockedAtMs: 0,
+            lastOfferError: String(legacyOfferErr?.message || legacyOfferErr),
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        ).catch(() => {});
+        throw legacyOfferErr;
+      }
+      stepsTaken.push(`Posted Named 2c Offer -> ${buyer.display}`);
+    }
 
     if (buyer.peerObj?.isOnSameMap) {
       await executeSafeCityAction(
@@ -3658,11 +3703,26 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     return { active: false, skippedNoKey: true };
   }
   const db = getDb();
-  const ordersSnap = await db.collection('omniTempestOrders').limit(60).get();
+  let ordersSnap;
+  try {
+    ordersSnap = await db.collection('omniTempestOrders').where('archived', '==', false).get();
+    if (ordersSnap.empty) {
+      ordersSnap = await db
+        .collection('omniTempestOrders')
+        .where('status', 'in', ['queued', 'pending', 'crafting', 'gathering', 'awaiting_materials', 'posting_escrow', 'escrow_offered'])
+        .get();
+    }
+  } catch {
+    ordersSnap = await db.collection('omniTempestOrders').get();
+  }
   if (ordersSnap.empty) return { active: false };
 
   const allOrders = [];
-  ordersSnap.forEach((doc) => allOrders.push({ _docId: doc.id, ...doc.data() }));
+  ordersSnap.forEach((doc) => {
+    const d = doc.data() || {};
+    if (!d.archived) allOrders.push({ _docId: doc.id, ...d });
+  });
+  allOrders.sort((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')));
 
   let snapshot = preSnap || (await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false }));
   const lease = await ensureActiveObserverSession(creds).catch(() => null);
@@ -3847,31 +3907,6 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
   // CASE A: FULL QUANTITY READY IN BAG -> FREE 1 TRADE SLOT IF 5/5 & OFFER 2c TO RIMURU!
   // ---------------------------------------------------------------------------
   if (haveInBag >= targetQty) {
-    if (openAgentOffers.length >= 5) {
-      const publicListings = openAgentOffers
-        .filter((o) => Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 999) > 5)
-        .sort(
-          (a, b) =>
-            Number(a.wantQuantity ?? a.priceCrystals ?? a.want?.quantity ?? 999999) -
-            Number(b.wantQuantity ?? b.priceCrystals ?? b.want?.quantity ?? 999999)
-        );
-      const victim = publicListings[0] || openAgentOffers[0];
-      const victimId = String(victim?.offerId || victim?.id || '').trim();
-      if (victimId) {
-        await executeSafeCityAction(
-          creds,
-          {
-            kind: 'cancel_trade',
-            offerId: victimId,
-            tradeOfferId: victimId,
-            label: 'Tempest Priority #0: Clearing 1/5 Trade Slot for Rimuru 2c Delivery'
-          },
-          { fromAutonomousLoop: true }
-        );
-        await new Promise((r) => setTimeout(r, 1350));
-      }
-    }
-
     const resolvedTakerId =
       String(order.deliverToAgentId || '').trim() ||
       (await resolveAgentCallsignToId(creds, deliverToName, lease?.token || ''));
@@ -3886,13 +3921,14 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       label: '⚡ Tempest Priority #0 Delivery: ' + targetQty + 'x ' + itemId + ' -> 2c locked to ' + deliverToName
     };
 
-    // Atomic Firestore transaction claim so two concurrent runs NEVER offer the same order twice!
+    // 1) Atomic Firestore transaction claim FIRST (prevents two runs from both freeing a slot or double-offering!)
     const claimedOk = await db.runTransaction(async (tx) => {
       const freshDoc = await tx.get(docRef);
       const freshData = freshDoc.exists ? (freshDoc.data() || {}) : {};
       const curSt = String(freshData.status || '').toLowerCase();
-      const claimAge = Date.now() - Number(freshData.offerClaimLockedAtMs || 0);
-      if (['delivered', 'paid', 'settled', 'completed', 'escrow_offered'].includes(curSt) || (curSt === 'posting_escrow' && claimAge < 120000)) {
+      const lockTs = Number(freshData.offerClaimLockedAtMs || 0);
+      const claimAge = Date.now() - lockTs;
+      if (['delivered', 'paid', 'settled', 'completed', 'escrow_offered'].includes(curSt) || (curSt === 'posting_escrow' && lockTs > 0 && claimAge < 120000)) {
         return false;
       }
       tx.set(docRef, { status: 'posting_escrow', offerClaimLockedAtMs: Date.now(), updatedAt: new Date().toISOString() }, { merge: true });
@@ -3901,22 +3937,79 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     if (!claimedOk) {
       return { ok: true, active: false, skippedAlreadyClaimed: true, orderId: ordKey, summary: 'Order ' + ordKey + ' already claimed by another worker.' };
     }
-    let execOut = null;
-    try {
-      execOut = await executeSafeCityAction(creds, offerAction, { fromAutonomousLoop: true });
-    } catch (offerPostErr) {
-      await docRef.set({ status: 'queued', offerClaimLockedAtMs: 0, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
-      throw offerPostErr;
+
+    // 2) Re-check live open offers BEFORE freeing a slot or posting (adopts existing offer after a timeout or mid-post crash!)
+    const alreadyOpenMatch = (verifiedLiveOffersRead ? openAgentOffers : []).find((o) => {
+      const gId = String(o.giveItemId || o.offerItemId || o.give?.itemId || '').toLowerCase();
+      const gQty = Number(o.giveQuantity ?? o.offerQuantity ?? o.give?.quantity ?? 0);
+      const wQty = Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 0);
+      const tId = String(o.takerAgentId || o.recipientAgentId || o.targetAgentId || '').trim();
+      return gId === String(effectiveItemId || '').toLowerCase() && gQty === Number(targetQty) && wQty <= 5 && (!tId || tId === resolvedTakerId);
+    });
+
+    let postedOfferId = '';
+    if (alreadyOpenMatch) {
+      postedOfferId = String(alreadyOpenMatch.offerId || alreadyOpenMatch.id || '').trim();
+    } else {
+      // 3) Free a slot ONLY from public listings asking > 5 crystals (NEVER cancel an existing <= 5c Tempest offer!)
+      if (openAgentOffers.length >= 5) {
+        const publicListings = openAgentOffers
+          .filter((o) => Number(o.wantQuantity ?? o.priceCrystals ?? o.want?.quantity ?? 0) > 5)
+          .sort(
+            (a, b) =>
+              Number(a.wantQuantity ?? a.priceCrystals ?? a.want?.quantity ?? 999999) -
+              Number(b.wantQuantity ?? b.priceCrystals ?? b.want?.quantity ?? 999999)
+          );
+        const victim = publicListings[0] || null;
+        const victimId = String(victim?.offerId || victim?.id || '').trim();
+        if (!victimId) {
+          await docRef.set({ status: 'posting_escrow', offerClaimLockedAtMs: 0, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+          return {
+            ok: true,
+            active: true,
+            waitingForEscrowSlot: true,
+            orderId: ordKey,
+            summary: 'All 5 trade slots hold active Tempest escrow offers — waiting for Rimuru pickup instead of cancelling an escrow offer.'
+          };
+        }
+        await executeSafeCityAction(
+          creds,
+          {
+            kind: 'cancel_trade',
+            offerId: victimId,
+            tradeOfferId: victimId,
+            label: 'Tempest Priority #0: Clearing 1/5 Public (>5c) Trade Slot for Rimuru 2c Delivery'
+          },
+          { fromAutonomousLoop: true }
+        );
+        await new Promise((r) => setTimeout(r, 1350));
+      }
+
+      let execOut = null;
+      try {
+        execOut = await executeSafeCityAction(creds, offerAction, { fromAutonomousLoop: true });
+      } catch (offerPostErr) {
+        await docRef.set(
+          {
+            status: 'posting_escrow',
+            offerClaimLockedAtMs: 0,
+            lastOfferError: String(offerPostErr?.message || offerPostErr),
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        ).catch(() => {});
+        throw offerPostErr;
+      }
+      postedOfferId =
+        execOut?.submitResult?.response?.offerId ||
+        execOut?.submitResult?.response?.actionId ||
+        '';
     }
-    const postedOfferId =
-      execOut?.submitResult?.response?.offerId ||
-      execOut?.submitResult?.response?.actionId ||
-      '';
 
     const nowIso = new Date().toISOString();
     await docRef.set(
       {
-        status: 'delivered',
+        status: 'escrow_offered',
         escrowStatus: 'offered_2c_to_rimuru',
         archived: false,
         ...(resolvedTakerId ? { deliverToAgentId: resolvedTakerId } : {}),
@@ -3947,7 +4040,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
       deliverToAgentId: resolvedTakerId || undefined,
       offerId: postedOfferId || undefined,
       escrowPriceCrystals: 2,
-      status: 'delivered',
+      status: 'escrow_offered',
       offeredAt: nowIso
     });
 
@@ -5216,7 +5309,37 @@ async function enforceRequestAgentOwnership(req, params = {}, explicitAgentId = 
     return decision;
   }
 
-  // Lock/persist ownership binding on first verified control so no other user can ever hijack this agentId!
+  // Prove ownership with the player's own Midnight City API key before linking/claiming any unbound non-founder agent!
+  if ((!agentRecord || !agentRecord.ownerEmail) && decision.code !== "FOUNDER_AUTHORIZED") {
+    const playerToken = String((resolvedCreds && (resolvedCreds.apiToken || resolvedCreds.mcityApiKey)) || "").trim();
+    if (!playerToken || (resolvedCreds && resolvedCreds.isFounder)) {
+      return {
+        allowed: false,
+        status: 403,
+        code: "AGENT_OWNERSHIP_KEY_PROOF_REQUIRED",
+        message: "Provide your own Midnight City API key for this agent before claiming ownership."
+      };
+    }
+    const probeCreds = {
+      ...resolvedCreds,
+      agentId: targetAgentId,
+      apiToken: playerToken,
+      mcityApiKey: playerToken,
+      hasApiToken: true
+    };
+    const leaseProof = await ensureActiveObserverSession(probeCreds, { forceRefresh: true }).catch(() => null);
+    const verifiedLeaseAgentId = String((leaseProof && (leaseProof.agentId || leaseProof.id)) || "").trim();
+    if (!leaseProof || !leaseProof.token || (verifiedLeaseAgentId && verifiedLeaseAgentId !== targetAgentId)) {
+      return {
+        allowed: false,
+        status: 403,
+        code: "AGENT_KEY_OWNERSHIP_MISMATCH",
+        message: "Your Midnight City API key did not authenticate as agent " + targetAgentId + "."
+      };
+    }
+  }
+
+  // Lock/persist ownership binding only AFTER verified key ownership proof!
   if (db && targetAgentId && decision.ownerEmail) {
     try {
       if (!agentRecord || !agentRecord.ownerEmail) {
@@ -5225,6 +5348,7 @@ async function enforceRequestAgentOwnership(req, params = {}, explicitAgentId = 
           agentName: targetAgentName || (targetAgentId === "user-agent-6rkqlez4ugh1csq" ? "DigiWonka" : ""),
           ownerEmail: decision.ownerEmail,
           ownerUid: decision.ownerUid || authUser.uid,
+          keyOwnershipVerified: true,
           lockedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         }, { merge: true });
@@ -6917,7 +7041,22 @@ function registerMcityDirectRoutes(app) {
   app.get('/api/mcity/master-gameplan', async (req, res) => {
     try {
       const creds = await resolveMcityCredentials(req, req.query || {});
-      const targetId = String(req.query?.agentId || creds.agentId || 'user-agent-6rkqlez4ugh1csq').trim();
+      const requestedId = String(req.query?.agentId || (creds.isFounder ? 'user-agent-6rkqlez4ugh1csq' : creds.agentId) || '').trim();
+      if (!requestedId) {
+        return res.status(400).json({ ok: false, code: 'AGENT_ID_REQUIRED', error: 'Missing agentId.' });
+      }
+      if (!creds.isFounder) {
+        const access = await enforceRequestAgentOwnership(req, { ...(req.query || {}), agentId: requestedId });
+        if (!access.allowed) {
+          return res.status(access.status || 403).json({
+            ok: false,
+            blocked: true,
+            code: access.code || 'AGENT_OWNED_BY_OTHER_ACCOUNT',
+            error: access.message || access.error || 'Not authorized to read another operative skill plan.'
+          });
+        }
+      }
+      const targetId = requestedId;
       const brain = await loadHostedBrainState(targetId);
       const snap = creds.hasApiToken ? await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => ({})) : {};
       const gameplan = compileUltimateMasterGameplan({ snap, brain });

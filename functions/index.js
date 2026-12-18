@@ -776,13 +776,20 @@ export const omniApi = onRequest(
     req.user = decoded;
     req.uid = decoded.uid;
     req.email = String(decoded.email || "").toLowerCase();
-    req.__omniFounderVerified = (req.email === "plgprintco@gmail.com");
+    const isVerifiedGoogleSignIn = Boolean(
+      decoded.email_verified === true &&
+      String((decoded.firebase && decoded.firebase.sign_in_provider) || "").toLowerCase() === "google.com"
+    );
+    const callerEmail = String(decoded.email || "").trim().toLowerCase();
+    const isFounder = Boolean(
+      isVerifiedGoogleSignIn &&
+      (callerEmail === "plgprintco@gmail.com" || callerEmail === "okronny@plgomni.com")
+    );
+    req.__omniFounderVerified = Boolean(isVerifiedGoogleSignIn && callerEmail === "plgprintco@gmail.com");
     if (req.body && typeof req.body === "object" && !Array.isArray(req.body)) {
       req.body.__verifiedUid = decoded.uid;
       req.body.__verifiedEmail = req.email;
     }
-    const callerEmail = String(decoded.email || "").trim().toLowerCase();
-    const isFounder = callerEmail === "plgprintco@gmail.com" || callerEmail === "okronny@plgomni.com";
 
     const _earlyFounderOnlyPrefixes = [
       "/api/tempest",
@@ -830,6 +837,10 @@ export const omniApi = onRequest(
     }
 
     if ((_topMethod === 'GET' || _topMethod === 'HEAD') && (_topPath === '/api/mcity/contraband/state' || _topPath === '/mcity/contraband/state')) {
+      const nowMs = Date.now();
+      if (globalThis.__omniContrabandStateCache && (nowMs - globalThis.__omniContrabandStateCache.atMs) < 60000) {
+        return res.status(200).json(globalThis.__omniContrabandStateCache.payload);
+      }
       let realBagItems = [];
       let realCrystals = 0;
       try {
@@ -865,7 +876,7 @@ export const omniApi = onRequest(
         };
       });
       const totalRealBacked = cat.reduce((sum, it) => sum + (Number(it.inVaultQty) || 0), 0);
-      return res.status(200).json({
+      const contrabandPayload = {
         ok: true,
         previewMode: true,
         checkoutConnected: false,
@@ -910,7 +921,9 @@ export const omniApi = onRequest(
         orders: [],
         catalog: cat,
         items: cat
-      });
+      };
+      globalThis.__omniContrabandStateCache = { atMs: nowMs, payload: contrabandPayload };
+      return res.status(200).json(contrabandPayload);
     }
 
     if ((_topMethod === 'GET' || _topMethod === 'HEAD') && (_topPath === '/api/mcity/snapshot' || _topPath === '/mcity/snapshot')) {
