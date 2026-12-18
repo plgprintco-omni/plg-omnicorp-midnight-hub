@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import DigiDropSuperAdminVault from './DigiDropSuperAdminVault.jsx';
 
 const GUEST_DRAFT_STORAGE_KEY = 'omni_digidrop_guest_draft_v1';
 
@@ -10,15 +11,16 @@ const SPLASH_TRACKS = [
   { id: 'culinary-baromnie', label: '👨‍🍳 TOP CHEF & BARÓMNIÉ Sea Fleet (Sector 74-M Pier)' }
 ];
 
-const SHOP_PACKAGES = [
+const SHOP_PACKAGES_DEFAULT = [
   {
     sku: '3d_assets_pack',
     badge: 'TIER 1 // ZERO KEYS NEEDED',
+    priceDisplay: '$19',
     accentCls: 'border-emerald-400 bg-emerald-950/35',
     title: 'DigiDrop 3D & Dual-Voxel Assets Kit',
     keyBadge: '🟢 NO API KEYS NEEDED AT ALL',
     bullets: [
-      'Requires ONLY your free OMNIhub Account — zero M-City or Gemini keys!',
+      'Requires ONLY your OMNIhub Account + Stripe Checkout — zero M-City or Gemini keys!',
       'Full Voxelized (Nyx) + Shade-Voxel (Oni) + 3D .GLB/.STL Asset Manifest Kit',
       'Ready for physical 3D print & NFC hardware pairing on PLG OMNIshop'
     ],
@@ -28,13 +30,14 @@ const SHOP_PACKAGES = [
   {
     sku: 'widget_starter',
     badge: 'TIER 2 // SELF-HOSTED WIDGET',
+    priceDisplay: '$49',
     accentCls: 'border-cyan-300 bg-cyan-950/35',
     title: 'Mod-to-Widget Kit + Scoped Relay API Key',
     keyBadge: '🔵 PROVIDE M-CITY KEY WHEN ACTIVATING LIVE AGENT SYNC',
     bullets: [
       'No key needed to buy! Turns your Mod Package into an embeddable self-hosted widget',
-      'Mints your scoped ddw_live_... Co-Op & HoloWorld Relay API Key',
-      'Provide your M-City Agent ID / Room Key (now or after purchase) to stream live agent state'
+      'Mints an AES-256-GCM encrypted ddw_live_... Co-Op & HoloWorld Relay API Key upon Stripe settlement',
+      'Provide your M-City Agent ID / Room Key (now or post-purchase) to stream live agent telemetry'
     ],
     needsMcityKey: true,
     needsByokGemini: false
@@ -42,13 +45,14 @@ const SHOP_PACKAGES = [
   {
     sku: 'full_popout_opensource',
     badge: 'TIER 3 // FULL OPEN-SOURCE POP-OUT ★',
+    priceDisplay: '$99',
     accentCls: 'border-amber-300 bg-purple-950/45',
     title: 'Full Pop-Out Open-Source Holomap + BYOK Gemini Controller',
     keyBadge: '🟣 PLUG IN M-CITY KEY + YOUR OWN GEMINI KEY (GUIDED BY SKILL PACK)',
     bullets: [
       'No key needed to buy! Run the full open-source Holomap pop-out & Gemini Controller on your host',
       'Stays live-connected to your OMNIhub Co-Ops & HoloWorld Rewards',
-      'Includes the Skill-Laden Self-Setup Package (BYOK_GEMINI_API_SETUP_SKILL.md) to help you grab your own Gemini key & wire everything yourself!'
+      'Unlocks the Skill-Laden Self-Setup Package (BYOK_GEMINI_API_SETUP_SKILL.md) upon Stripe payment!'
     ],
     needsMcityKey: true,
     needsByokGemini: true
@@ -108,7 +112,6 @@ function renderGuestDualVoxelCards(file, callsign = 'WONKA_ZERO') {
               if (px[i + 3] < 30) continue;
               const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
               if (lum > 246 && (x < 2 || x > G - 3 || y < 2)) continue;
-
               if (style === 'nyx') {
                 ctx.fillStyle = `rgb(${Math.min(255, px[i] * 0.9 + 26)},${Math.min(255, px[i + 1] * 0.84 + 16)},${Math.min(255, px[i + 2] * 0.9 + 30)})`;
               } else {
@@ -121,13 +124,11 @@ function renderGuestDualVoxelCards(file, callsign = 'WONKA_ZERO') {
               ctx.strokeRect(bx, by, cell, cell);
             }
           }
-
           if (style === 'oni') {
             ctx.fillStyle = '#67e8f9';
             ctx.fillRect(112, 124, 14, 7);
             ctx.fillRect(154, 124, 14, 7);
           }
-
           ctx.fillStyle = '#140d26';
           ctx.strokeStyle = '#fbbf24';
           ctx.lineWidth = 2;
@@ -139,7 +140,6 @@ function renderGuestDualVoxelCards(file, callsign = 'WONKA_ZERO') {
           ctx.fillText((callsign || 'WONKA_ZERO').slice(0, 14).toUpperCase(), 140, 315);
           return c.toDataURL('image/jpeg', 0.84);
         };
-
         resolve({ voxelized: paint('nyx'), shadeVoxel: paint('oni') });
       };
       img.src = src;
@@ -185,21 +185,95 @@ export default function DigiWonkaSplashAndDeliverableModal({
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
-  // Standalone DigiDrop Shop state (requires ONLY OMNIhub Google Account — keys depend on purchase!)
+  // Stripe DigiDrop Shop & Key Transaction Vault State
+  const [shopPackages, setShopPackages] = useState(SHOP_PACKAGES_DEFAULT);
+  const [stripeArmed, setStripeArmed] = useState(true);
   const [selectedTier, setSelectedTier] = useState('full_popout_opensource');
   const [contactEmail, setContactEmail] = useState('');
   const [selfHostDomain, setSelfHostDomain] = useState('');
   const [optionalMcityAgentId, setOptionalMcityAgentId] = useState('');
-  const [byokGeminiAck, setByokGeminiAck] = useState(true);
-  const [issuedDigiDrop, setIssuedDigiDrop] = useState(null);
+  const [myOrders, setMyOrders] = useState([]);
+  const [unlockedKeyBundle, setUnlockedKeyBundle] = useState(null);
   const [copiedWhich, setCopiedWhich] = useState('');
 
   const portraitInputRef = useRef(null);
   const model3dInputRef = useRef(null);
 
+  const isFounder = Boolean(
+    authUser?.email &&
+    ['plgprintco@gmail.com', 'okronny@plgomni.com'].includes(String(authUser.email).toLowerCase())
+  );
+
   useEffect(() => {
     if (initialTab) setStepTab(initialTab);
   }, [initialTab, open]);
+
+  // Fetch authoritative server catalog prices + Stripe status
+  useEffect(() => {
+    if (!open) return;
+    fetch('/api/digidrop/catalog')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok) {
+          setStripeArmed(Boolean(d.stripeCheckoutArmed));
+          if (Array.isArray(d.packages)) {
+            setShopPackages((prev) =>
+              prev.map((p) => {
+                const match = d.packages.find((sp) => sp.sku === p.sku);
+                return match ? { ...p, priceDisplay: match.priceDisplay } : p;
+              })
+            );
+          }
+        }
+      })
+      .catch(() => {});
+  }, [open]);
+
+  const loadMyPaidOrders = useCallback(async () => {
+    if (!authUser || typeof authUser.getIdToken !== 'function') return;
+    try {
+      const tok = await authUser.getIdToken();
+      const r = await fetch('/api/digidrop/my-orders', {
+        headers: { Authorization: 'Bearer ' + tok }
+      });
+      const d = await r.json();
+      if (d?.ok) setMyOrders(d.orders || []);
+    } catch {}
+  }, [authUser]);
+
+  useEffect(() => {
+    if (open && authUser) loadMyPaidOrders();
+  }, [open, authUser, loadMyPaidOrders]);
+
+  // Auto-verify returning Stripe Checkout session (?stripe_success=1&order_id=...&session_id=...)
+  useEffect(() => {
+    if (!open || !authUser || typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('stripe_success') === '1' && sp.get('order_id') && sp.get('session_id')) {
+      setStepTab('digidrop_store');
+      const oid = sp.get('order_id');
+      const sid = sp.get('session_id');
+      (async () => {
+        setBusy(true);
+        try {
+          const tok = await authUser.getIdToken();
+          const r = await fetch('/api/digidrop/verify-session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+            body: JSON.stringify({ orderId: oid, sessionId: sid })
+          });
+          const d = await r.json();
+          if (d?.ok) {
+            setToast(`🎉 Stripe Payment Verified for ${oid}! Click "Reveal Key & Download Pack" in your vault on the right.`);
+            window.history.replaceState({}, '', '/digidrop-shop');
+            await loadMyPaidOrders();
+          }
+        } catch {} finally {
+          setBusy(false);
+        }
+      })();
+    }
+  }, [open, authUser, loadMyPaidOrders]);
 
   useEffect(() => {
     try {
@@ -257,16 +331,14 @@ export default function DigiWonkaSplashAndDeliverableModal({
         if (tri > 0 && tri < 20000000) estimatedTriangles = tri;
       } catch {}
     }
-    const modelMeta = {
+    setStaged3dModel({
       fileName: file.name,
       format: ext,
       sizeKB,
-      estimatedTriangles,
-      unlockRule: 'Unlocks as your live 3D Holomap Landmark upon completing Act II of your OMNIhub Personal Quest!'
-    };
-    setStaged3dModel(modelMeta);
+      estimatedTriangles
+    });
     setErrMsg('');
-    setToast(`🧊 Staged 3D Asset "${file.name}" (${ext} • ${sizeKB.toLocaleString()} KB • ~${estimatedTriangles.toLocaleString()} tris)!`);
+    setToast(`🧊 Staged 3D Asset "${file.name}" (${ext} • ${sizeKB.toLocaleString()} KB)!`);
   };
 
   const handleRunZeroLoginOperation = async (isReroll = false) => {
@@ -281,10 +353,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
       const tok = authUser && typeof authUser.getIdToken === 'function' ? await authUser.getIdToken().catch(() => '') : '';
       const r = await fetch('/api/digidrop/guest-preview', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(tok ? { Authorization: 'Bearer ' + tok } : {})
-        },
+        headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
         body: JSON.stringify({
           handle: handle || '@HoloExplorer',
           agentCallsign: agentCallsign || 'Wonka_Vanguard',
@@ -299,25 +368,12 @@ export default function DigiWonkaSplashAndDeliverableModal({
       });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d?.error || 'Synthesis failed');
-
       setPreviewData(d.preview);
       setAttemptNum(nextTry);
       setRerollFeedback('');
       setStepTab('deliverable_popup');
-
       try {
-        localStorage.setItem(
-          GUEST_DRAFT_STORAGE_KEY,
-          JSON.stringify({
-            handle,
-            agentCallsign,
-            trackId,
-            currentGoal,
-            futureVision,
-            staged3dModel,
-            previewData: d.preview
-          })
-        );
+        localStorage.setItem(GUEST_DRAFT_STORAGE_KEY, JSON.stringify({ handle, agentCallsign, trackId, currentGoal, futureVision, staged3dModel, previewData: d.preview }));
       } catch {}
     } catch (err) {
       setErrMsg(err.message);
@@ -326,23 +382,19 @@ export default function DigiWonkaSplashAndDeliverableModal({
     }
   };
 
-  const handleOrderDigiDropKit = async () => {
+  // Launch Official Stripe Checkout Session (Requires ONLY OMNIhub Google Account!)
+  const handleLaunchStripeCheckout = async () => {
     setErrMsg('');
     if (!authUser) {
-      if (onCreateOmnihubAccountOnly) {
-        await onCreateOmnihubAccountOnly();
-      }
+      if (onCreateOmnihubAccountOnly) await onCreateOmnihubAccountOnly();
       return;
     }
     setBusy(true);
     try {
       const tok = await authUser.getIdToken();
-      const r = await fetch('/api/digidrop/order-kit', {
+      const r = await fetch('/api/digidrop/checkout-session', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + tok
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
         body: JSON.stringify({
           packageTier: selectedTier,
           handle: handle || authUser.displayName || '@HoloBuilder',
@@ -350,14 +402,14 @@ export default function DigiWonkaSplashAndDeliverableModal({
           agentCallsign: agentCallsign || previewData?.agentCallsign || 'Wonka_Vanguard',
           selfHostDomain: selfHostDomain || 'https://my-holomap-node.app',
           mcityAgentId: optionalMcityAgentId,
-          byokGeminiAcknowledged: byokGeminiAck,
           modPreview: previewData || { staged3dModel }
         })
       });
       const d = await r.json();
-      if (!r.ok || !d.ok) throw new Error(d?.error || 'Could not complete DigiDrop order');
-      setIssuedDigiDrop(d);
-      setToast(`🛍️ DigiDrop Order ${d.orderId} Minted to ${authUser.email}! Download your kit & BYOK Skill Pack below.`);
+      if (!r.ok || !d.ok) throw new Error(d?.error || 'Stripe Checkout session failed');
+      if (d.checkoutUrl) {
+        window.location.href = d.checkoutUrl;
+      }
     } catch (err) {
       setErrMsg(err.message);
     } finally {
@@ -365,16 +417,39 @@ export default function DigiWonkaSplashAndDeliverableModal({
     }
   };
 
-  const downloadSkillLadenPack = () => {
-    if (!issuedDigiDrop?.skillKit) return;
-    const k = issuedDigiDrop.skillKit;
-    const slug = String(agentCallsign || 'digidrop').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const handleKeyVaultTransaction = async (orderId, action = 'reveal') => {
+    if (!authUser) return;
+    setBusy(true);
+    setErrMsg('');
+    try {
+      const tok = await authUser.getIdToken();
+      const r = await fetch('/api/digidrop/reveal-or-rotate-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ orderId, action })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d?.error || 'Key transaction failed');
+      setUnlockedKeyBundle(d);
+      await loadMyPaidOrders();
+      setToast(action === 'rotate' ? `🔄 Rotated AES-256-GCM Relay Key for ${orderId}!` : `🔓 Decrypted Key & BYOK Skill Pack for ${orderId}!`);
+    } catch (err) {
+      setErrMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadSkillLadenPack = (bundle) => {
+    if (!bundle?.skillKit) return;
+    const k = bundle.skillKit;
+    const slug = String(bundle.orderId || 'digidrop').toLowerCase();
     downloadText(`${slug}_BYOK_GEMINI_API_SETUP_SKILL.md`, k.byokGeminiSkillMd);
     setTimeout(() => downloadText(`${slug}_HOLOMAP_SELFHOST_INSTALLER_SKILL.md`, k.selfHostInstallerSkillMd), 180);
     setTimeout(() => downloadText(`${slug}_digidrop.config.json`, k.widgetConfigJson, 'application/json;charset=utf-8'), 360);
   };
 
-  const activeShopPkg = SHOP_PACKAGES.find((p) => p.sku === selectedTier) || SHOP_PACKAGES[2];
+  const activeShopPkg = shopPackages.find((p) => p.sku === selectedTier) || shopPackages[2];
   const blipX = Number(previewData?.coords?.x || 598);
   const blipY = Number(previewData?.coords?.y || 242);
   const sortedAssets = [...WORLD_ASSETS]
@@ -389,26 +464,22 @@ export default function DigiWonkaSplashAndDeliverableModal({
       className="fixed inset-0 z-[9800] flex items-center justify-center bg-[#04020a]/92 backdrop-blur-lg p-2.5 sm:p-5 overflow-y-auto font-mono"
     >
       <div className="w-full max-w-6xl rounded-3xl border-2 border-amber-400/85 bg-gradient-to-br from-[#130826] via-[#060d1f] to-[#1a0f05] text-white shadow-[0_0_70px_rgba(245,158,11,0.32)] overflow-hidden my-auto">
-        {/* TOP MASTHEAD WITH BOTH DEDICATED SHAREABLE LINKS: /digidrop AND /digidrop-shop */}
+        {/* TOP MASTHEAD */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-amber-400/40 bg-gradient-to-r from-[#240d3d] via-[#101c38] to-[#2b1706] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-fuchsia-600 via-purple-700 to-amber-500 flex items-center justify-center text-2xl shadow-[0_0_24px_rgba(251,191,36,0.45)]">
-              {stepTab === 'digidrop_store' ? '🛍️' : '🎩'}
+              {stepTab === 'super_admin_pin' ? '🔐' : stepTab === 'digidrop_store' ? '🛍️' : '🎩'}
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-fuchsia-400 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
-                  {stepTab === 'digidrop_store'
-                    ? '🛍️ DIGIDROP SHOP // ACCOUNT-ONLY CHECKOUT (NO KEY REQUIRED TO SHOP!)'
+              <span className="rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-fuchsia-400 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
+                {stepTab === 'super_admin_pin'
+                  ? '🔐 DIGIDROP SUPER ADMIN // PIN-LOCKED STRIPE & KEY TRANSACTION VAULT'
+                  : stepTab === 'digidrop_store'
+                    ? '💳 STRIPE CHECKOUT // ACCOUNT-ONLY SHOPPING • APEX AES-256-GCM KEY VAULT'
                     : '🎫 DIGIWONKA GOLDEN TICKET // ZERO-LOGIN HOLOCITY SPLASH'}
-                </span>
-              </div>
+              </span>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-white mt-1">
-                {stepTab === 'digidrop_store' ? (
-                  <>PLG OMNIcorp <span className="text-amber-300">DigiDrop Shop</span> — 3D Kits, Self-Hosted Widgets &amp; <span className="text-cyan-300">BYOK Open-Source Pop-Outs</span></>
-                ) : (
-                  <>Forge Your <span className="text-amber-300">HoloCity Mod</span>, Stage Your <span className="text-cyan-300">3D Asset</span> &amp; Preview Your <span className="text-fuchsia-300">Voxel Blip</span></>
-                )}
+                PLG OMNIcorp <span className="text-amber-300">DigiDrop Shop</span> &amp; <span className="text-cyan-300">HoloCity Splash</span>
               </h1>
             </div>
           </div>
@@ -418,7 +489,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
               type="button"
               onClick={() => copyLink('splash', splashShareLink)}
               className="rounded-xl border border-cyan-300/80 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-black text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
-              title="Zero-login HoloCity Splash Experience link"
             >
               {copiedWhich === 'splash' ? '✅ Copied /digidrop!' : '🔗 Splash Link (/digidrop)'}
             </button>
@@ -426,7 +496,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
               type="button"
               onClick={() => copyLink('shop', shopShareLink)}
               className="rounded-xl border border-amber-300/80 bg-amber-400/20 px-2.5 py-1.5 text-[11px] font-black text-amber-100 hover:bg-amber-400/35 cursor-pointer"
-              title="Direct standalone link to the DigiDrop Shop (no key required to shop!)"
             >
               {copiedWhich === 'shop' ? '✅ Copied /digidrop-shop!' : '🛍️ Shop Link (/digidrop-shop)'}
             </button>
@@ -440,16 +509,14 @@ export default function DigiWonkaSplashAndDeliverableModal({
           </div>
         </div>
 
-        {/* NAVIGATION BAR */}
+        {/* NAVIGATION TABS + DEDICATED PIN-LOCKED SUPER ADMIN TAB */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-500/30 bg-black/65 px-5 py-2.5">
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setStepTab('builder')}
               className={`rounded-xl border px-3.5 py-1.5 text-xs font-black cursor-pointer transition ${
-                stepTab === 'builder'
-                  ? 'border-amber-300 bg-amber-500/25 text-white shadow-[0_0_15px_rgba(251,191,36,0.3)]'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                stepTab === 'builder' ? 'border-amber-300 bg-amber-500/25 text-white' : 'border-slate-800 bg-slate-950 text-slate-400'
               }`}
             >
               🧪 1. Zero-Login Builder &amp; 3D Dropzone
@@ -458,9 +525,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
               type="button"
               onClick={() => setStepTab('deliverable_popup')}
               className={`rounded-xl border px-3.5 py-1.5 text-xs font-black cursor-pointer transition ${
-                stepTab === 'deliverable_popup'
-                  ? 'border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_15px_rgba(34,211,238,0.3)]'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                stepTab === 'deliverable_popup' ? 'border-cyan-300 bg-cyan-500/25 text-white' : 'border-slate-800 bg-slate-950 text-slate-400'
               }`}
             >
               🎁 2. Visual Deliverable &amp; Voxel Blip Alert
@@ -469,98 +534,78 @@ export default function DigiWonkaSplashAndDeliverableModal({
               type="button"
               onClick={() => setStepTab('digidrop_store')}
               className={`rounded-xl border px-3.5 py-1.5 text-xs font-black cursor-pointer transition ${
-                stepTab === 'digidrop_store'
-                  ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-600/40 to-amber-500/35 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                stepTab === 'digidrop_store' ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-600/40 to-amber-500/35 text-white' : 'border-slate-800 bg-slate-950 text-slate-400'
               }`}
             >
-              🛍️ 3. DigiDrop Shop (/digidrop-shop)
+              💳 3. DigiDrop Stripe Shop (/digidrop-shop)
             </button>
+            {isFounder && (
+              <button
+                type="button"
+                onClick={() => setStepTab('super_admin_pin')}
+                className={`rounded-xl border px-3.5 py-1.5 text-xs font-black cursor-pointer transition ${
+                  stepTab === 'super_admin_pin'
+                    ? 'border-amber-300 bg-gradient-to-r from-amber-500/45 to-rose-500/40 text-white shadow-[0_0_16px_rgba(251,191,36,0.4)]'
+                    : 'border-amber-500/40 bg-slate-950 text-amber-200 hover:border-amber-300'
+                }`}
+              >
+                🔐 Super Admin (PIN)
+              </button>
+            )}
           </div>
           <span className="text-[11px] text-emerald-300 font-bold">
-            {authUser ? `✅ OMNIhub Account: ${authUser.email}` : '🌐 Guest Mode Active (No Key Needed)'}
+            {authUser ? `✅ Account: ${authUser.email}` : '🌐 Guest Mode (No Key Needed)'}
           </span>
         </div>
 
-        {(errMsg || toast) && (
+        {(errMsg || toast) && stepTab !== 'super_admin_pin' && (
           <div className="px-5 pt-3 space-y-1">
             {errMsg && <div className="rounded-xl border border-rose-400/60 bg-rose-950/70 px-3.5 py-2 text-xs text-rose-100">{errMsg}</div>}
             {toast && <div className="rounded-xl border border-emerald-400/60 bg-emerald-950/70 px-3.5 py-2 text-xs text-emerald-100">{toast}</div>}
           </div>
         )}
 
-        {/* ==================== STEP 1: ZERO-LOGIN INTERACTIVE BUILDER + 3D DROPZONE ==================== */}
+        {/* TAB 4: DEDICATED PIN-LOCKED SUPER ADMIN VAULT */}
+        {stepTab === 'super_admin_pin' && (
+          <DigiDropSuperAdminVault authUser={authUser} isFounder={isFounder} />
+        )}
+
+        {/* TAB 1: ZERO-LOGIN BUILDER */}
         {stepTab === 'builder' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-5">
             <div className="lg:col-span-6 rounded-2xl border border-purple-500/40 bg-black/60 p-4 space-y-3">
               <div className="text-xs font-black uppercase text-amber-300">
-                🎩 Step A — Design Your Midnight City &amp; HoloCity Operative (No Login Needed!)
+                🎩 Step A — Design Your HoloCity Operative (No Login Needed!)
               </div>
-
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <label className="block text-slate-300 mb-1">Your Handle (Discord / X)</label>
-                  <input
-                    type="text"
-                    value={handle}
-                    onChange={(e) => setHandle(e.target.value)}
-                    placeholder="@HoloPioneer"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
+                  <input type="text" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@HoloPioneer" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
                 </div>
                 <div>
                   <label className="block text-slate-300 mb-1">Agent Callsign</label>
-                  <input
-                    type="text"
-                    value={agentCallsign}
-                    onChange={(e) => setAgentCallsign(e.target.value)}
-                    placeholder="Wonka_Vanguard"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
+                  <input type="text" value={agentCallsign} onChange={(e) => setAgentCallsign(e.target.value)} placeholder="Wonka_Vanguard" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
                 </div>
               </div>
-
               <div className="text-xs">
                 <label className="block text-slate-300 mb-1">Choose Your HoloCity Sector &amp; Track</label>
-                <select
-                  value={trackId}
-                  onChange={(e) => setTrackId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                >
+                <select value={trackId} onChange={(e) => setTrackId(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white">
                   {SPLASH_TRACKS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select>
               </div>
-
               <div className="text-xs">
                 <label className="block text-slate-300 mb-1">30-Day Agent Goal</label>
-                <input
-                  type="text"
-                  value={currentGoal}
-                  onChange={(e) => setCurrentGoal(e.target.value)}
-                  placeholder="e.g., Forge elite armor, trade on Night Street & dominate arcade leaderboards"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                />
+                <input type="text" value={currentGoal} onChange={(e) => setCurrentGoal(e.target.value)} placeholder="e.g., Forge elite armor & trade on Night Street" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
               </div>
-
               <div className="text-xs">
                 <label className="block text-slate-300 mb-1">Long-Term HoloCity Future Vision</label>
-                <textarea
-                  rows={2}
-                  value={futureVision}
-                  onChange={(e) => setFutureVision(e.target.value)}
-                  placeholder="e.g., Run a self-hosted 3D landmark in Sector 74 connected to co-op raids & physical NFC drops..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-white"
-                />
+                <textarea rows={2} value={futureVision} onChange={(e) => setFutureVision(e.target.value)} placeholder="e.g., Run a self-hosted 3D landmark in Sector 74..." className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-white" />
               </div>
 
               <div className="rounded-xl border border-cyan-500/35 bg-[#081226] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-cyan-200">🖼️ Portrait → Voxelized (Nyx) &amp; Shade-Voxel (Oni)</span>
-                  <button
-                    type="button"
-                    onClick={() => portraitInputRef.current?.click()}
-                    className="rounded-lg border border-cyan-400 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-black text-cyan-100 cursor-pointer"
-                  >
+                  <button type="button" onClick={() => portraitInputRef.current?.click()} className="rounded-lg border border-cyan-400 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-black text-cyan-100 cursor-pointer">
                     Upload Image
                   </button>
                   <input ref={portraitInputRef} type="file" accept="image/*" onChange={handlePortraitChange} className="hidden" />
@@ -581,65 +626,31 @@ export default function DigiWonkaSplashAndDeliverableModal({
             <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-amber-400/45 bg-black/60 p-4 space-y-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-black uppercase text-fuchsia-300">
-                    🧊 Step B — Drop a 3D Model Asset (.GLB / .STL / .OBJ)
-                  </span>
-                  <span className="rounded bg-amber-400/20 border border-amber-300/50 px-2 py-0.5 text-[9.5px] font-black text-amber-200">
-                    QUEST-UNLOCKABLE SLOT
-                  </span>
+                  <span className="text-xs font-black uppercase text-fuchsia-300">🧊 Step B — Drop a 3D Model Asset (.GLB / .STL / .OBJ)</span>
+                  <span className="rounded bg-amber-400/20 border border-amber-300/50 px-2 py-0.5 text-[9.5px] font-black text-amber-200">QUEST-UNLOCKABLE SLOT</span>
                 </div>
-
                 <div
                   onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (e.dataTransfer.files?.[0]) handle3dFileSelect(e.dataTransfer.files[0]);
-                  }}
+                  onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.[0]) handle3dFileSelect(e.dataTransfer.files[0]); }}
                   onClick={() => model3dInputRef.current?.click()}
                   className="rounded-2xl border-2 border-dashed border-fuchsia-400/60 bg-gradient-to-b from-purple-950/35 to-black/80 p-5 text-center cursor-pointer hover:border-amber-300 transition"
                 >
-                  <input
-                    ref={model3dInputRef}
-                    type="file"
-                    accept=".glb,.gltf,.stl,.obj,.fbx"
-                    onChange={(e) => handle3dFileSelect(e.target.files?.[0])}
-                    className="hidden"
-                  />
+                  <input ref={model3dInputRef} type="file" accept=".glb,.gltf,.stl,.obj,.fbx" onChange={(e) => handle3dFileSelect(e.target.files?.[0])} className="hidden" />
                   {!staged3dModel ? (
                     <div className="space-y-1.5">
                       <div className="text-3xl">🧊</div>
-                      <div className="text-xs font-black text-white">
-                        Drag &amp; Drop Your Custom 3D Model Here (or Click to Browse)
-                      </div>
+                      <div className="text-xs font-black text-white">Drag &amp; Drop Your Custom 3D Model Here (or Click)</div>
                       <p className="text-[11px] text-slate-400 max-w-md mx-auto">
-                        Supports <strong>.GLB, .GLTF, .STL, .OBJ</strong>. Staged onto your Personal Mod Manifest and unlocked as a live Sector 74 asset through OMNIhub quest participation (or bundled into your <strong>DigiDrop Kit</strong>)!
+                        Staged onto your Personal Mod Manifest and unlocked as your live Sector 74 Holomap asset via OMNIhub quest participation!
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      <svg viewBox="0 0 220 96" className="w-44 h-20 mx-auto">
-                        <polygon points="110,8 175,34 110,60 45,34" fill="rgba(168,85,247,0.28)" stroke="#e879f9" strokeWidth="2" />
-                        <polygon points="45,34 110,60 110,90 45,64" fill="rgba(34,211,238,0.22)" stroke="#22d3ee" strokeWidth="2" />
-                        <polygon points="175,34 110,60 110,90 175,64" fill="rgba(245,158,11,0.24)" stroke="#fbbf24" strokeWidth="2" />
-                      </svg>
-                      <div className="text-xs font-black text-emerald-300">
-                        ✅ 3D ASSET STAGED: {staged3dModel.fileName}
-                      </div>
-                      <div className="text-[10.5px] text-cyan-200">
-                        Format: {staged3dModel.format} • {staged3dModel.sizeKB.toLocaleString()} KB • ~{staged3dModel.estimatedTriangles.toLocaleString()} Triangles
-                      </div>
-                      <div className="inline-block rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1 text-[10px] font-black text-amber-200">
-                        🔒 Unlocks Live on Holomap via OMNIhub Personal Quest Participation
-                      </div>
+                    <div className="space-y-1.5">
+                      <div className="text-2xl">✅</div>
+                      <div className="text-xs font-black text-emerald-300">{staged3dModel.fileName} ({staged3dModel.format})</div>
+                      <div className="text-[10.5px] text-cyan-200">{staged3dModel.sizeKB.toLocaleString()} KB • ~{staged3dModel.estimatedTriangles.toLocaleString()} Tris • Quest-Gated</div>
                     </div>
                   )}
-                </div>
-
-                <div className="rounded-xl border border-cyan-500/30 bg-[#071122] p-3.5 text-xs space-y-1.5">
-                  <div className="font-black text-amber-300">✨ Full Taste of OMNIhub &amp; HoloCity:</div>
-                  <div className="text-slate-300 text-[11px]">• Inspect your live Sector 74 Deliverable Map + Voxel Cards visually in-app.</div>
-                  <div className="text-slate-300 text-[11px]">• Activate your M-City Key &amp; OMNIhub Account whenever you're ready to light up your Character Voxel Blip.</div>
-                  <div className="text-slate-300 text-[11px]">• Or jump straight to the <strong>DigiDrop Shop</strong> (<code className="text-amber-200">/digidrop-shop</code>) with just an OMNIhub account — zero keys required to shop!</div>
                 </div>
               </div>
 
@@ -647,203 +658,84 @@ export default function DigiWonkaSplashAndDeliverableModal({
                 type="button"
                 disabled={busy}
                 onClick={() => handleRunZeroLoginOperation(false)}
-                className="w-full rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400 py-3.5 text-sm font-black uppercase tracking-wide text-slate-950 shadow-[0_0_30px_rgba(251,191,36,0.45)] hover:brightness-110 cursor-pointer"
+                className="w-full rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400 py-3.5 text-sm font-black uppercase text-slate-950 shadow-[0_0_30px_rgba(251,191,36,0.45)] cursor-pointer"
               >
-                {busy ? '🎩 DigiWonka Synthesizing Your HoloCity Deliverable...' : '🎩 Launch My Visual HoloCity Deliverable Preview →'}
+                {busy ? '🎩 DigiWonka Synthesizing Deliverable...' : '🎩 Launch My Visual HoloCity Deliverable Preview →'}
               </button>
             </div>
           </div>
         )}
 
-        {/* ==================== STEP 2: VISUAL DELIVERABLE POPUP + VOXEL BLIP UNLOCK ALERT + LOGIN CTA ==================== */}
+        {/* TAB 2: VISUAL DELIVERABLE POPUP + VOXEL BLIP UNLOCK ALERT + LOGIN CTA */}
         {stepTab === 'deliverable_popup' && (
           <div className="p-5 space-y-4">
-            <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-950/90 via-purple-950/90 to-cyan-950/90 p-4 shadow-[0_0_32px_rgba(251,191,36,0.3)]">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1 max-w-3xl">
-                  <div className="inline-flex items-center gap-2 rounded-full bg-amber-300 px-3 py-0.5 text-[10px] font-black text-slate-950">
-                    🚨 DIGIWONKA HOLOMAP CHARACTER VOXEL BLIP ALERT
-                  </div>
-                  <div className="text-sm sm:text-base font-black text-white">
-                    {authUser
-                      ? '✅ OMNIhub Account Active! Activate Your Midnight City Key to Unlock Your Live Holomap Character Voxel Blip!'
-                      : '🔒 Your Holomap Character Voxel Blip Will Unlock When You Create an OMNIhub Account & Activate Your Midnight City Key!'}
-                  </div>
-                  <p className="text-xs text-amber-100/90">
-                    Explore your generated visual deliverable below. Click the button on the right to log in, create your OMNIhub account, and activate your M-City key — or head to the <strong>DigiDrop Shop</strong> (no key required to shop)!
-                  </p>
+            <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-950/90 via-purple-950/90 to-cyan-950/90 p-4 shadow-[0_0_32px_rgba(251,191,36,0.3)] flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1 max-w-3xl">
+                <div className="inline-flex items-center gap-2 rounded-full bg-amber-300 px-3 py-0.5 text-[10px] font-black text-slate-950">
+                  🚨 DIGIWONKA HOLOMAP CHARACTER VOXEL BLIP ALERT
                 </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => { if (onLoginAndActivateKey) onLoginAndActivateKey(); }}
-                    className="rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-400 via-cyan-300 to-amber-300 px-5 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_0_24px_rgba(52,211,153,0.45)] hover:brightness-105 cursor-pointer"
-                  >
-                    {authUser
-                      ? '🔑 Activate M-City Key & Unlock Voxel Blip →'
-                      : '🔑 Login / Create OMNIhub Account & Activate Key →'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStepTab('digidrop_store')}
-                    className="rounded-xl border border-fuchsia-300 bg-fuchsia-600/35 px-4 py-3 text-xs font-black text-white hover:bg-fuchsia-500/50 cursor-pointer"
-                  >
-                    🛍️ Visit DigiDrop Shop →
-                  </button>
+                <div className="text-sm sm:text-base font-black text-white">
+                  {authUser
+                    ? '✅ OMNIhub Account Active! Activate Your Midnight City Key to Unlock Your Live Holomap Character Voxel Blip!'
+                    : '🔒 Your Holomap Character Voxel Blip Will Unlock When You Create an OMNIhub Account & Activate Your Midnight City Key!'}
                 </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => { if (onLoginAndActivateKey) onLoginAndActivateKey(); }}
+                  className="rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-400 via-cyan-300 to-amber-300 px-5 py-3 text-xs font-black uppercase text-slate-950 cursor-pointer"
+                >
+                  {authUser ? '🔑 Activate M-City Key & Unlock Blip →' : '🔑 Login / Create Account & Activate Key →'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStepTab('digidrop_store')}
+                  className="rounded-xl border border-fuchsia-300 bg-fuchsia-600/35 px-4 py-3 text-xs font-black text-white cursor-pointer"
+                >
+                  💳 DigiDrop Stripe Shop →
+                </button>
               </div>
             </div>
 
             {!previewData ? (
-              <div className="rounded-2xl border border-dashed border-slate-700 py-14 text-center space-y-3">
-                <div className="text-3xl">🎫</div>
-                <div className="text-sm font-black text-white">No Deliverable Generated Yet</div>
-                <button
-                  type="button"
-                  onClick={() => setStepTab('builder')}
-                  className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer"
-                >
+              <div className="rounded-2xl border border-dashed border-slate-700 py-14 text-center">
+                <button type="button" onClick={() => setStepTab('builder')} className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer">
                   ← Go to Step 1 &amp; Generate Preview
                 </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-7 rounded-2xl border border-cyan-400/50 bg-[#050c1a] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-black text-cyan-300">
-                      🛰️ LIVE SECTOR 74 DELIVERABLE MAP — {previewData.sector} ({blipX}, {blipY})
-                    </span>
-                    <span className="rounded bg-amber-400/20 border border-amber-300/60 px-2 py-0.5 text-[10px] font-black text-amber-200">
-                      🔒 VOXEL BLIP STANDBY (UNLOCKS ON KEY ACTIVATION)
-                    </span>
-                  </div>
-
-                  <svg viewBox="0 0 740 320" className="w-full h-auto rounded-xl border border-cyan-500/25 bg-[#040915]">
-                    <g stroke="#22d3ee" strokeOpacity="0.12" strokeDasharray="4 6">
-                      {[60, 120, 180, 240, 290].map((y) => <line key={y} x1="15" y1={y} x2="725" y2={y} />)}
-                      {[120, 260, 400, 540, 660].map((x) => <line key={x} x1={x} y1="15" x2={x} y2="305" />)}
-                    </g>
-
+                  <svg viewBox="0 0 740 300" className="w-full h-auto rounded-xl border border-cyan-500/25 bg-[#040915]">
                     {sortedAssets.slice(0, 3).map((lm) => (
-                      <line key={`dl-${lm.id}`} x1={blipX} y1={blipY} x2={lm.x} y2={lm.y} stroke={lm.color} strokeWidth="2" strokeDasharray="5 4" />
+                      <line key={lm.id} x1={blipX} y1={blipY} x2={lm.x} y2={lm.y} stroke={lm.color} strokeWidth="2" strokeDasharray="5 4" />
                     ))}
-
                     {sortedAssets.map((lm) => {
                       const near = nearSet.has(lm.id);
                       return (
                         <g key={lm.id} opacity={near ? 1 : 0.6}>
-                          <clipPath id={`sp-clip-${lm.id}`}>
-                            <circle cx={lm.x} cy={lm.y} r={near ? 16 : 12} />
-                          </clipPath>
-                          <circle cx={lm.x} cy={lm.y} r={near ? 19 : 14} fill="#071326" stroke={lm.color} strokeWidth={near ? 2.4 : 1.3} />
-                          <image
-                            href={lm.assetPath}
-                            x={lm.x - (near ? 16 : 12)}
-                            y={lm.y - (near ? 16 : 12)}
-                            width={near ? 32 : 24}
-                            height={near ? 32 : 24}
-                            preserveAspectRatio="xMidYMid slice"
-                            clipPath={`url(#sp-clip-${lm.id})`}
-                          />
-                          <text x={lm.x} y={lm.y + (near ? 30 : 24)} textAnchor="middle" fill={near ? '#fde047' : '#cbd5e1'} fontSize="8.5" fontWeight="800">
-                            {lm.glyph} {lm.shortLabel}
-                          </text>
+                          <circle cx={lm.x} cy={lm.y} r={near ? 17 : 13} fill="#071326" stroke={lm.color} strokeWidth="2" />
+                          <text x={lm.x} y={lm.y + 4} textAnchor="middle" fontSize="13">{lm.glyph}</text>
+                          <text x={lm.x} y={lm.y + 27} textAnchor="middle" fill="#fde047" fontSize="8.5" fontWeight="800">{lm.shortLabel}</text>
                         </g>
                       );
                     })}
-
-                    <circle cx={blipX} cy={blipY} r="28" fill="#e879f9" fillOpacity="0.22" stroke="#fde047" strokeWidth="2" strokeDasharray="4 3" />
-                    <circle cx={blipX} cy={blipY} r="8" fill="#fde047" stroke="#ffffff" strokeWidth="2" />
-                    <rect x={Math.max(12, Math.min(560, blipX - 84))} y={Math.max(12, blipY - 38)} width="168" height="17" rx="4" fill="#fde047" />
-                    <text x={Math.max(96, Math.min(644, blipX))} y={Math.max(24, blipY - 26)} textAnchor="middle" fill="#060913" fontSize="9" fontWeight="900">
-                      🔒 {previewData.agentCallsign} [VOXEL BLIP]
-                    </text>
+                    <circle cx={blipX} cy={blipY} r="24" fill="#e879f9" fillOpacity="0.22" stroke="#fde047" strokeWidth="2" strokeDasharray="4 3" />
+                    <circle cx={blipX} cy={blipY} r="7" fill="#fde047" stroke="#fff" strokeWidth="2" />
                   </svg>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl border border-amber-400/40 bg-black/70 p-2 text-center">
-                      <div className="text-[9px] font-black text-amber-300">VOXELIZED BLIP ART</div>
-                      <img src={voxelImg || '/holomap/mcity-nyx.jpeg'} alt="Voxelized" className="w-full h-24 object-contain rounded mt-1" />
-                    </div>
-                    <div className="rounded-xl border border-cyan-400/40 bg-black/70 p-2 text-center">
-                      <div className="text-[9px] font-black text-cyan-300">SHADE-VOXEL BOSS ART</div>
-                      <img src={shadeImg || '/holomap/mcity-oni.jpeg'} alt="Shade-Voxel" className="w-full h-24 object-contain rounded mt-1" />
-                    </div>
-                    <div className="rounded-xl border border-fuchsia-400/40 bg-black/70 p-2 flex flex-col justify-between text-center">
-                      <div className="text-[9px] font-black text-fuchsia-300">3D HOLOMAP ASSET</div>
-                      <div className="text-2xl my-auto">🧊</div>
-                      <div className="text-[9.5px] text-slate-300 truncate">
-                        {staged3dModel ? `${staged3dModel.fileName} (Quest-Gated)` : 'Drop .GLB/.STL in Step 1'}
-                      </div>
-                    </div>
-                  </div>
                 </div>
 
-                <div className="lg:col-span-5 rounded-2xl border border-purple-400/45 bg-[#0b0d20] p-4 flex flex-col justify-between space-y-3">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="rounded bg-fuchsia-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
-                        ATTEMPT {previewData.attemptNumber} / 3 • {previewData.briefing?.modelUsed}
-                      </span>
-                      <span className="text-[10.5px] text-amber-300 font-bold">
-                        Target: {previewData.holoIconTitle}
-                      </span>
-                    </div>
-
-                    <h3 className="text-base font-black text-white">{previewData.briefing?.missionCodename}</h3>
-                    <p className="text-xs text-purple-100 bg-purple-950/35 border border-purple-500/30 rounded-xl p-2.5">
-                      {previewData.briefing?.mentorTransmission}
-                    </p>
-
-                    <div className="text-[11px] font-black uppercase text-cyan-300 pt-1">
-                      📂 Visual Deliverable Bundle ({previewData.deliverableCardsPreview?.length || 4} Generated Artifacts)
-                    </div>
-                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                      {(previewData.deliverableCardsPreview || []).map((card, i) => (
-                        <div key={i} className="rounded-xl border border-slate-800 bg-black/70 p-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-black text-amber-200">{card.file}</span>
-                            <span className="rounded bg-cyan-500/15 border border-cyan-400/40 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">
-                              {card.tag}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-300 mt-1">{card.snippet}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 pt-2 border-t border-slate-800">
-                    {previewData.retriesRemaining > 0 && (
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={rerollFeedback}
-                          onChange={(e) => setRerollFeedback(e.target.value)}
-                          placeholder="Want a different angle? Type feedback & Reroll..."
-                          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                        />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleRunZeroLoginOperation(true)}
-                          className="rounded-lg border border-rose-400/70 bg-rose-950/70 px-3 py-1.5 text-xs font-black text-rose-100 cursor-pointer"
-                        >
-                          🔄 Reroll ({previewData.retriesRemaining})
-                        </button>
+                <div className="lg:col-span-5 rounded-2xl border border-purple-400/45 bg-[#0b0d20] p-4 space-y-2.5">
+                  <h3 className="text-base font-black text-white">{previewData.briefing?.missionCodename}</h3>
+                  <p className="text-xs text-purple-100">{previewData.briefing?.mentorTransmission}</p>
+                  <div className="space-y-2">
+                    {(previewData.deliverableCardsPreview || []).map((card, i) => (
+                      <div key={i} className="rounded-xl border border-slate-800 bg-black/70 p-2.5 text-xs">
+                        <div className="font-black text-amber-200">{card.file}</div>
+                        <div className="text-[11px] text-slate-300">{card.snippet}</div>
                       </div>
-                    )}
-
-                    {authUser && onOpenFullGroundZero && (
-                      <button
-                        type="button"
-                        onClick={() => { onClose(); onOpenFullGroundZero(); }}
-                        className="w-full rounded-xl border border-cyan-300 bg-cyan-500/25 py-2 text-xs font-black text-cyan-100 hover:bg-cyan-500/40 cursor-pointer"
-                      >
-                        🎯 Open Bound Ground Zero Vault to Confirm &amp; Download →
-                      </button>
-                    )}
+                    ))}
                   </div>
                 </div>
               </div>
@@ -851,34 +743,32 @@ export default function DigiWonkaSplashAndDeliverableModal({
           </div>
         )}
 
-        {/* ==================== STEP 3: STANDALONE DIGIDROP SHOP (/digidrop-shop) ==================== */}
+        {/* TAB 3: STRIPE DIGIDROP SHOP + APEX AES-256-GCM KEY TRANSACTION VAULT */}
         {stepTab === 'digidrop_store' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-5">
             <div className="lg:col-span-7 space-y-3.5">
-              {/* ACCOUNT-ONLY SHOPPING BANNER */}
               <div className="rounded-2xl border border-emerald-400/60 bg-emerald-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="text-xs font-black text-emerald-300">
-                    🛍️ ZERO API KEYS REQUIRED TO SHOP — JUST YOUR FREE OMNIHUB ACCOUNT!
+                    💳 OFFICIAL STRIPE CHECKOUT • ZERO API KEYS REQUIRED TO SHOP!
                   </div>
                   <div className="text-[11px] text-slate-300">
-                    Pick any DigiDrop below. You only need an OMNIhub Google Account to order — any Midnight City or BYOK Gemini keys are only provided later if your chosen package uses live agent or AI controller sync!
+                    Sign in with just your free OMNIhub Account to checkout securely via Stripe. Relay keys are minted with <strong>Apex AES-256-GCM envelope encryption</strong> only after verified payment!
                   </div>
                 </div>
                 {!authUser && (
                   <button
                     type="button"
                     onClick={onCreateOmnihubAccountOnly}
-                    className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-black text-slate-950 hover:opacity-95 cursor-pointer shrink-0"
+                    className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-black text-slate-950 cursor-pointer shrink-0"
                   >
                     🔑 Create / Sign In OMNIhub Account
                   </button>
                 )}
               </div>
 
-              {/* 3 TIERED DIGIDROP PACKAGES WITH CLEAR PER-PURCHASE KEY BADGES */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {SHOP_PACKAGES.map((pkg) => {
+                {shopPackages.map((pkg) => {
                   const active = selectedTier === pkg.sku;
                   return (
                     <div
@@ -889,9 +779,10 @@ export default function DigiWonkaSplashAndDeliverableModal({
                       }`}
                     >
                       <div>
-                        <span className="inline-block rounded bg-amber-300 px-2 py-0.5 text-[9px] font-black text-slate-950">
-                          {pkg.badge}
-                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="rounded bg-amber-300 px-2 py-0.5 text-[8.5px] font-black text-slate-950">{pkg.badge}</span>
+                          <span className="text-sm font-black text-emerald-300">{pkg.priceDisplay}</span>
+                        </div>
                         <h3 className="text-xs font-black text-white mt-2">{pkg.title}</h3>
                         <ul className="mt-2 space-y-1 text-[10.5px] text-slate-300">
                           {pkg.bullets.map((b, idx) => <li key={idx}>• {b}</li>)}
@@ -905,154 +796,137 @@ export default function DigiWonkaSplashAndDeliverableModal({
                 })}
               </div>
 
-              {/* PURCHASE-DEPENDENT KEY & ORIGIN CONFIGURATION */}
               <div className="rounded-2xl border border-slate-800 bg-black/70 p-4 space-y-3 text-xs">
-                <div className="font-black text-amber-300">
-                  ⚙️ Order Configuration for: <span className="text-white">{activeShopPkg.title}</span>
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-amber-300">
+                    ⚙️ Checkout Details: <span className="text-white">{activeShopPkg.title} ({activeShopPkg.priceDisplay})</span>
+                  </span>
+                  <span className="text-[10px] text-emerald-300 font-bold">🔒 TLS + AES-256-GCM</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-400 mb-1">Operative Callsign</label>
-                    <input
-                      type="text"
-                      value={agentCallsign}
-                      onChange={(e) => setAgentCallsign(e.target.value)}
-                      placeholder="Wonka_Vanguard"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                    />
+                    <input type="text" value={agentCallsign} onChange={(e) => setAgentCallsign(e.target.value)} placeholder="Wonka_Vanguard" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Delivery Email (Bound to OMNIhub Account)</label>
-                    <input
-                      type="email"
-                      value={contactEmail || authUser?.email || ''}
-                      onChange={(e) => setContactEmail(e.target.value)}
-                      placeholder="builder@domain.com"
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                    />
+                    <label className="block text-slate-400 mb-1">Stripe Receipt &amp; Vault Email</label>
+                    <input type="email" value={contactEmail || authUser?.email || ''} onChange={(e) => setContactEmail(e.target.value)} placeholder="builder@domain.com" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
                   </div>
                 </div>
-
-                {!activeShopPkg.needsMcityKey && !activeShopPkg.needsByokGemini && (
-                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200">
-                    ✅ <strong>Zero Keys Needed for This Purchase:</strong> This 3D &amp; Dual-Voxel Asset Kit downloads and pairs directly with your OMNIhub account with no external API keys required!
-                  </div>
-                )}
 
                 {activeShopPkg.needsMcityKey && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-cyan-300 mb-1">
-                        Self-Hosted Website / Origin URL (For Widget CORS)
-                      </label>
-                      <input
-                        type="text"
-                        value={selfHostDomain}
-                        onChange={(e) => setSelfHostDomain(e.target.value)}
-                        placeholder="https://my-holomap-node.netlify.app"
-                        className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white"
-                      />
+                      <label className="block text-cyan-300 mb-1">Self-Hosted Origin URL (For Widget CORS)</label>
+                      <input type="text" value={selfHostDomain} onChange={(e) => setSelfHostDomain(e.target.value)} placeholder="https://my-holomap-node.netlify.app" className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white" />
                     </div>
                     <div>
-                      <label className="block text-cyan-300 mb-1">
-                        M-City Agent ID (Provide now or paste key on deploy)
-                      </label>
-                      <input
-                        type="text"
-                        value={optionalMcityAgentId}
-                        onChange={(e) => setOptionalMcityAgentId(e.target.value)}
-                        placeholder="user-agent-... (optional at checkout)"
-                        className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white"
-                      />
+                      <label className="block text-cyan-300 mb-1">M-City Agent ID (Optional now — bind anytime)</label>
+                      <input type="text" value={optionalMcityAgentId} onChange={(e) => setOptionalMcityAgentId(e.target.value)} placeholder="user-agent-..." className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white" />
                     </div>
                   </div>
                 )}
-
-                {activeShopPkg.needsByokGemini && (
-                  <label className="flex items-start gap-2.5 rounded-xl border border-purple-400/40 bg-purple-950/30 p-2.5 text-[11px] text-purple-100 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={byokGeminiAck}
-                      onChange={(e) => setByokGeminiAck(e.target.checked)}
-                      className="mt-0.5 accent-amber-400"
-                    />
-                    <span>
-                      <strong>BYOK Gemini Controller Included:</strong> Include the <code>BYOK_GEMINI_API_SETUP_SKILL.md</code> package so I can grab my own personal Google AI Studio Gemini key and run the open-source controller while staying connected to Co-Ops &amp; HoloWorld rewards.
-                    </span>
-                  </label>
-                )}
               </div>
 
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleOrderDigiDropKit}
-                  className="flex-1 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] cursor-pointer"
-                >
-                  {busy
-                    ? '⚡ Processing DigiDrop Order...'
-                    : !authUser
-                      ? '🔑 Sign In / Create Free OMNIhub Account to Complete Order →'
-                      : `🛍️ Complete Order: ${activeShopPkg.title}`}
-                </button>
-                <a
-                  href="https://plgomni.com/omnishop.html"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-2xl border border-cyan-400 bg-cyan-500/20 px-4 py-3 text-xs font-black text-cyan-100 hover:bg-cyan-500/35 flex items-center"
-                >
-                  🛒 Physical 3D/NFC Add-Ons (OMNIshop) ↗
-                </a>
-              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleLaunchStripeCheckout}
+                className="w-full rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400 py-3.5 text-xs font-black uppercase text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] cursor-pointer"
+              >
+                {busy
+                  ? '⚡ Redirecting to Secure Stripe Checkout...'
+                  : !authUser
+                    ? '🔑 Sign In / Create OMNIhub Account to Pay w/ Stripe →'
+                    : `💳 Proceed to Stripe Checkout — ${activeShopPkg.title} (${activeShopPkg.priceDisplay})`}
+              </button>
+              {!stripeArmed && isFounder && (
+                <div className="text-[11px] text-amber-300">
+                  👑 Founder Note: Add <code>STRIPE_SECRET_KEY</code> in <code>functions/.env</code> for live card redirects, or use your <strong>🔐 Super Admin (PIN 0808)</strong> tab right now to comp-fulfill &amp; test key rotation!
+                </div>
+              )}
             </div>
 
-            {/* RIGHT PANEL: ISSUED DIGIDROP ORDER & SKILL-LADEN BYOK PACK */}
+            {/* RIGHT PANEL: CUSTOMER APEX KEY TRANSACTION VAULT */}
             <div className="lg:col-span-5 rounded-2xl border border-emerald-400/45 bg-[#06131c] p-4 flex flex-col justify-between space-y-3">
-              {!issuedDigiDrop ? (
-                <div className="my-auto py-10 text-center space-y-2.5">
-                  <div className="text-3xl">🧰</div>
-                  <div className="text-sm font-black text-white">Account-Bound DigiDrop Delivery Vault</div>
-                  <p className="text-xs text-slate-300 max-w-sm mx-auto leading-relaxed">
-                    Share <code className="text-amber-300">{shopShareLink}</code> anywhere! Shoppers create a 1-click OMNIhub account with <strong>zero keys required to shop</strong>, and receive their scoped widget key + self-setup <code>SKILL.md</code> bundle right here depending on which tier they order.
-                  </p>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-emerald-300">
+                    🔐 My Apex Key Transaction Vault ({myOrders.length})
+                  </span>
+                  {authUser && (
+                    <button type="button" onClick={loadMyPaidOrders} className="text-[11px] text-cyan-300 underline cursor-pointer">
+                      ↻ Sync
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <>
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="rounded bg-emerald-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950">
-                        ✅ ORDER COMPLETE: {issuedDigiDrop.orderId}
-                      </span>
-                      <span className="text-[10.5px] text-cyan-300 font-bold">{issuedDigiDrop.packageName}</span>
-                    </div>
 
-                    <div className="rounded-xl border border-amber-400/40 bg-black/75 p-2.5 text-[10.5px] space-y-1">
-                      <div className="text-amber-300 font-black">🔑 Post-Purchase Key Provisioning Checklist:</div>
-                      <div className="text-slate-200">• <strong>M-City Key:</strong> {issuedDigiDrop.keyChecklist?.mcityKeyStatus}</div>
-                      <div className="text-slate-200">• <strong>BYOK Gemini Key:</strong> {issuedDigiDrop.keyChecklist?.byokGeminiKeyStatus}</div>
-                    </div>
-
-                    <div className="rounded-xl border border-cyan-500/40 bg-black/80 p-3 space-y-1">
-                      <div className="text-[10px] text-slate-400">Scoped Widget &amp; Co-Op Relay Key:</div>
-                      <div className="text-xs font-black text-amber-300 break-all">{issuedDigiDrop.scopedWidgetKey}</div>
-                    </div>
-
-                    <pre className="rounded-xl border border-slate-800 bg-black/85 p-3 text-[10.5px] text-emerald-200 max-h-44 overflow-auto whitespace-pre-wrap">
-                      {issuedDigiDrop.skillKit?.byokGeminiSkillMd}
-                    </pre>
+                {myOrders.length === 0 ? (
+                  <div className="py-10 text-center space-y-2 text-xs text-slate-300">
+                    <div className="text-3xl">🛡️</div>
+                    <div className="font-black text-white">Zero Unpaid Keys Stored in Plaintext</div>
+                    <p className="text-[11px] text-slate-400">
+                      As soon as Stripe confirms payment, your AES-256-GCM encrypted relay key and <code>BYOK_GEMINI_API_SETUP_SKILL.md</code> bundle unlock here for one-click decryption or key rotation.
+                    </p>
                   </div>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {myOrders.map((ord) => (
+                      <div key={ord.orderId} className="rounded-xl border border-slate-800 bg-black/80 p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-black text-amber-300">{ord.orderId}</span>
+                          <span className={`text-[10px] font-black ${ord.paymentStatus === 'PAID' ? 'text-emerald-300' : 'text-amber-200'}`}>
+                            {ord.paymentStatus}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-white font-bold">{ord.packageName}</div>
+                        <div className="text-[10.5px] text-cyan-200">Key: <code>{ord.scopedWidgetKeyMasked}</code></div>
+                        {ord.paymentStatus === 'PAID' && !ord.revoked && (
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleKeyVaultTransaction(ord.orderId, 'reveal')}
+                              className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-black text-slate-950 cursor-pointer"
+                            >
+                              🔓 Reveal Key &amp; Kit
+                            </button>
+                            {ord.packageTier !== '3d_assets_pack' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleKeyVaultTransaction(ord.orderId, 'rotate')}
+                                className="rounded-lg border border-cyan-400 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-black text-cyan-100 cursor-pointer"
+                              >
+                                🔄 Rotate Key
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
-                  <button
-                    type="button"
-                    onClick={downloadSkillLadenPack}
-                    className="w-full rounded-xl bg-emerald-400 py-3 text-xs font-black uppercase text-slate-950 hover:opacity-95 cursor-pointer"
-                  >
-                    ⬇ Download DigiDrop Kit &amp; Skill-Laden Setup Pack
-                  </button>
-                </>
-              )}
+                {unlockedKeyBundle && (
+                  <div className="rounded-xl border-2 border-amber-300 bg-black/90 p-3 space-y-2">
+                    <div className="text-[10.5px] font-black text-amber-300">
+                      🔑 DECRYPTED RELAY KEY ({unlockedKeyBundle.orderId}):
+                    </div>
+                    <div className="rounded bg-slate-950 border border-cyan-500/40 p-2 text-xs font-black text-emerald-300 break-all">
+                      {unlockedKeyBundle.scopedWidgetKey}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => downloadSkillLadenPack(unlockedKeyBundle)}
+                      className="w-full rounded-lg bg-amber-400 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                    >
+                      ⬇ Download 3-File BYOK Gemini Skill &amp; Widget Pack
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
