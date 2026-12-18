@@ -144,9 +144,9 @@ export async function verifySignedTempestWebhook(req) {
     throw err;
   }
 
-  const tsSec = Number(tsHeader);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(tsSec) || Math.abs(nowSec - tsSec) > 300) {
+  const tsNum = Number(tsHeader);
+  const tsMs = tsNum > 1e11 ? tsNum : tsNum * 1000;
+  if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 300000) {
     const err = new Error('Tempest webhook timestamp outside +-300s window.');
     err.status = 401;
     throw err;
@@ -194,7 +194,8 @@ export async function verifySignedTempestWebhook(req) {
     }
   }
 
-  return true;
+  if (req && typeof req === 'object') req.__tempestWebhookVerified = true;
+  return { ok: true, valid: true };
 }
 
 export function assertStrictTradeBounds({ giveQuantity, wantQuantity, quantity }) {

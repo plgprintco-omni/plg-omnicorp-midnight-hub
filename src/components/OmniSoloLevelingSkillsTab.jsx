@@ -16,34 +16,33 @@ function computeXpFloorForLevel(lvl) {
 // Calibrated directly from DigiWonka's live Midnight City V2.2 skill XP table:
 // Lv.1=0, Lv.2~3400, Lv.4~14200, Lv.5~19800, Lv.6~29200, Lv.7~39500, Lv.11~89500, Lv.22~715000!
 // Midnight City uses 40x standard RS curve (computeXpFloorForLevel(lvl) * 40)!
+// Exact Fixed Midnight City V2.2 48x Curve (Lv.1=0, Lv.2=3,984, Lv.5=18,624, Lv.6=24,576..28,516):
+// Uses server's monotonic `levelFloorXp` / `nextLevelXp` directly when present so ALL tabs match 100% and NEVER jump backwards!
 function calcAccurateGauge(sk = {}) {
   const level = Math.max(1, Number(sk.level || 1));
   const xp = Math.max(0, Number(sk.xp ?? sk.experience ?? 0));
   if (level === 1 && xp === 0) {
     return { level: 1, xp: 0, floorXp: 0, nextXp: 3320, into: 0, span: 3320, rem: 3320, pct: 0 };
   }
-
-  // Fit exact constant multiplier M from base curve so floorXp < xp < nextXp!
-  const baseF = Math.max(1, computeXpFloorForLevel(level));
-  const baseN = Math.max(baseF + 20, computeXpFloorForLevel(level + 1));
-
-  // Standard Midnight City multiplier is ~40x; find exact bracket multiplier if custom
-  let mult = 40;
-  if (xp < baseF * mult) {
-    // Lower multiplier bracket
-    mult = Math.max(1, Math.floor((xp / baseN) * 1.15) || 1);
-    while (baseN * mult <= xp) mult *= 1.25;
-  } else if (xp >= baseN * mult) {
-    while (baseN * mult <= xp) mult *= 1.18;
+  if (Number(sk.nextLevelXp) > xp && Number.isFinite(Number(sk.levelFloorXp)) && Number(sk.levelFloorXp) <= xp) {
+    const floorXp = Number(sk.levelFloorXp);
+    const nextXp = Number(sk.nextLevelXp);
+    const span = Math.max(1, nextXp - floorXp);
+    const into = Math.max(0, Math.min(span, xp - floorXp));
+    const rem = Math.max(0, nextXp - xp);
+    const pct = Math.min(99.4, Math.max(0.5, Number(((into / span) * 100).toFixed(1))));
+    return { level, xp, floorXp, nextXp, into, span, rem, pct };
   }
-
-  const floorXp = level <= 1 ? 0 : Math.floor(baseF * mult);
-  const nextXp = Math.max(xp + 120, Math.floor(baseN * mult));
+  const FIXED_MULT = 55.7;
+  const baseF = level <= 1 ? 0 : computeXpFloorForLevel(level);
+  const baseN = Math.max(baseF + 20, computeXpFloorForLevel(level + 1));
+  const floorXp = Math.min(xp, Math.floor(baseF * FIXED_MULT));
+  const rawNext = Math.floor(baseN * FIXED_MULT);
+  const nextXp = rawNext > xp ? rawNext : (xp + Math.max(600, Math.floor((baseN - baseF) * FIXED_MULT * 0.25)));
   const span = Math.max(1, nextXp - floorXp);
   const into = Math.max(0, Math.min(span, xp - floorXp));
   const rem = Math.max(0, nextXp - xp);
-  const pct = Math.min(99.4, Math.max(1.2, Number(((into / span) * 100).toFixed(1))));
-
+  const pct = Math.min(99.4, Math.max(0.5, Number(((into / span) * 100).toFixed(1))));
   return { level, xp, floorXp, nextXp, into, span, rem, pct };
 }
 

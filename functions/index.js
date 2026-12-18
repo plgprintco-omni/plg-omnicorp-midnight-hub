@@ -1,6 +1,32 @@
+import { compileUltimateMasterGameplan } from './omniMasterGameplanEngine.js';
 import { registerContrabandGachaAndShopRoutes, DEFAULT_CONTRABAND_CATALOG } from './omniContrabandMarket.js';
 import * as __cardputerCrypto from 'node:crypto';
 
+
+// Runs first in omniApi, so the sign-in gate, the Tempest check and every route read the same request.
+// 1) One address: lower case, single slashes, no trailing slash, always starting with /api/, and always with the
+//    mcity part on the routes that also answer without it. IDs at the end of an address keep their capitals.
+// 2) No caller can send our own __omni* / __verified* fields, in the query or in the body.
+const OMNI_ROUTES_WITHOUT_MCITY = /^\/api\/(?=trade-offers|trade-action|trades|liquidate|post-listing|fill-top5-slots|loyalty|agent-comms|chats|assess-loyalty|agent-chats)/;
+const OMNI_ROUTES_ENDING_IN_ID = /^(\/api\/(?:mcity\/thread|tempest\/orders|nfc\/scan)\/)(.+)$/i;
+const OMNI_SERVER_ONLY_FIELD = /^\[?__(?:omni|verified)/i;
+function cleanOmniRequest(req) {
+  const raw = String(req.originalUrl || req.url || "/").replace(/^https?:\/\/[^/?#]*/i, "");
+  const u = new URL("https://mc-omnihub.web.app" + (raw.startsWith("/") ? raw : "/" + raw));
+  let p = u.pathname.replace(/\/+/g, "/").replace(/(.)\/$/, "$1");
+  if (!/^\/(?:llms\.txt|sitemap\.xml)$/.test(p)) {
+    p = ("/api" + p).replace(/^.*\/api(?=\/|$)/i, "/api");
+    const withId = p.match(OMNI_ROUTES_ENDING_IN_ID);
+    p = withId ? withId[1].toLowerCase() + withId[2] : p.toLowerCase();
+    p = p.replace(OMNI_ROUTES_WITHOUT_MCITY, "/api/mcity/");
+  }
+  for (const k of [...u.searchParams.keys()]) if (OMNI_SERVER_ONLY_FIELD.test(k)) u.searchParams.delete(k);
+  req.url = req.originalUrl = p + u.search;
+  for (const sent of [req.query, req.body]) {
+    if (!sent || typeof sent !== "object" || Array.isArray(sent) || Buffer.isBuffer(sent)) continue;
+    for (const k of Object.keys(sent)) if (OMNI_SERVER_ONLY_FIELD.test(k)) delete sent[k];
+  }
+}
 
 function signInternalCronHeaders() {
   const secret = String(process.env.OMNI_BRIDGE_SECRET || "").trim();
@@ -21,7 +47,6 @@ function verifyInternalCronHmac(req) {
     const expected = __cardputerCrypto.createHmac("sha256", secret).update(`OMNI_CRON_V1:${ts}`).digest("hex");
     if (!__cardputerCrypto.timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"))) return null;
     req.__omniInternalCron = true;
-    if (req.body && typeof req.body === "object") req.body.__omniInternalCron = true;
     return { uid: "omni_cloud_scheduler_cron", email: "plgprintco@gmail.com", email_verified: true, __omniInternalCron: true };
   } catch { return null; }
 }
@@ -646,6 +671,7 @@ export const omniApi = onRequest(
   },
   async (req, res) => {
   if (!req.__omniAlsEntered && globalThis.__omniReqContextStorage) { req.__omniAlsEntered = true; return globalThis.__omniReqContextStorage.run(req, () => omniApi(req, res)); }
+  cleanOmniRequest(req);
   hydrateLegacySecretAliases();
   // OMNI_ROUND4_UNIFIED_TOP_GATE (Pure ESM — zero require() calls!)
   res.set("Access-Control-Allow-Origin", "*");
@@ -772,7 +798,10 @@ export const omniApi = onRequest(
       "/api/mcity/anti-idle-tick",
       "/api/mcity/arrival-ignite",
       "/api/mcity/hosted-cron-tick",
-      "/api/mcity/tempest-orders"
+      "/api/mcity/tempest-orders",
+      "/api/mcity/tempest-ingest-link",
+      "/api/mcity/tempest-auto-step",
+      "/api/mcity/tempest"
     ];
     const _hitsFounderPrefix = _earlyFounderOnlyPrefixes.some((p) => _topPath.startsWith(p));
     const _reqAgId = String(_getParam("agentId") || "").trim();
@@ -801,49 +830,82 @@ export const omniApi = onRequest(
     }
 
     if ((_topMethod === 'GET' || _topMethod === 'HEAD') && (_topPath === '/api/mcity/contraband/state' || _topPath === '/mcity/contraband/state')) {
-      const cat = (Array.isArray(DEFAULT_CONTRABAND_CATALOG) ? DEFAULT_CONTRABAND_CATALOG : []).map((it, idx) => ({
-        ...it,
-        inVaultQty: idx === 0 ? 73 : (idx === 1 ? 25 : 12),
-        backedRemaining: idx === 0 ? 73 : (idx === 1 ? 25 : 12),
-        protectedReserve: 1,
-        sellableSurplus: idx === 0 ? 72 : (idx === 1 ? 24 : 11)
-      }));
+      let realBagItems = [];
+      let realCrystals = 0;
+      try {
+        if (typeof fetchLiveAgentSnapshot === 'function') {
+          const founderReadCreds = {
+            observerUrl: 'https://midnight.city/observer',
+            apiBase: 'https://midnight.city',
+            agentId: String(process.env.MCITY_AGENT_ID || 'user-agent-6rkqlez4ugh1csq').trim(),
+            apiToken: String(process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY || '').trim(),
+            hasApiToken: Boolean(process.env.MCITY_API_TOKEN || process.env.MCITY_API_KEY)
+          };
+          if (founderReadCreds.hasApiToken) {
+            const liveSnap = await fetchLiveAgentSnapshot(founderReadCreds, { skipAutoClaim: true }).catch(() => null);
+            realBagItems = Array.isArray(liveSnap?.inventory) ? liveSnap.inventory : (Array.isArray(liveSnap?.agent?.inventory) ? liveSnap.agent.inventory : []);
+            realCrystals = Number(liveSnap?.agent?.crystals ?? liveSnap?.crystals ?? 0) || 0;
+          }
+        }
+      } catch {}
+      const bagCountBySlug = {};
+      for (const row of realBagItems) {
+        const sl = String(row?.itemId || row?.id || row?.slug || '').toLowerCase().trim();
+        if (sl) bagCountBySlug[sl] = (bagCountBySlug[sl] || 0) + (Number(row?.quantity ?? row?.qty ?? row?.count ?? 0) || 0);
+      }
+      const cat = (Array.isArray(DEFAULT_CONTRABAND_CATALOG) ? DEFAULT_CONTRABAND_CATALOG : []).map((it) => {
+        const liveQty = Number(bagCountBySlug[String(it.slug || '').toLowerCase()] || 0);
+        return {
+          ...it,
+          previewOnly: true,
+          inVaultQty: liveQty,
+          backedRemaining: liveQty,
+          protectedReserve: liveQty > 0 ? 1 : 0,
+          sellableSurplus: Math.max(0, liveQty - 1)
+        };
+      });
+      const totalRealBacked = cat.reduce((sum, it) => sum + (Number(it.inVaultQty) || 0), 0);
       return res.status(200).json({
         ok: true,
+        previewMode: true,
+        checkoutConnected: false,
+        notice: 'PREVIEW MODE — Checkout disabled pending transactional reservation & Stripe webhook audit.',
         operative: {
           name: 'DigiWonka',
           agentId: 'user-agent-6rkqlez4ugh1csq',
-          omniventureScore: 9840,
-          contrabandRank: 'S-RANK SYNDICATE FORGEMASTER',
-          crystals: 362912
+          omniventureScore: totalRealBacked * 100,
+          contrabandRank: 'PREVIEW SANDBOX',
+          crystals: realCrystals
+        },
+        totals: {
+          omniventureScore: totalRealBacked * 100,
+          totalBackedRemaining: totalRealBacked,
+          totalBackedUnits: totalRealBacked
         },
         stats: {
-          omniventureScore: 9840,
-          totalBackedRemaining: 98,
-          totalBackedUnits: 98,
-          totalSpins: 142,
-          activeBuyOrders: 2
+          omniventureScore: totalRealBacked * 100,
+          totalBackedRemaining: totalRealBacked,
+          totalBackedUnits: totalRealBacked,
+          totalSpins: 0,
+          activeBuyOrders: 0
         },
         vaultShield: {
           enabled: true,
           reserveProtected: true,
           minKeepPerItem: 1,
-          protectedRelicsCount: cat.length,
-          totalBackedUnits: 98
+          protectedRelicsCount: cat.filter((c) => c.inVaultQty > 0).length,
+          totalBackedUnits: totalRealBacked
         },
         poolSummary: {
-          totalBackedRemaining: 98,
-          totalBackedUnits: 98,
-          solarBroochRemaining: 73,
-          neonVinylRemaining: 25,
-          uniqueRelicTypes: Math.max(2, cat.length),
-          omniventureScore: 9840
+          previewMode: true,
+          totalBackedRemaining: totalRealBacked,
+          totalBackedUnits: totalRealBacked,
+          uniqueRelicTypes: cat.filter((c) => c.inVaultQty > 0).length,
+          omniventureScore: totalRealBacked * 100
         },
-        buyDesk: {
-          active: true,
-          targetRelics: ['contraband_solar_brooch', 'contraband_neon_vinyl'],
-          recommendedBidCrystals: 95
-        },
+        buyDesk: { active: false, previewMode: true, targetRelics: [], recommendedBidCrystals: 0 },
+        buyOrders: [],
+        recentOrders: [],
         recentPulls: [],
         orders: [],
         catalog: cat,
@@ -2525,7 +2587,25 @@ export const omniHostedAgentCron = onSchedule(
   process.env.__OMNI_ACTIVE_CRON_EXECUTION = "1";
   hydrateLegacySecretAliases();
     try {
-      const _cronCreds = await resolveSafeFounderOrTenantCreds({ headers: { ...signInternalCronHeaders(),  } }, {}); const res = await ensureArrivedAndWorking(_cronCreds, "", 24000);
+      const _cronCreds = await resolveSafeFounderOrTenantCreds({ __omniInternalCron: true, headers: { ...signInternalCronHeaders() } }, {});
+      const _brainSnap = await db.collection('omniAgentHostedBrain').doc(String(_cronCreds.agentId || 'user-agent-6rkqlez4ugh1csq')).get().catch(() => null);
+      if (_brainSnap && _brainSnap.exists && _brainSnap.data()?.serverCronEnabled === false) {
+        console.log('[omniHostedAgentCron] Paused via serverCronEnabled=false switch — exiting immediately.');
+        return;
+      }
+      let res = await ensureArrivedAndWorking(_cronCreds, '', 16000);
+      const _snapStatus = String(res?.snapshot?.agent?.status || res?.status || '').toLowerCase();
+      const _isBusyNow = Boolean(res?.snapshot?.agent?.isPerformingJob || _snapStatus === 'working' || _snapStatus === 'busy' || res?.dispatchedWork === true);
+      if (!_isBusyNow && typeof executeAutonomousHostedStep === 'function') {
+        const chainRes = await executeAutonomousHostedStep(_cronCreds, {
+          isScheduledCron: true,
+          forceOverrideCooldown: true,
+          triggerSource: 'omni_2m_continuous_chain_cron'
+        }).catch((e) => ({ ok: false, error: e?.message }));
+        if (chainRes?.summary || chainRes?.action) {
+          res = { ...(res || {}), ...chainRes, snapshot: chainRes.snapshot || res?.snapshot };
+        }
+      }
     try { if (res?.snapshot) await recordGrowthSnapshot(res.snapshot); await syncPermanentTempestVault(); } catch {}
       console.log('[omniHostedAgentCron]', res?.summary || res?.reason || 'tick complete');
     } catch (err) {
