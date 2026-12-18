@@ -297,7 +297,12 @@ export default function App() {
       const d = await r.json();
       if (d?.ok) {
         setSaasTenantState(d);
-        if (!d.authUser?.isSuperAdmin && (!d.keyVaultStatus?.configured || d.profile?.status !== 'active')) {
+        const _inShopRoute = typeof window !== 'undefined' && (
+          window.location.pathname.toLowerCase().includes('digidrop') ||
+          new URLSearchParams(window.location.search).has('shop') ||
+          new URLSearchParams(window.location.search).has('splash')
+        );
+        if (!_inShopRoute && !d.authUser?.isSuperAdmin && (!d.keyVaultStatus?.configured || d.profile?.status !== 'active')) {
           setShowKeyVaultModal(true);
         }
       }
@@ -1132,11 +1137,19 @@ ${lines.length ? lines.join('\n') : '- All 5 slots filled or no non-bridge surpl
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-digidrop-splash"))}
+                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-digidrop-splash", { detail: { tab: "builder" } }))}
                 className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-fuchsia-500/35 to-cyan-500/35 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.4)] hover:brightness-115 transition-all cursor-pointer"
-                title="Zero-Login DigiWonka HoloCity Splash, 3D Asset Dropzone & Self-Hosted DigiDrop Store (/digidrop)"
+                title="Zero-Login DigiWonka HoloCity Splash & 3D Asset Dropzone (/digidrop)"
               >
                 🎩 DIGIDROP
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("omni:open-digidrop-splash", { detail: { tab: "digidrop_store" } }))}
+                className="px-3 py-1.5 rounded-lg text-xs font-black tracking-wide border border-fuchsia-300 bg-fuchsia-600/30 text-fuchsia-100 shadow-[0_0_14px_rgba(217,70,239,0.35)] hover:bg-fuchsia-500/45 transition-all cursor-pointer"
+                title="Standalone DigiDrop Shop — Only OMNIhub Account needed to shop, no API key required! (/digidrop-shop)"
+              >
+                🛍️ DIGIDROP SHOP
               </button>
               <button
                 type="button"
@@ -2627,17 +2640,30 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
   const [showNightStreetModal, setShowNightStreetModal] = React.useState(false);
   const [xaoCoopOpen, setXaoCoopOpen] = React.useState(false);
   const [xaoCoopTab, setXaoCoopTab] = React.useState('xao');
+  const [digiDropInitialTab, setDigiDropInitialTab] = React.useState(() => {
+    if (typeof window === 'undefined') return 'builder';
+    const sp = new URLSearchParams(window.location.search);
+    const seg = window.location.pathname.toLowerCase().split('/').filter(Boolean)[0] || '';
+    if (seg === 'digidrop-shop' || seg === 'digishop' || sp.get('shop') === 'digidrop' || sp.get('digidrop') === 'shop') {
+      return 'digidrop_store';
+    }
+    return 'builder';
+  });
   const [digiDropSplashOpen, setDigiDropSplashOpen] = React.useState(() => {
     if (typeof window === 'undefined') return false;
     const sp = new URLSearchParams(window.location.search);
-    const p = window.location.pathname.toLowerCase().replace(//+$/, '');
+    const seg = window.location.pathname.toLowerCase().split('/').filter(Boolean)[0] || '';
     return Boolean(
-      p === '/digidrop' ||
-      p === '/splash' ||
-      p === '/holocity' ||
+      seg === 'digidrop' ||
+      seg === 'digidrop-shop' ||
+      seg === 'digishop' ||
+      seg === 'splash' ||
+      seg === 'holocity' ||
       sp.get('splash') === '1' ||
       sp.get('splash') === 'digidrop' ||
-      sp.get('digidrop') === '1'
+      sp.get('shop') === 'digidrop' ||
+      sp.get('digidrop') === '1' ||
+      sp.get('digidrop') === 'shop'
     );
   });
   const [groundZeroOpen, setGroundZeroOpen] = React.useState(() => {
@@ -2679,10 +2705,13 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
       setGroundZeroMode((ev && ev.detail && ev.detail.mode) || 'ground_zero');
       setGroundZeroOpen(true);
     };
+    const onOpenDigiDrop = (ev) => {
+      setDigiDropInitialTab((ev && ev.detail && ev.detail.tab) || 'builder');
+      setDigiDropSplashOpen(true);
+    };
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'lorebible' && onOpenLoreBible) {
       onOpenLoreBible();
     }
-    const onOpenDigiDrop = () => setDigiDropSplashOpen(true);
     window.addEventListener('omni:open-night-street', onOpenNightStreet);
     window.addEventListener('omni:open-xao-coop-drawer', onOpenXaoCoop);
     window.addEventListener('omni:open-ground-zero', onOpenGroundZero);
@@ -2739,7 +2768,13 @@ function OmniFusionOverlayController({ authUser, onGoogleSignIn, onOpenLoreBible
       />
       <DigiWonkaSplashAndDeliverableModal
         open={digiDropSplashOpen}
+        initialTab={digiDropInitialTab}
         authUser={authUser}
+        onCreateOmnihubAccountOnly={async () => {
+          if (!authUser && onGoogleSignIn) {
+            await onGoogleSignIn();
+          }
+        }}
         onClose={() => setDigiDropSplashOpen(false)}
         onOpenFullGroundZero={() => {
           setDigiDropSplashOpen(false);

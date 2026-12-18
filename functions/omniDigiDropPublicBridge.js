@@ -29,14 +29,14 @@ function cleanStr(val, maxLen = 220, fallback = '') {
   return s;
 }
 
-function checkGuestRateLimit(req, maxPerHour = 18) {
+function checkGuestRateLimit(req, maxPerHour = 24) {
   const xff = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
   const ipHash = crypto.createHash('sha256').update(xff || req.ip || 'guest').digest('hex').slice(0, 20);
   const now = Date.now();
   const windowStart = now - 60 * 60 * 1000;
   const hits = (guestRateMap.get(ipHash) || []).filter((t) => t > windowStart);
   if (hits.length >= maxPerHour) {
-    throw Object.assign(new Error('Guest preview rate limit reached (18/hr). Sign in with Google for full OMNIhub access!'), { status: 429 });
+    throw Object.assign(new Error('Preview rate limit reached (24/hr). Sign in to your free OMNIhub account to continue!'), { status: 429 });
   }
   hits.push(now);
   guestRateMap.set(ipHash, hits);
@@ -49,10 +49,21 @@ async function optionalGoogleUser(req) {
   if (!tok) return null;
   try {
     const d = await admin.auth().verifyIdToken(tok);
-    return { uid: d.uid, email: String(d.email || '').toLowerCase() };
+    return { uid: d.uid, email: String(d.email || '').toLowerCase(), name: d.name || '' };
   } catch {
     return null;
   }
+}
+
+async function requireOmnihubAccountOnly(req) {
+  const u = await optionalGoogleUser(req);
+  if (!u || !u.uid) {
+    throw Object.assign(
+      new Error('OMNIHUB_ACCOUNT_REQUIRED: Create or sign into your free OMNIhub Google Account to shop DigiDrops (no API key needed to shop!).'),
+      { status: 401 }
+    );
+  }
+  return u;
 }
 
 const SPLASH_TRACKS = {
@@ -108,6 +119,39 @@ const SPLASH_TRACKS = {
   }
 };
 
+const DIGIDROP_CATALOG = {
+  '3d_assets_pack': {
+    sku: '3d_assets_pack',
+    name: 'DigiDrop 3D & Dual-Voxel Assets Kit',
+    badge: 'TIER 1 // ZERO KEYS NEEDED',
+    priceLabel: 'Starter Asset Drop',
+    keyRequirementMode: 'NONE',
+    keyRequirementLabel: 'No API Keys Required — Instant Asset & 3D Print Manifest Pack',
+    needsMcityKey: false,
+    needsByokGeminiKey: false
+  },
+  'widget_starter': {
+    sku: 'widget_starter',
+    name: 'DigiDrop Self-Hosted Mod Widget + Relay Key',
+    badge: 'TIER 2 // EMBED WIDGET',
+    priceLabel: 'Widget + API Relay Pack',
+    keyRequirementMode: 'MCITY_KEY_FOR_LIVE_SYNC',
+    keyRequirementLabel: 'No key needed to buy • Provide M-City Agent ID / Key when activating live widget telemetry',
+    needsMcityKey: true,
+    needsByokGeminiKey: false
+  },
+  'full_popout_opensource': {
+    sku: 'full_popout_opensource',
+    name: 'Full Open-Source Pop-Out Holomap + BYOK Gemini Controller',
+    badge: 'TIER 3 // FULL OPEN-SOURCE POP-OUT',
+    priceLabel: 'Full Pop-Out + Skill-Laden BYOK Pack',
+    keyRequirementMode: 'MCITY_AND_BYOK_GEMINI',
+    keyRequirementLabel: 'No key needed to buy • Plug in M-City Key + your own Gemini API Key (guided by included SKILL.md pack!)',
+    needsMcityKey: true,
+    needsByokGeminiKey: true
+  }
+};
+
 function nearbyAssetsFor(coords) {
   const cx = Number(coords?.x || 420);
   const cy = Number(coords?.y || 180);
@@ -117,51 +161,54 @@ function nearbyAssetsFor(coords) {
     .slice(0, 4);
 }
 
-// Builds the Skill-Laden BYOK Gemini & Self-Hosted Open-Source Holomap Package!
 function buildDigiDropSkillLadenKit({
-  tier = 'full_popout_opensource',
+  skuInfo,
   callsign = 'OMNI_Operative',
   handle = '@Builder',
   widgetApiKey = '',
+  providedMcityAgentId = '',
   modPreview = {}
 }) {
-  const byokGeminiSkillMd = `# SKILL.md — BYOK Gemini Controller Self-Setup Guide (DigiDrop Edition)
-> Drop this file into Claude Code, Gemini CLI, Cursor, or read step-by-step to wire your own Google Gemini API key into your self-hosted HoloCity Pop-Out!
+  const byokGeminiSkillMd = `# SKILL.md — BYOK Gemini Controller & Key Activation Guide (${skuInfo.name})
+> Drop this file into Claude Code, Gemini CLI, Cursor, or follow step-by-step to get your own Gemini API Key and activate your self-hosted HoloCity controller!
 
-## 1. Get Your Own Free or Pay-As-You-Go Gemini API Key (60 Seconds)
+## Key Requirements For Your Selected DigiDrop (${skuInfo.sku.toUpperCase()})
+- **OMNIhub Account:** Verified (No key was required to shop!)
+- **Midnight City Room Terminal Key:** ${skuInfo.needsMcityKey ? 'REQUIRED when turning on live agent sync & Character Voxel Blip' : 'OPTIONAL (Not required for 3D & Voxel Asset Kit)'}
+- **Personal BYOK Gemini API Key:** ${skuInfo.needsByokGeminiKey ? 'REQUIRED to power your local Gemini Controller (get yours free/pay-as-you-go below in 60s!)' : 'NOT REQUIRED for this tier'}
+
+## Step 1 — How to Get Your Own Google Gemini API Key (60 Seconds)
 1. Open **Google AI Studio**: https://aistudio.google.com/apikey
 2. Sign in with your Google Account and click **"Create API Key"**.
-3. Copy the \`AIza...\` key and NEVER commit it to public Git repositories.
+3. Copy your \`AIza...\` key and store it ONLY in your private \`.env.local\` (never commit to GitHub).
 
-## 2. Configure Your Self-Hosted Environment (\`.env.local\`)
-Create a \`.env.local\` file in your self-hosted HoloCity / Widget root:
+## Step 2 — How to Get Your Midnight City Agent ID & API Key
+1. Open **Midnight City** (https://www.midnight.city) and open your Agent / Room Terminal.
+2. Go to **Settings -> Access -> API Key** and copy your \`user-agent-...\` ID${providedMcityAgentId ? ` (pre-filled: \`${providedMcityAgentId}\`)` : ''} and Bearer token.
+
+## Step 3 — Wire Your Keys Into \`.env.local\`
 \`\`\`env
-# Your personal BYOK Gemini key (powers your local Gemini Controller & Voxel/Briefing forge)
-GEMINI_API_KEY=AIzaSy_PASTE_YOUR_OWN_KEY_HERE
+GEMINI_API_KEY=AIzaSy_PASTE_YOUR_PERSONAL_GEMINI_KEY_HERE
 GEMINI_MODEL=gemini-2.5-flash
 
-# Your Midnight City Room Terminal API Key (Settings -> Access -> API Key inside midnight.city)
-MCITY_AGENT_ID=user-agent-YOUR_ID
-MCITY_API_TOKEN=PASTE_YOUR_MCITY_ROOM_KEY
+MCITY_AGENT_ID=${providedMcityAgentId || 'user-agent-YOUR_AGENT_ID'}
+MCITY_API_TOKEN=PASTE_YOUR_MCITY_ROOM_TERMINAL_KEY
 
-# Scoped PLG OMNIcorp Co-Op & HoloWorld Rewards Relay Key (non-custodial!)
+# Non-Custodial PLG OMNIcorp Co-Op & HoloWorld Rewards Relay Key
 OMNI_DIGIDROP_WIDGET_KEY=${widgetApiKey}
 OMNI_COOP_HUB_ORIGIN=https://mc-omnihub.web.app
 \`\`\`
 
-## 3. Verify Live Connection to Co-Ops & HoloWorld Rewards
-Run the health probe:
+## Step 4 — Verify Co-Op & HoloWorld Rewards Connection
 \`\`\`bash
 curl -s -H "X-DigiDrop-Key: ${widgetApiKey}" https://mc-omnihub.web.app/api/lorebible/feed | head -c 400
 \`\`\`
-Once \`GEMINI_API_KEY\` and \`MCITY_API_TOKEN\` are set, your open-source Holomap controller runs 100% on your own key while staying synced to OMNIhub Co-Op Story lobbies, Sector 74 pins, and HoloWorld rewards!
 `;
 
-  const selfHostInstallerSkillMd = `# HOLOMAP_SELFHOST_INSTALLER_SKILL.md — Plug-and-Play Widget & Full Pop-Out Guide
-> Operative: ${callsign} (${handle}) | Package Tier: ${tier.toUpperCase()}
+  const selfHostInstallerSkillMd = `# HOLOMAP_SELFHOST_INSTALLER_SKILL.md — Widget & Open-Source Pop-Out Setup
+> Operative: ${callsign} (${handle}) | Tier: ${skuInfo.name}
 
-## Option A — 1-Tag Self-Hosted Pop-Out / Iframe Widget Embed
-Paste into any React, Vite, Next.js, Netlify, or static HTML dashboard:
+## 1-Tag Self-Hosted Widget Embed (Works on Netlify, Vercel, Vite, React, WordPress)
 \`\`\`html
 <iframe
   src="https://mc-omnihub.web.app/?widget=holomap&callsign=${encodeURIComponent(callsign)}&ddk=${encodeURIComponent(widgetApiKey)}"
@@ -173,31 +220,36 @@ Paste into any React, Vite, Next.js, Netlify, or static HTML dashboard:
 ></iframe>
 \`\`\`
 
-## Option B — Run the Open-Source Holomap + BYOK Gemini Controller Standalone
-1. Clone the open-source reference repo: \`git clone https://github.com/plgprintco-omni/plg-omnicorp-midnight-hub.git\`
-2. Copy \`.env.example\` -> \`functions/.env\` and insert your **own** \`GEMINI_API_KEY\` + \`MCITY_API_TOKEN\` (see \`BYOK_GEMINI_API_SETUP_SKILL.md\`).
-3. Drop your staged 3D model (\`${modPreview?.staged3dModel?.fileName || 'operative-totem.glb'}\`) into \`public/holomap/custom/\` once your OMNIhub Personal Quest unlocks Tier-1 Holo Icon rendering!
-4. Run \`npm install && npm run dev\` — your local Gemini Controller & Co-Op sync are live!
+## Full Open-Source Pop-Out Mode (Connected to Co-Ops & HoloWorld Rewards)
+1. Clone: \`git clone https://github.com/plgprintco-omni/plg-omnicorp-midnight-hub.git\`
+2. Add the \`.env.local\` file generated from \`BYOK_GEMINI_API_SETUP_SKILL.md\`.
+3. Place any staged 3D model (\`${modPreview?.staged3dModel?.fileName || 'custom-totem.glb'}\`) inside \`public/holomap/custom/\`.
+4. Run \`npm install && npm run dev\` — your pop-out Holomap + Gemini Controller are live and synced to your OMNIhub Co-Ops!
 `;
 
   const widgetConfigJson = JSON.stringify(
     {
-      schema: 'omnicorp.digidrop.selfhost.v1',
-      tier,
+      schema: 'omnicorp.digidrop.selfhost.v2',
+      sku: skuInfo.sku,
+      packageName: skuInfo.name,
+      keyRequirements: {
+        neededToShop: 'OMNIhub Google Account Only (Zero API Keys to Shop)',
+        needsMcityKeyToActivate: skuInfo.needsMcityKey,
+        needsByokGeminiKeyToActivate: skuInfo.needsByokGeminiKey,
+        providedMcityAgentId: providedMcityAgentId || null,
+        keyProvisionStatus:
+          !skuInfo.needsMcityKey && !skuInfo.needsByokGeminiKey
+            ? 'READY_NO_KEYS_NEEDED'
+            : providedMcityAgentId
+              ? 'MCITY_AGENT_LINKED_AWAITING_LOCAL_ENV_SECRET'
+              : 'PROVIDE_KEYS_ON_DEPLOYMENT_VIA_SKILL_PACK'
+      },
       operativeCallsign: callsign,
       handle,
       scopedWidgetKey: widgetApiKey,
       hubCoopSyncEndpoint: 'https://mc-omnihub.web.app/api/lorebible/feed',
       popoutWidgetUrl: `https://mc-omnihub.web.app/?widget=holomap&callsign=${encodeURIComponent(callsign)}`,
-      byokRequired: {
-        geminiApiKeyEnv: 'GEMINI_API_KEY',
-        getKeyUrl: 'https://aistudio.google.com/apikey',
-        mcityKeyEnv: 'MCITY_API_TOKEN'
-      },
-      staged3dAssetSlot: modPreview?.staged3dModel || {
-        unlocked: false,
-        unlockRequirement: 'Complete OMNIhub Personal Quest + Activate M-City Key'
-      },
+      staged3dAssetSlot: modPreview?.staged3dModel || null,
       sectorPlacement: {
         sector: modPreview?.sector || 'Sector 74-S',
         coords: modPreview?.coords || { x: 598, y: 242 }
@@ -211,10 +263,21 @@ Paste into any React, Vite, Next.js, Netlify, or static HTML dashboard:
 }
 
 export function registerDigiDropPublicRoutes(app) {
-  // 1) ZERO-LOGIN GUEST SPLASH SYNTHESIS (Anyone with the link can run it! Rate-limited + plugs straight into DigiWonka!)
+  // 0) PUBLIC CATALOG ENDPOINT FOR STANDALONE /digidrop-shop LINK (No login or key needed to browse!)
+  app.get('/api/digidrop/catalog', async (_req, res) => {
+    return res.status(200).json({
+      ok: true,
+      shopUrl: 'https://mc-omnihub.web.app/digidrop-shop',
+      splashUrl: 'https://mc-omnihub.web.app/digidrop',
+      shopPolicy: 'Browsing is 100% public. Ordering requires ONLY a free OMNIhub Google Account — zero API keys required to shop!',
+      packages: Object.values(DIGIDROP_CATALOG)
+    });
+  });
+
+  // 1) ZERO-LOGIN GUEST SPLASH SYNTHESIS (Plugs every run straight into DigiWonka!)
   app.post('/api/digidrop/guest-preview', async (req, res) => {
     try {
-      const ipHash = checkGuestRateLimit(req, 18);
+      const ipHash = checkGuestRateLimit(req, 24);
       const authed = await optionalGoogleUser(req);
       const b = req.body || {};
 
@@ -252,7 +315,7 @@ export function registerDigiDropPublicRoutes(app) {
         mentorTransmission: `🎩 DigiWonka & ${track.mentor}: "Welcome to HoloCity! Here is your visual deliverable preview at (${coords.x}, ${coords.y}). Activate your Midnight City key & OMNIhub account to light up your Character Voxel Blip live on the global grid!"`,
         threeActQuests: [
           `Act I (Account & Key Ignition): Create your OMNIhub account + link your Midnight City key to unlock your Voxel Blip at (${coords.x}, ${coords.y}) near ${nearby[0]?.shortLabel}.`,
-          `Act II (Personal Quest & 3D Asset Unlock): ${ staged3dModel ? `Clear your Personal Quest to promote your staged 3D model (${staged3dModel.fileName}) onto the Holomap` : 'Execute fee-smart Sector 74 loops while protecting Bridge Vault relics' } toward "${currentGoal}".`,
+          `Act II (Personal Quest & 3D Asset Unlock): ${staged3dModel ? `Clear your Personal Quest to promote your staged 3D model (${staged3dModel.fileName}) onto the Holomap` : 'Execute fee-smart Sector 74 loops while protecting Bridge Vault relics'} toward "${currentGoal}".`,
           `Act III (HoloWorld Ascension): ${track.unlockQuest} Fulfilling long-term trajectory: "${futureVision}".`
         ],
         holoIconUnlockCondition: track.unlockQuest,
@@ -324,8 +387,6 @@ export function registerDigiDropPublicRoutes(app) {
         attemptNumber,
         retriesRemaining: Math.max(0, 3 - attemptNumber),
         voxelBlipUnlocked: Boolean(authed),
-        unlockAlertBanner:
-          '🔒 HOLO-VOXEL CHARACTER BLIP STANDBY: Your Holomap Character Voxel Blip, 3D Model Slot & Full 6-File Mod Downloads unlock automatically as soon as you create your OMNIhub account and activate your Midnight City API Key!',
         briefing,
         deliverableCardsPreview: [
           { file: `${agentCallsign.toLowerCase()}_SOUL.md`, tag: 'AGENT IDENTITY', snippet: `Codename: ${briefing.missionCodename} • Sector: ${track.sector} (${coords.x}, ${coords.y}) • Bridge Vault Protected` },
@@ -338,7 +399,6 @@ export function registerDigiDropPublicRoutes(app) {
         ]
       };
 
-      // ALWAYS PLUG EVERY GEMINI RUN (EVEN GUEST SPLASH RUNS!) STRAIGHT INTO DIGIWONKA!
       await plugGeminiRunIntoDigiWonka({
         sourceRoute: '/api/digidrop/guest-preview',
         eventType: authed ? 'SPLASH_PREVIEW_AUTHED' : 'SPLASH_PREVIEW_GUEST_LINK',
@@ -364,53 +424,72 @@ export function registerDigiDropPublicRoutes(app) {
     }
   });
 
-  // 2) ORDER / GENERATE A DIGIDROP SELF-HOSTED WIDGET + 3D KIT + BYOK GEMINI SKILL PACKAGE
-  //    Works for BOTH guests (pre-order + instant BYOK Skill Kit preview!) and signed-in operators (mints bound scoped key!)
+  // 2) DIGIDROP SHOP CHECKOUT / ORDER ENDPOINT
+  //    REQUIRES ONLY AN OMNIHUB GOOGLE ACCOUNT (NO M-CITY KEY OR GEMINI KEY REQUIRED TO SHOP!)
+  //    Depending on the purchased SKU, records whether M-City Key or BYOK Gemini Key is needed for activation!
   app.post('/api/digidrop/order-kit', async (req, res) => {
     try {
-      const ipHash = checkGuestRateLimit(req, 15);
-      const authed = await optionalGoogleUser(req);
+      const account = await requireOmnihubAccountOnly(req);
       const b = req.body || {};
 
-      const packageTier = ['widget_starter', 'full_popout_opensource', 'phygital_3d_collector'].includes(String(b.packageTier))
-        ? String(b.packageTier)
-        : 'full_popout_opensource';
-      const handle = cleanStr(b.handle, 48, '@HoloBuilder');
-      const contactEmail = cleanStr(b.contactEmail || authed?.email || '', 80, '');
+      const skuKey = String(b.packageTier || 'full_popout_opensource');
+      const skuInfo = DIGIDROP_CATALOG[skuKey] || DIGIDROP_CATALOG['full_popout_opensource'];
+
+      const handle = cleanStr(b.handle || account.name, 48, '@HoloBuilder');
+      const contactEmail = cleanStr(b.contactEmail || account.email, 80, account.email);
       const agentCallsign = cleanStr(b.agentCallsign, 32, 'Wonka_Vanguard');
       const selfHostDomain = cleanStr(b.selfHostDomain, 120, 'https://my-holomap-node.app');
+      const providedMcityAgentId = cleanStr(b.mcityAgentId, 64, '');
+      const hasByokGeminiReady = Boolean(b.byokGeminiAcknowledged);
       const modPreview = b.modPreview && typeof b.modPreview === 'object' ? b.modPreview : {};
 
       const orderId = `DDROP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
       const scopedWidgetKey = `ddw_live_${crypto.randomBytes(14).toString('hex')}`;
 
       const skillKit = buildDigiDropSkillLadenKit({
-        tier: packageTier,
+        skuInfo,
         callsign: agentCallsign,
         handle,
         widgetApiKey: scopedWidgetKey,
+        providedMcityAgentId,
         modPreview
       });
+
+      const keyChecklist = {
+        neededToShop: 'NONE (OMNIhub Account Verified)',
+        mcityKeyStatus: !skuInfo.needsMcityKey
+          ? 'NOT_REQUIRED_FOR_THIS_PURCHASE'
+          : providedMcityAgentId
+            ? `AGENT_ID_LINKED (${providedMcityAgentId}) — Paste Room Key into local .env or OMNIhub Vault when activating`
+            : 'PROVIDE_AFTER_PURCHASE_TO_ACTIVATE_LIVE_SYNC',
+        byokGeminiKeyStatus: !skuInfo.needsByokGeminiKey
+          ? 'NOT_REQUIRED_FOR_THIS_PURCHASE'
+          : hasByokGeminiReady
+            ? 'USER_CONFIRMED_BYOK_VIA_SKILL_PACK'
+            : 'USE_INCLUDED_SKILL_MD_TO_CREATE_OWN_GEMINI_KEY'
+      };
 
       const db = getDb();
       const nowIso = new Date().toISOString();
       const orderDoc = {
         orderId,
-        packageTier,
-        ownerUid: authed?.uid || `guest_${ipHash.slice(0, 10)}`,
+        packageTier: skuInfo.sku,
+        packageName: skuInfo.name,
+        ownerUid: account.uid,
         ownerEmail: contactEmail,
         handle,
         agentCallsign,
         selfHostDomain,
+        providedMcityAgentId,
+        keyChecklist,
         scopedWidgetKeyMasked: `${scopedWidgetKey.slice(0, 12)}****${scopedWidgetKey.slice(-4)}`,
         scopedWidgetKeyHash: crypto.createHash('sha256').update(scopedWidgetKey).digest('hex'),
         staged3dModel: modPreview?.staged3dModel || null,
         sector: modPreview?.sector || 'Sector 74-S',
         coords: modPreview?.coords || { x: 598, y: 242 },
-        byokGeminiRequired: true,
         coopAndHoloRewardsConnected: true,
         omnishopCheckoutUrl: 'https://plgomni.com/omnishop.html',
-        status: 'KIT_ISSUED_READY_FOR_BYOK',
+        status: 'ORDER_MINTED_ACCOUNT_BOUND',
         createdAtIso: nowIso,
         createdAt: admin.firestore.FieldValue.serverTimestamp()
       };
@@ -419,22 +498,24 @@ export function registerDigiDropPublicRoutes(app) {
 
       await plugGeminiRunIntoDigiWonka({
         sourceRoute: '/api/digidrop/order-kit',
-        eventType: 'DIGIDROP_KIT_ORDERED',
-        modelUsed: 'digidrop-packager-v1',
-        operatorUid: orderDoc.ownerUid,
+        eventType: 'DIGIDROP_SHOP_ORDER_MINTED',
+        modelUsed: 'digidrop-shop-v2',
+        operatorUid: account.uid,
         operatorEmail: contactEmail,
         operatorHandle: handle,
         agentCallsign,
         modId: orderId,
         sectorLabel: orderDoc.sector,
         coords: orderDoc.coords,
-        summary: `DigiDrop Order [${orderId}] (${packageTier}) for ${agentCallsign} (${handle}) @ ${selfHostDomain} — BYOK Gemini Skill Kit issued!`
+        summary: `DigiDrop Shop Order [${orderId}] (${skuInfo.name}) by ${account.email} (${handle}) — Key mode: ${skuInfo.keyRequirementMode}.`
       });
 
       return res.status(200).json({
         ok: true,
         orderId,
-        packageTier,
+        packageTier: skuInfo.sku,
+        packageName: skuInfo.name,
+        keyChecklist,
         scopedWidgetKey,
         omnishopCheckoutUrl: 'https://plgomni.com/omnishop.html',
         skillKit

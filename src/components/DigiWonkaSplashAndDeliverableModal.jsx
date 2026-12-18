@@ -10,6 +10,51 @@ const SPLASH_TRACKS = [
   { id: 'culinary-baromnie', label: '👨‍🍳 TOP CHEF & BARÓMNIÉ Sea Fleet (Sector 74-M Pier)' }
 ];
 
+const SHOP_PACKAGES = [
+  {
+    sku: '3d_assets_pack',
+    badge: 'TIER 1 // ZERO KEYS NEEDED',
+    accentCls: 'border-emerald-400 bg-emerald-950/35',
+    title: 'DigiDrop 3D & Dual-Voxel Assets Kit',
+    keyBadge: '🟢 NO API KEYS NEEDED AT ALL',
+    bullets: [
+      'Requires ONLY your free OMNIhub Account — zero M-City or Gemini keys!',
+      'Full Voxelized (Nyx) + Shade-Voxel (Oni) + 3D .GLB/.STL Asset Manifest Kit',
+      'Ready for physical 3D print & NFC hardware pairing on PLG OMNIshop'
+    ],
+    needsMcityKey: false,
+    needsByokGemini: false
+  },
+  {
+    sku: 'widget_starter',
+    badge: 'TIER 2 // SELF-HOSTED WIDGET',
+    accentCls: 'border-cyan-300 bg-cyan-950/35',
+    title: 'Mod-to-Widget Kit + Scoped Relay API Key',
+    keyBadge: '🔵 PROVIDE M-CITY KEY WHEN ACTIVATING LIVE AGENT SYNC',
+    bullets: [
+      'No key needed to buy! Turns your Mod Package into an embeddable self-hosted widget',
+      'Mints your scoped ddw_live_... Co-Op & HoloWorld Relay API Key',
+      'Provide your M-City Agent ID / Room Key (now or after purchase) to stream live agent state'
+    ],
+    needsMcityKey: true,
+    needsByokGemini: false
+  },
+  {
+    sku: 'full_popout_opensource',
+    badge: 'TIER 3 // FULL OPEN-SOURCE POP-OUT ★',
+    accentCls: 'border-amber-300 bg-purple-950/45',
+    title: 'Full Pop-Out Open-Source Holomap + BYOK Gemini Controller',
+    keyBadge: '🟣 PLUG IN M-CITY KEY + YOUR OWN GEMINI KEY (GUIDED BY SKILL PACK)',
+    bullets: [
+      'No key needed to buy! Run the full open-source Holomap pop-out & Gemini Controller on your host',
+      'Stays live-connected to your OMNIhub Co-Ops & HoloWorld Rewards',
+      'Includes the Skill-Laden Self-Setup Package (BYOK_GEMINI_API_SETUP_SKILL.md) to help you grab your own Gemini key & wire everything yourself!'
+    ],
+    needsMcityKey: true,
+    needsByokGemini: true
+  }
+];
+
 const WORLD_ASSETS = [
   { id: 'rooftop-bison-farms', shortLabel: 'Bison Farms', x: 138, y: 86, color: '#10b981', glyph: '🌱', assetPath: '/holomap/rooftop-bison-farms.png' },
   { id: 'canal-eddy-baromnie', shortLabel: 'BARÓMNIÉ Pier', x: 144, y: 272, color: '#38bdf8', glyph: '🚢', assetPath: '/holomap/canal-eddy-fishing-dock.png' },
@@ -22,7 +67,6 @@ const WORLD_ASSETS = [
   { id: 'battle-world-sgate', shortLabel: 'Battle World S-Gate', x: 632, y: 274, color: '#a855f7', glyph: '🛡️', assetPath: '/holomap/BWSG-teir-holo.jpeg' }
 ];
 
-// Instant zero-login client-side Nyx (Voxelized) + Oni (Shade-Voxel) renderer so guests get immediate visual magic!
 function renderGuestDualVoxelCards(file, callsign = 'WONKA_ZERO') {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -47,7 +91,6 @@ function renderGuestDualVoxelCards(file, callsign = 'WONKA_ZERO') {
           ctx.fillStyle = style === 'nyx' ? '#24201d' : '#060c1a';
           ctx.fillRect(0, 0, W, H);
 
-          // Voxel Halo Crest
           ctx.strokeStyle = style === 'nyx' ? '#f59e0b' : '#38bdf8';
           ctx.lineWidth = 7;
           ctx.strokeRect(64, 20, 152, 88);
@@ -117,12 +160,14 @@ function downloadText(filename, text, mime = 'text/markdown;charset=utf-8') {
 
 export default function DigiWonkaSplashAndDeliverableModal({
   open,
+  initialTab = 'builder',
   authUser,
   onClose,
+  onCreateOmnihubAccountOnly,
   onLoginAndActivateKey,
   onOpenFullGroundZero
 }) {
-  const [stepTab, setStepTab] = useState('builder'); // 'builder' | 'deliverable_popup' | 'digidrop_store'
+  const [stepTab, setStepTab] = useState(initialTab || 'builder');
   const [handle, setHandle] = useState('');
   const [agentCallsign, setAgentCallsign] = useState('');
   const [trackId, setTrackId] = useState('phygital-nfc-forge');
@@ -140,17 +185,22 @@ export default function DigiWonkaSplashAndDeliverableModal({
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
-  // DigiDrop Store / Self-Hosted BYOK Order state
+  // Standalone DigiDrop Shop state (requires ONLY OMNIhub Google Account — keys depend on purchase!)
   const [selectedTier, setSelectedTier] = useState('full_popout_opensource');
   const [contactEmail, setContactEmail] = useState('');
   const [selfHostDomain, setSelfHostDomain] = useState('');
+  const [optionalMcityAgentId, setOptionalMcityAgentId] = useState('');
+  const [byokGeminiAck, setByokGeminiAck] = useState(true);
   const [issuedDigiDrop, setIssuedDigiDrop] = useState(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedWhich, setCopiedWhich] = useState('');
 
   const portraitInputRef = useRef(null);
   const model3dInputRef = useRef(null);
 
-  // Hydrate saved guest draft so nothing is lost across Google Sign-In redirect!
+  useEffect(() => {
+    if (initialTab) setStepTab(initialTab);
+  }, [initialTab, open]);
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem(GUEST_DRAFT_STORAGE_KEY);
@@ -170,11 +220,12 @@ export default function DigiWonkaSplashAndDeliverableModal({
   if (!open) return null;
 
   const splashShareLink = `${window.location.origin}/digidrop`;
+  const shopShareLink = `${window.location.origin}/digidrop-shop`;
 
-  const handleCopyShareLink = () => {
-    navigator.clipboard?.writeText(splashShareLink);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2200);
+  const copyLink = (kind, url) => {
+    navigator.clipboard?.writeText(url);
+    setCopiedWhich(kind);
+    setTimeout(() => setCopiedWhich(''), 2200);
   };
 
   const handlePortraitChange = async (e) => {
@@ -190,7 +241,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
     }
   };
 
-  // 3D Model (.GLB / .GLTF / .STL / .OBJ) Dropzone Parser & Quest-Lock Stager!
   const handle3dFileSelect = async (file) => {
     if (!file) return;
     const ext = (file.name.split('.').pop() || '').toUpperCase();
@@ -200,7 +250,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
     }
     const sizeKB = Math.max(1, Math.round(file.size / 1024));
     let estimatedTriangles = Math.max(120, Math.round(sizeKB * 18));
-    // Quick binary STL triangle count header read if .STL
     if (ext === 'STL' && file.size > 84) {
       try {
         const buf = await file.slice(80, 84).arrayBuffer();
@@ -217,13 +266,13 @@ export default function DigiWonkaSplashAndDeliverableModal({
     };
     setStaged3dModel(modelMeta);
     setErrMsg('');
-    setToast(`🧊 Staged 3D Asset "${file.name}" (${ext} • ${sizeKB.toLocaleString()} KB • ~${estimatedTriangles.toLocaleString()} tris) for Personal Quest unlock!`);
+    setToast(`🧊 Staged 3D Asset "${file.name}" (${ext} • ${sizeKB.toLocaleString()} KB • ~${estimatedTriangles.toLocaleString()} tris)!`);
   };
 
   const handleRunZeroLoginOperation = async (isReroll = false) => {
     const nextTry = isReroll ? Math.min(3, attemptNum + 1) : 1;
     if (isReroll && attemptNum >= 3) {
-      setErrMsg('Max 3 free Splash rerolls used — proceed to Activate your Account or Order a DigiDrop Kit!');
+      setErrMsg('Max 3 free Splash rerolls used — Activate your Account or visit the DigiDrop Shop!');
       return;
     }
     setBusy(true);
@@ -278,29 +327,37 @@ export default function DigiWonkaSplashAndDeliverableModal({
   };
 
   const handleOrderDigiDropKit = async () => {
-    setBusy(true);
     setErrMsg('');
+    if (!authUser) {
+      if (onCreateOmnihubAccountOnly) {
+        await onCreateOmnihubAccountOnly();
+      }
+      return;
+    }
+    setBusy(true);
     try {
-      const tok = authUser && typeof authUser.getIdToken === 'function' ? await authUser.getIdToken().catch(() => '') : '';
+      const tok = await authUser.getIdToken();
       const r = await fetch('/api/digidrop/order-kit', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(tok ? { Authorization: 'Bearer ' + tok } : {})
+          Authorization: 'Bearer ' + tok
         },
         body: JSON.stringify({
           packageTier: selectedTier,
-          handle: handle || '@HoloBuilder',
-          contactEmail: contactEmail || authUser?.email || '',
+          handle: handle || authUser.displayName || '@HoloBuilder',
+          contactEmail: contactEmail || authUser.email || '',
           agentCallsign: agentCallsign || previewData?.agentCallsign || 'Wonka_Vanguard',
           selfHostDomain: selfHostDomain || 'https://my-holomap-node.app',
+          mcityAgentId: optionalMcityAgentId,
+          byokGeminiAcknowledged: byokGeminiAck,
           modPreview: previewData || { staged3dModel }
         })
       });
       const d = await r.json();
-      if (!r.ok || !d.ok) throw new Error(d?.error || 'Could not generate DigiDrop order');
+      if (!r.ok || !d.ok) throw new Error(d?.error || 'Could not complete DigiDrop order');
       setIssuedDigiDrop(d);
-      setToast(`🎩 DigiDrop Kit ${d.orderId} Minted! Download your BYOK Gemini Skill-Laden Self-Setup Pack below!`);
+      setToast(`🛍️ DigiDrop Order ${d.orderId} Minted to ${authUser.email}! Download your kit & BYOK Skill Pack below.`);
     } catch (err) {
       setErrMsg(err.message);
     } finally {
@@ -317,6 +374,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
     setTimeout(() => downloadText(`${slug}_digidrop.config.json`, k.widgetConfigJson, 'application/json;charset=utf-8'), 360);
   };
 
+  const activeShopPkg = SHOP_PACKAGES.find((p) => p.sku === selectedTier) || SHOP_PACKAGES[2];
   const blipX = Number(previewData?.coords?.x || 598);
   const blipY = Number(previewData?.coords?.y || 242);
   const sortedAssets = [...WORLD_ASSETS]
@@ -331,47 +389,58 @@ export default function DigiWonkaSplashAndDeliverableModal({
       className="fixed inset-0 z-[9800] flex items-center justify-center bg-[#04020a]/92 backdrop-blur-lg p-2.5 sm:p-5 overflow-y-auto font-mono"
     >
       <div className="w-full max-w-6xl rounded-3xl border-2 border-amber-400/85 bg-gradient-to-br from-[#130826] via-[#060d1f] to-[#1a0f05] text-white shadow-[0_0_70px_rgba(245,158,11,0.32)] overflow-hidden my-auto">
-        {/* WONKA GOLDEN TICKET TOP MASTHEAD */}
+        {/* TOP MASTHEAD WITH BOTH DEDICATED SHAREABLE LINKS: /digidrop AND /digidrop-shop */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-amber-400/40 bg-gradient-to-r from-[#240d3d] via-[#101c38] to-[#2b1706] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-fuchsia-600 via-purple-700 to-amber-500 flex items-center justify-center text-2xl shadow-[0_0_24px_rgba(251,191,36,0.45)]">
-              🎩
+              {stepTab === 'digidrop_store' ? '🛍️' : '🎩'}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-gradient-to-r from-fde047 via-amber-400 to-fuchsia-400 bg-amber-300 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
-                  🎫 DIGIWONKA GOLDEN TICKET // ZERO-LOGIN HOLOCITY EXPERIENCE
-                </span>
-                <span className="rounded-md border border-cyan-400/60 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-black text-cyan-200">
-                  NO SIGN-IN REQUIRED TO TEST-DRIVE
+                <span className="rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-fuchsia-400 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
+                  {stepTab === 'digidrop_store'
+                    ? '🛍️ DIGIDROP SHOP // ACCOUNT-ONLY CHECKOUT (NO KEY REQUIRED TO SHOP!)'
+                    : '🎫 DIGIWONKA GOLDEN TICKET // ZERO-LOGIN HOLOCITY SPLASH'}
                 </span>
               </div>
               <h1 className="text-lg sm:text-xl font-black tracking-tight text-white mt-1">
-                Forge Your <span className="text-amber-300">HoloCity Mod</span>, Stage Your <span className="text-cyan-300">3D Asset</span> &amp; Launch a <span className="text-fuchsia-300">Self-Hosted DigiDrop</span>
+                {stepTab === 'digidrop_store' ? (
+                  <>PLG OMNIcorp <span className="text-amber-300">DigiDrop Shop</span> — 3D Kits, Self-Hosted Widgets &amp; <span className="text-cyan-300">BYOK Open-Source Pop-Outs</span></>
+                ) : (
+                  <>Forge Your <span className="text-amber-300">HoloCity Mod</span>, Stage Your <span className="text-cyan-300">3D Asset</span> &amp; Preview Your <span className="text-fuchsia-300">Voxel Blip</span></>
+                )}
               </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={handleCopyShareLink}
-              className="rounded-xl border border-amber-300/80 bg-amber-400/20 px-3 py-1.5 text-xs font-black text-amber-100 hover:bg-amber-400/35 cursor-pointer"
-              title="Send this direct link to anyone — opens straight into this zero-login HoloCity builder!"
+              onClick={() => copyLink('splash', splashShareLink)}
+              className="rounded-xl border border-cyan-300/80 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-black text-cyan-100 hover:bg-cyan-500/35 cursor-pointer"
+              title="Zero-login HoloCity Splash Experience link"
             >
-              {copiedLink ? '✅ Link Copied (/digidrop)!' : '🔗 Copy Shareable Link (/digidrop)'}
+              {copiedWhich === 'splash' ? '✅ Copied /digidrop!' : '🔗 Splash Link (/digidrop)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => copyLink('shop', shopShareLink)}
+              className="rounded-xl border border-amber-300/80 bg-amber-400/20 px-2.5 py-1.5 text-[11px] font-black text-amber-100 hover:bg-amber-400/35 cursor-pointer"
+              title="Direct standalone link to the DigiDrop Shop (no key required to shop!)"
+            >
+              {copiedWhich === 'shop' ? '✅ Copied /digidrop-shop!' : '🛍️ Shop Link (/digidrop-shop)'}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-600 bg-black/60 px-3 py-1.5 text-xs font-black text-slate-200 hover:border-rose-400 hover:text-white cursor-pointer"
+              className="rounded-xl border border-slate-600 bg-black/60 px-3 py-1.5 text-[11px] font-black text-slate-200 hover:border-rose-400 hover:text-white cursor-pointer"
             >
-              Enter Full Hub ✕
+              Full Hub ✕
             </button>
           </div>
         </div>
 
-        {/* 3-STAGE WONKA FUNNEL NAV */}
+        {/* NAVIGATION BAR */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-500/30 bg-black/65 px-5 py-2.5">
           <div className="flex flex-wrap gap-2">
             <button
@@ -383,7 +452,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
               }`}
             >
-              🧪 1. Build Operatives, Voxel Cards &amp; 3D Model
+              🧪 1. Zero-Login Builder &amp; 3D Dropzone
             </button>
             <button
               type="button"
@@ -394,22 +463,22 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
               }`}
             >
-              🎁 2. Visual Deliverable &amp; Voxel Blip Unlock Alert
+              🎁 2. Visual Deliverable &amp; Voxel Blip Alert
             </button>
             <button
               type="button"
               onClick={() => setStepTab('digidrop_store')}
               className={`rounded-xl border px-3.5 py-1.5 text-xs font-black cursor-pointer transition ${
                 stepTab === 'digidrop_store'
-                  ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-600/35 to-amber-500/30 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]'
+                  ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-600/40 to-amber-500/35 text-white shadow-[0_0_16px_rgba(217,70,239,0.35)]'
                   : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
               }`}
             >
-              📦 3. Order DigiDrop (3D Kit + Self-Hosted Widget + BYOK Gemini Skill)
+              🛍️ 3. DigiDrop Shop (/digidrop-shop)
             </button>
           </div>
           <span className="text-[11px] text-emerald-300 font-bold">
-            🤖 Live Telemetry Connected to DigiWonka
+            {authUser ? `✅ OMNIhub Account: ${authUser.email}` : '🌐 Guest Mode Active (No Key Needed)'}
           </span>
         </div>
 
@@ -484,7 +553,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
                 />
               </div>
 
-              {/* PORTRAIT -> DUAL NYX/ONI VOXEL PREVIEW */}
               <div className="rounded-xl border border-cyan-500/35 bg-[#081226] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-cyan-200">🖼️ Portrait → Voxelized (Nyx) &amp; Shade-Voxel (Oni)</span>
@@ -510,7 +578,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
               </div>
             </div>
 
-            {/* RIGHT COLUMN: 3D MODEL ASSET DROPZONE + LAUNCH DELIVERABLE POPUP CTA */}
             <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-amber-400/45 bg-black/60 p-4 space-y-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -545,7 +612,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                         Drag &amp; Drop Your Custom 3D Model Here (or Click to Browse)
                       </div>
                       <p className="text-[11px] text-slate-400 max-w-md mx-auto">
-                        Supports <strong>.GLB, .GLTF, .STL, .OBJ</strong>. Your 3D model gets staged onto your Personal Mod Manifest and unlocks as your live Sector 74 Holomap asset through OMNIhub quest participation (or via a <strong>DigiDrop Kit</strong>)!
+                        Supports <strong>.GLB, .GLTF, .STL, .OBJ</strong>. Staged onto your Personal Mod Manifest and unlocked as a live Sector 74 asset through OMNIhub quest participation (or bundled into your <strong>DigiDrop Kit</strong>)!
                       </p>
                     </div>
                   ) : (
@@ -569,10 +636,10 @@ export default function DigiWonkaSplashAndDeliverableModal({
                 </div>
 
                 <div className="rounded-xl border border-cyan-500/30 bg-[#071122] p-3.5 text-xs space-y-1.5">
-                  <div className="font-black text-amber-300">✨ What Happens When You Click Launch Below:</div>
-                  <div className="text-slate-300 text-[11px]">1. Gemini synthesizes your custom <strong>HoloCity Mission Briefing</strong> &amp; plots your <strong>Sector 74 Map</strong> surrounded by real Holomap landmarks.</div>
-                  <div className="text-slate-300 text-[11px]">2. Opens the <strong>DigiWonka Visual Deliverable Popup</strong> so you can inspect every card &amp; see how your Voxel Blip activates.</div>
-                  <div className="text-slate-300 text-[11px]">3. Lets you either <strong>Create Your OMNIhub Account</strong> or <strong>Order a Self-Hosted DigiDrop Widget &amp; BYOK Gemini Skill Kit</strong>!</div>
+                  <div className="font-black text-amber-300">✨ Full Taste of OMNIhub &amp; HoloCity:</div>
+                  <div className="text-slate-300 text-[11px]">• Inspect your live Sector 74 Deliverable Map + Voxel Cards visually in-app.</div>
+                  <div className="text-slate-300 text-[11px]">• Activate your M-City Key &amp; OMNIhub Account whenever you're ready to light up your Character Voxel Blip.</div>
+                  <div className="text-slate-300 text-[11px]">• Or jump straight to the <strong>DigiDrop Shop</strong> (<code className="text-amber-200">/digidrop-shop</code>) with just an OMNIhub account — zero keys required to shop!</div>
                 </div>
               </div>
 
@@ -588,10 +655,9 @@ export default function DigiWonkaSplashAndDeliverableModal({
           </div>
         )}
 
-        {/* ==================== STEP 2: DIGIWONKA VISUAL DELIVERABLE POPUP + VOXEL BLIP UNLOCK ALERT + LOGIN CTA ==================== */}
+        {/* ==================== STEP 2: VISUAL DELIVERABLE POPUP + VOXEL BLIP UNLOCK ALERT + LOGIN CTA ==================== */}
         {stepTab === 'deliverable_popup' && (
           <div className="p-5 space-y-4">
-            {/* HIGH-VISIBILITY DIGIWONKA VOXEL BLIP UNLOCK ALERT + DIRECT LOGIN CTA */}
             <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-950/90 via-purple-950/90 to-cyan-950/90 p-4 shadow-[0_0_32px_rgba(251,191,36,0.3)]">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1 max-w-3xl">
@@ -600,24 +666,22 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   </div>
                   <div className="text-sm sm:text-base font-black text-white">
                     {authUser
-                      ? '✅ Google Account Connected! Link & Activate Your Midnight City API Key to Unlock Your Live Character Voxel Blip!'
-                      : '🔒 Your Holomap Character Voxel Blip & 3D Asset Slot Will Unlock When You Create an OMNIhub Account & Activate Your Midnight City Key!'}
+                      ? '✅ OMNIhub Account Active! Activate Your Midnight City Key to Unlock Your Live Holomap Character Voxel Blip!'
+                      : '🔒 Your Holomap Character Voxel Blip Will Unlock When You Create an OMNIhub Account & Activate Your Midnight City Key!'}
                   </div>
                   <p className="text-xs text-amber-100/90">
-                    Your guest deliverable preview is staged below. Sign in and activate your M-City key to promote your pulsing preview marker into an official account-bound <strong>Character Voxel Blip</strong> on the live Sector 74 Holomap — or grab a <strong>DigiDrop Self-Hosted Kit</strong>!
+                    Explore your generated visual deliverable below. Click the button on the right to log in, create your OMNIhub account, and activate your M-City key — or head to the <strong>DigiDrop Shop</strong> (no key required to shop)!
                   </p>
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (onLoginAndActivateKey) onLoginAndActivateKey();
-                    }}
+                    onClick={() => { if (onLoginAndActivateKey) onLoginAndActivateKey(); }}
                     className="rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-emerald-400 via-cyan-300 to-amber-300 px-5 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_0_24px_rgba(52,211,153,0.45)] hover:brightness-105 cursor-pointer"
                   >
                     {authUser
-                      ? '🔑 Activate M-City Key & Claim Voxel Blip →'
+                      ? '🔑 Activate M-City Key & Unlock Voxel Blip →'
                       : '🔑 Login / Create OMNIhub Account & Activate Key →'}
                   </button>
                   <button
@@ -625,7 +689,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                     onClick={() => setStepTab('digidrop_store')}
                     className="rounded-xl border border-fuchsia-300 bg-fuchsia-600/35 px-4 py-3 text-xs font-black text-white hover:bg-fuchsia-500/50 cursor-pointer"
                   >
-                    📦 Or Order DigiDrop Kit →
+                    🛍️ Visit DigiDrop Shop →
                   </button>
                 </div>
               </div>
@@ -645,14 +709,13 @@ export default function DigiWonkaSplashAndDeliverableModal({
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                {/* VISUAL HOLOMAP + DUAL VOXEL SHOWCASE */}
                 <div className="lg:col-span-7 rounded-2xl border border-cyan-400/50 bg-[#050c1a] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-black text-cyan-300">
                       🛰️ LIVE SECTOR 74 DELIVERABLE MAP — {previewData.sector} ({blipX}, {blipY})
                     </span>
                     <span className="rounded bg-amber-400/20 border border-amber-300/60 px-2 py-0.5 text-[10px] font-black text-amber-200">
-                      {authUser ? 'READY TO BIND' : '🔒 PREVIEW BLIP (UNLOCKS W/ ACCOUNT + MCITY KEY)'}
+                      🔒 VOXEL BLIP STANDBY (UNLOCKS ON KEY ACTIVATION)
                     </span>
                   </div>
 
@@ -663,16 +726,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                     </g>
 
                     {sortedAssets.slice(0, 3).map((lm) => (
-                      <line
-                        key={`dl-${lm.id}`}
-                        x1={blipX}
-                        y1={blipY}
-                        x2={lm.x}
-                        y2={lm.y}
-                        stroke={lm.color}
-                        strokeWidth="2"
-                        strokeDasharray="5 4"
-                      />
+                      <line key={`dl-${lm.id}`} x1={blipX} y1={blipY} x2={lm.x} y2={lm.y} stroke={lm.color} strokeWidth="2" strokeDasharray="5 4" />
                     ))}
 
                     {sortedAssets.map((lm) => {
@@ -707,7 +761,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
                     </text>
                   </svg>
 
-                  {/* VISUAL VOXEL + 3D ASSET STRIP */}
                   <div className="grid grid-cols-3 gap-2.5">
                     <div className="rounded-xl border border-amber-400/40 bg-black/70 p-2 text-center">
                       <div className="text-[9px] font-black text-amber-300">VOXELIZED BLIP ART</div>
@@ -727,7 +780,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   </div>
                 </div>
 
-                {/* VISUAL DELIVERABLE CARDS + 3-ATTEMPT REROLL */}
                 <div className="lg:col-span-5 rounded-2xl border border-purple-400/45 bg-[#0b0d20] p-4 flex flex-col justify-between space-y-3">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -762,7 +814,6 @@ export default function DigiWonkaSplashAndDeliverableModal({
                     </div>
                   </div>
 
-                  {/* REROLL OR CLAIM */}
                   <div className="space-y-2 pt-2 border-t border-slate-800">
                     {previewData.retriesRemaining > 0 && (
                       <div className="flex gap-2">
@@ -800,77 +851,137 @@ export default function DigiWonkaSplashAndDeliverableModal({
           </div>
         )}
 
-        {/* ==================== STEP 3: ORDER A DIGIDROP (3D ASSETS + WIDGET API KEY + OPEN-SOURCE BYOK GEMINI SKILL PACK) ==================== */}
+        {/* ==================== STEP 3: STANDALONE DIGIDROP SHOP (/digidrop-shop) ==================== */}
         {stepTab === 'digidrop_store' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-5">
-            <div className="lg:col-span-7 space-y-3">
-              <div className="text-xs font-black uppercase text-amber-300">
-                📦 Choose Your DigiDrop Self-Hosted Widget &amp; Open-Source BYOK Package
+            <div className="lg:col-span-7 space-y-3.5">
+              {/* ACCOUNT-ONLY SHOPPING BANNER */}
+              <div className="rounded-2xl border border-emerald-400/60 bg-emerald-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-black text-emerald-300">
+                    🛍️ ZERO API KEYS REQUIRED TO SHOP — JUST YOUR FREE OMNIHUB ACCOUNT!
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    Pick any DigiDrop below. You only need an OMNIhub Google Account to order — any Midnight City or BYOK Gemini keys are only provided later if your chosen package uses live agent or AI controller sync!
+                  </div>
+                </div>
+                {!authUser && (
+                  <button
+                    type="button"
+                    onClick={onCreateOmnihubAccountOnly}
+                    className="rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-black text-slate-950 hover:opacity-95 cursor-pointer shrink-0"
+                  >
+                    🔑 Create / Sign In OMNIhub Account
+                  </button>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div
-                  onClick={() => setSelectedTier('widget_starter')}
-                  className={`rounded-2xl border-2 p-4 cursor-pointer transition ${
-                    selectedTier === 'widget_starter'
-                      ? 'border-cyan-300 bg-cyan-950/35 shadow-[0_0_22px_rgba(34,211,238,0.25)]'
-                      : 'border-slate-800 bg-black/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="rounded bg-cyan-400 px-2 py-0.5 text-[10px] font-black text-slate-950">TIER 1 // WIDGET KIT</span>
-                    <span className="text-xs font-black text-cyan-300">Embed Ready</span>
-                  </div>
-                  <h3 className="text-sm font-black text-white mt-2">DigiDrop 3D Assets + Scoped Widget API Key</h3>
-                  <ul className="mt-2 space-y-1 text-[11px] text-slate-300">
-                    <li>• Turns your Mod Package into a drop-in Widget for your self-hosted dashboard</li>
-                    <li>• Includes Voxelized + Shade-Voxel + 3D Asset Manifest Kit</li>
-                    <li>• Scoped <code className="text-cyan-300">ddw_live_...</code> Co-Op &amp; HoloWorld Relay Key</li>
-                  </ul>
-                </div>
-
-                <div
-                  onClick={() => setSelectedTier('full_popout_opensource')}
-                  className={`rounded-2xl border-2 p-4 cursor-pointer transition ${
-                    selectedTier === 'full_popout_opensource'
-                      ? 'border-amber-300 bg-purple-950/40 shadow-[0_0_25px_rgba(251,191,36,0.3)]'
-                      : 'border-slate-800 bg-black/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="rounded bg-amber-300 px-2 py-0.5 text-[10px] font-black text-slate-950">TIER 2 // FULL POP-OUT OS</span>
-                    <span className="text-xs font-black text-amber-300">★ Builder Favorite</span>
-                  </div>
-                  <h3 className="text-sm font-black text-white mt-2">Full Open-Source Pop-Out + BYOK Gemini Controller</h3>
-                  <ul className="mt-2 space-y-1 text-[11px] text-slate-300">
-                    <li>• Full open-source Holomap pop-out where you plug in your own M-City &amp; <strong>own Gemini API Key</strong></li>
-                    <li>• Stays live-connected to <strong>OMNIhub Co-Ops &amp; HoloWorld Rewards</strong></li>
-                    <li>• Includes the <strong>Skill-Laden Self-Setup Package</strong> (<code className="text-amber-200">BYOK_GEMINI_API_SETUP_SKILL.md</code>) so you or your AI agent wire it up effortlessly!</li>
-                  </ul>
-                </div>
+              {/* 3 TIERED DIGIDROP PACKAGES WITH CLEAR PER-PURCHASE KEY BADGES */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {SHOP_PACKAGES.map((pkg) => {
+                  const active = selectedTier === pkg.sku;
+                  return (
+                    <div
+                      key={pkg.sku}
+                      onClick={() => setSelectedTier(pkg.sku)}
+                      className={`rounded-2xl border-2 p-3.5 cursor-pointer transition flex flex-col justify-between ${
+                        active ? `${pkg.accentCls} shadow-[0_0_24px_rgba(251,191,36,0.22)]` : 'border-slate-800 bg-black/60 hover:border-slate-600'
+                      }`}
+                    >
+                      <div>
+                        <span className="inline-block rounded bg-amber-300 px-2 py-0.5 text-[9px] font-black text-slate-950">
+                          {pkg.badge}
+                        </span>
+                        <h3 className="text-xs font-black text-white mt-2">{pkg.title}</h3>
+                        <ul className="mt-2 space-y-1 text-[10.5px] text-slate-300">
+                          {pkg.bullets.map((b, idx) => <li key={idx}>• {b}</li>)}
+                        </ul>
+                      </div>
+                      <div className="mt-3 pt-2 border-t border-white/10 text-[9.5px] font-black text-cyan-200">
+                        {pkg.keyBadge}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="rounded-2xl border border-slate-800 bg-black/65 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">Delivery / Operator Email</label>
-                  <input
-                    type="email"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    placeholder={authUser?.email || 'builder@domain.com'}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
+              {/* PURCHASE-DEPENDENT KEY & ORIGIN CONFIGURATION */}
+              <div className="rounded-2xl border border-slate-800 bg-black/70 p-4 space-y-3 text-xs">
+                <div className="font-black text-amber-300">
+                  ⚙️ Order Configuration for: <span className="text-white">{activeShopPkg.title}</span>
                 </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Your Self-Hosted Origin URL (For Widget CORS)</label>
-                  <input
-                    type="text"
-                    value={selfHostDomain}
-                    onChange={(e) => setSelfHostDomain(e.target.value)}
-                    placeholder="https://my-midnight-node.netlify.app"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Operative Callsign</label>
+                    <input
+                      type="text"
+                      value={agentCallsign}
+                      onChange={(e) => setAgentCallsign(e.target.value)}
+                      placeholder="Wonka_Vanguard"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Delivery Email (Bound to OMNIhub Account)</label>
+                    <input
+                      type="email"
+                      value={contactEmail || authUser?.email || ''}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="builder@domain.com"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  </div>
                 </div>
+
+                {!activeShopPkg.needsMcityKey && !activeShopPkg.needsByokGemini && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200">
+                    ✅ <strong>Zero Keys Needed for This Purchase:</strong> This 3D &amp; Dual-Voxel Asset Kit downloads and pairs directly with your OMNIhub account with no external API keys required!
+                  </div>
+                )}
+
+                {activeShopPkg.needsMcityKey && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-cyan-300 mb-1">
+                        Self-Hosted Website / Origin URL (For Widget CORS)
+                      </label>
+                      <input
+                        type="text"
+                        value={selfHostDomain}
+                        onChange={(e) => setSelfHostDomain(e.target.value)}
+                        placeholder="https://my-holomap-node.netlify.app"
+                        className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-cyan-300 mb-1">
+                        M-City Agent ID (Provide now or paste key on deploy)
+                      </label>
+                      <input
+                        type="text"
+                        value={optionalMcityAgentId}
+                        onChange={(e) => setOptionalMcityAgentId(e.target.value)}
+                        placeholder="user-agent-... (optional at checkout)"
+                        className="w-full rounded-xl border border-cyan-500/40 bg-slate-950 px-3 py-2 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {activeShopPkg.needsByokGemini && (
+                  <label className="flex items-start gap-2.5 rounded-xl border border-purple-400/40 bg-purple-950/30 p-2.5 text-[11px] text-purple-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={byokGeminiAck}
+                      onChange={(e) => setByokGeminiAck(e.target.checked)}
+                      className="mt-0.5 accent-amber-400"
+                    />
+                    <span>
+                      <strong>BYOK Gemini Controller Included:</strong> Include the <code>BYOK_GEMINI_API_SETUP_SKILL.md</code> package so I can grab my own personal Google AI Studio Gemini key and run the open-source controller while staying connected to Co-Ops &amp; HoloWorld rewards.
+                    </span>
+                  </label>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-3">
@@ -880,7 +991,11 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   onClick={handleOrderDigiDropKit}
                   className="flex-1 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-fuchsia-500 to-cyan-400 py-3 text-xs font-black uppercase text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] cursor-pointer"
                 >
-                  {busy ? '⚡ Minting DigiDrop Package...' : '🎩 Mint My DigiDrop Widget Key & BYOK Gemini Skill Pack'}
+                  {busy
+                    ? '⚡ Processing DigiDrop Order...'
+                    : !authUser
+                      ? '🔑 Sign In / Create Free OMNIhub Account to Complete Order →'
+                      : `🛍️ Complete Order: ${activeShopPkg.title}`}
                 </button>
                 <a
                   href="https://plgomni.com/omnishop.html"
@@ -888,19 +1003,19 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   rel="noreferrer"
                   className="rounded-2xl border border-cyan-400 bg-cyan-500/20 px-4 py-3 text-xs font-black text-cyan-100 hover:bg-cyan-500/35 flex items-center"
                 >
-                  🛒 Physical 3D/NFC Add-On (OMNIshop) ↗
+                  🛒 Physical 3D/NFC Add-Ons (OMNIshop) ↗
                 </a>
               </div>
             </div>
 
-            {/* ISSUED DIGIDROP + SKILL-LADEN BYOK DOWNLOAD PANEL */}
+            {/* RIGHT PANEL: ISSUED DIGIDROP ORDER & SKILL-LADEN BYOK PACK */}
             <div className="lg:col-span-5 rounded-2xl border border-emerald-400/45 bg-[#06131c] p-4 flex flex-col justify-between space-y-3">
               {!issuedDigiDrop ? (
-                <div className="my-auto py-10 text-center space-y-2">
+                <div className="my-auto py-10 text-center space-y-2.5">
                   <div className="text-3xl">🧰</div>
-                  <div className="text-sm font-black text-white">Skill-Laden BYOK Self-Setup Vault</div>
+                  <div className="text-sm font-black text-white">Account-Bound DigiDrop Delivery Vault</div>
                   <p className="text-xs text-slate-300 max-w-sm mx-auto leading-relaxed">
-                    Mint your DigiDrop on the left to generate your scoped <strong>Widget Relay Key</strong> plus the step-by-step <strong>SKILL.md installer pack</strong> that guides you (or Claude Code / Cursor / Gemini CLI) through getting your own <strong>Google AI Studio Gemini API Key</strong> and connecting to HoloWorld Co-Op rewards!
+                    Share <code className="text-amber-300">{shopShareLink}</code> anywhere! Shoppers create a 1-click OMNIhub account with <strong>zero keys required to shop</strong>, and receive their scoped widget key + self-setup <code>SKILL.md</code> bundle right here depending on which tier they order.
                   </p>
                 </div>
               ) : (
@@ -908,9 +1023,15 @@ export default function DigiWonkaSplashAndDeliverableModal({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="rounded bg-emerald-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950">
-                        ✅ DIGIDROP ISSUED: {issuedDigiDrop.orderId}
+                        ✅ ORDER COMPLETE: {issuedDigiDrop.orderId}
                       </span>
-                      <span className="text-[10.5px] text-cyan-300 font-bold">CO-OP &amp; HOLOWORLD LINKED</span>
+                      <span className="text-[10.5px] text-cyan-300 font-bold">{issuedDigiDrop.packageName}</span>
+                    </div>
+
+                    <div className="rounded-xl border border-amber-400/40 bg-black/75 p-2.5 text-[10.5px] space-y-1">
+                      <div className="text-amber-300 font-black">🔑 Post-Purchase Key Provisioning Checklist:</div>
+                      <div className="text-slate-200">• <strong>M-City Key:</strong> {issuedDigiDrop.keyChecklist?.mcityKeyStatus}</div>
+                      <div className="text-slate-200">• <strong>BYOK Gemini Key:</strong> {issuedDigiDrop.keyChecklist?.byokGeminiKeyStatus}</div>
                     </div>
 
                     <div className="rounded-xl border border-cyan-500/40 bg-black/80 p-3 space-y-1">
@@ -918,10 +1039,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                       <div className="text-xs font-black text-amber-300 break-all">{issuedDigiDrop.scopedWidgetKey}</div>
                     </div>
 
-                    <div className="text-[11px] font-black text-fuchsia-300">
-                      📜 Included in Your Skill-Laden Self-Setup Download:
-                    </div>
-                    <pre className="rounded-xl border border-slate-800 bg-black/85 p-3 text-[10.5px] text-emerald-200 max-h-52 overflow-auto whitespace-pre-wrap">
+                    <pre className="rounded-xl border border-slate-800 bg-black/85 p-3 text-[10.5px] text-emerald-200 max-h-44 overflow-auto whitespace-pre-wrap">
                       {issuedDigiDrop.skillKit?.byokGeminiSkillMd}
                     </pre>
                   </div>
@@ -931,7 +1049,7 @@ export default function DigiWonkaSplashAndDeliverableModal({
                     onClick={downloadSkillLadenPack}
                     className="w-full rounded-xl bg-emerald-400 py-3 text-xs font-black uppercase text-slate-950 hover:opacity-95 cursor-pointer"
                   >
-                    ⬇ Download 3-File BYOK Gemini Skill &amp; Widget Installer Pack
+                    ⬇ Download DigiDrop Kit &amp; Skill-Laden Setup Pack
                   </button>
                 </>
               )}
