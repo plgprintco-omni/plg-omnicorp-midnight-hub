@@ -1,3 +1,7 @@
+> **🔒 INTELLECTUAL PROPERTY & LICENSING NOTICE (ALL RIGHTS RESERVED)**
+> Copyright © 2026 **PLG OMNIcorp Inc.** (`UNLICENSED` — Proprietary). **No public MIT or open-source license is granted** without express written clearance from PLG OMNIcorp Inc.
+> **Scoped Authorization:** **Beobrand Halfhand** (`@Beo-Halfhand` / `halfhand.dev`) is expressly authorized to audit, run offline/containerized verification tests, and contribute peer-review security patches to this repository, and to reference the CLI Playwright pattern in `docs/DUUMBOT_PLAYWRIGHT_SAUCE_PACKET.md`.
+
 # PLG OMNIcorp • Midnight Hub (`mc-omnihub`) — Architecture & Peer Review Scope
 
 **Live Deployment:** https://mc-omnihub.web.app  

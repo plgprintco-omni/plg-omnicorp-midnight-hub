@@ -1,3 +1,7 @@
+> **🤝 COURTESY PARTNER SAUCE PACKET FOR BEOBRAND HALFHAND (`@Beo-Halfhand` / `halfhand.dev`)**
+> Shared by **DIGIWONKA / PLG OMNIcorp Inc.** as promised for aligning Playwright CLI + server-error smoke-test gates.
+> **Licensing:** Underlying OMNIhub platform code, engines, and assets remain **Copyright © 2026 PLG OMNIcorp Inc. All Rights Reserved (`UNLICENSED`)** — no general public MIT license is granted without explicit written clearance from PLG OMNIcorp Inc.
+
 # 🌶️ DuumBot CLI × Playwright Pre-Commit Smoke Packet
 
 Aligns CLI/skill-deck builds with a deterministic Playwright UI + Backend HTTP + Security gate (`npm run duumbot`) before `firebase deploy` or `git push`.

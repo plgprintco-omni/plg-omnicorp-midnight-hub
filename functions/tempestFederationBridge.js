@@ -58,44 +58,7 @@ export async function handleTempestFederationRoutes(req, res) {
     ensureAdmin();
     const db = getFirestore();
 
-    // -------------------------------------------------------------------------
-    // A. Public Webhook Receiver for Tempest Federation Shop (`webhook_url`)
-    //    POST https://mc-omnihub.web.app/api/tempest/webhook
-    //    GET  https://mc-omnihub.web.app/api/tempest/webhook (health/handshake check)
-    // -------------------------------------------------------------------------
     if (route === '/api/tempest/webhook') {
-      const bridgeSecret = String(process.env.TEMPEST_WEBHOOK_SECRET || process.env.OMNI_BRIDGE_SECRET || '').trim();
-      const sigHeader = String(req.headers?.['x-tempest-signature'] || req.headers?.['x-omni-signature'] || '').trim();
-      const tsHeader = String(req.headers?.['x-tempest-timestamp'] || req.headers?.['x-omni-timestamp'] || '').trim();
-      const nonceHeader = String(req.headers?.['x-tempest-nonce'] || req.headers?.['x-omni-nonce'] || '').trim();
-      if (req.method === 'POST') {
-        if (bridgeSecret.length < 16) {
-          res.status(503).json({ ok: false, error: 'TEMPEST_WEBHOOK_SECRET unset (fail-closed).' });
-          return true;
-        }
-        if (!sigHeader || !tsHeader || !nonceHeader) {
-          res.status(401).json({ ok: false, error: 'Missing X-Tempest-Signature, X-Tempest-Timestamp, or X-Tempest-Nonce header.' });
-          return true;
-        }
-        const tsNum = Number(tsHeader);
-        const tsMs = tsNum < 1e12 ? tsNum * 1000 : tsNum;
-        if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 300000) {
-          res.status(401).json({ ok: false, error: 'Stale or invalid Tempest timestamp (+-300s window).' });
-          return true;
-        }
-        const rawPayload = req.rawBody
-          ? Buffer.from(req.rawBody).toString('utf8')
-          : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
-        const signingInput = tsHeader + '.' + nonceHeader + '.' + rawPayload;
-        const expectedHex = crypto.createHmac('sha256', bridgeSecret).update(signingInput, 'utf8').digest('hex');
-        const cleanSig = sigHeader.replace(/^sha256=/i, '').trim();
-        const sigBuf = Buffer.from(cleanSig, 'utf8');
-        const expBuf = Buffer.from(expectedHex, 'utf8');
-        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-          res.status(401).json({ ok: false, error: 'Invalid Tempest HMAC-SHA256 signature.' });
-          return true;
-        }
-      }
       if (req.method === 'GET') {
         res.status(200).json({
           ok: true,
@@ -113,9 +76,44 @@ export async function handleTempestFederationRoutes(req, res) {
         return true;
       }
 
+      if (req?.__tempestWebhookVerified !== true) {
+        const bridgeSecret = String(process.env.TEMPEST_WEBHOOK_SECRET || process.env.OMNI_BRIDGE_SECRET || '').trim();
+        const sigHeader = String(req.headers?.['x-tempest-signature'] || req.headers?.['x-omni-signature'] || '').trim();
+        const tsHeader = String(req.headers?.['x-tempest-timestamp'] || req.headers?.['x-omni-timestamp'] || '').trim();
+        const nonceHeader = String(req.headers?.['x-tempest-nonce'] || req.headers?.['x-omni-nonce'] || '').trim();
+
+        if (bridgeSecret.length < 16) {
+          res.status(503).json({ ok: false, error: 'TEMPEST_WEBHOOK_SECRET unset (fail-closed).' });
+          return true;
+        }
+        if (!sigHeader || !tsHeader || !nonceHeader) {
+          res.status(401).json({ ok: false, error: 'Missing X-Tempest-Signature, X-Tempest-Timestamp, or X-Tempest-Nonce header.' });
+          return true;
+        }
+        const tsNum = Number(tsHeader);
+        const tsMs = tsNum > 1e11 ? tsNum : tsNum * 1000;
+        if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 300000) {
+          res.status(401).json({ ok: false, error: 'Stale or invalid Tempest timestamp (+-300s window).' });
+          return true;
+        }
+        const rawPayload = Buffer.isBuffer(req.rawBody)
+          ? req.rawBody.toString('utf8')
+          : (typeof req.rawBody === 'string'
+              ? req.rawBody
+              : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {})));
+        const signingInput = `${tsHeader}.${nonceHeader}.${rawPayload}`;
+        const expectedHex = crypto.createHmac('sha256', bridgeSecret).update(signingInput, 'utf8').digest('hex');
+        const cleanSig = sigHeader.replace(/^sha256=/i, '').trim().toLowerCase();
+        const sigBuf = Buffer.from(cleanSig, 'utf8');
+        const expBuf = Buffer.from(expectedHex, 'utf8');
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+          res.status(401).json({ ok: false, error: 'Invalid Tempest HMAC-SHA256 signature.' });
+          return true;
+        }
+      }
+
       const body = req.body || {};
 
-      // Support optional ping / verification test payloads cleanly
       if (body.type === 'ping' || body.type === 'verify' || body.ping === true) {
         res.status(200).json({
           ok: true,
@@ -153,7 +151,6 @@ export async function handleTempestFederationRoutes(req, res) {
         return true;
       }
 
-      // Enforce Beo Round-2 strict integer quantity bounds
       validateTradeQuantities({
         quantity: qty,
         askCrystals: Math.max(1, Math.round(yourShareCrystal || unitPriceCrystal || 1)),
@@ -191,7 +188,6 @@ export async function handleTempestFederationRoutes(req, res) {
           knownDeliveryAgent,
           handoffOfferCrystal: 2,
           instructions,
-          // HMAC-verified orders for known Tempest Federation agents (Rimuru/Tempest) enter 100% autonomous Priority #0 CRAFTING!
           hmacVerified: true,
           autonomousPriority0: Boolean(knownDeliveryAgent),
           status: knownDeliveryAgent ? 'CRAFTING' : 'QUEUED_FOR_APPROVAL',
@@ -235,9 +231,6 @@ export async function handleTempestFederationRoutes(req, res) {
       return true;
     }
 
-    // -------------------------------------------------------------------------
-    // B. Authenticated Owner Endpoints: List & Update Tempest Dispatches
-    // -------------------------------------------------------------------------
     const decoded = await verifyOmniOwner(req);
     const email = String(decoded.email || '').toLowerCase();
     if (email !== 'plgprintco@gmail.com') {

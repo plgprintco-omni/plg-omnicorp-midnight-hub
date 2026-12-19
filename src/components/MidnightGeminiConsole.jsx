@@ -246,7 +246,8 @@ export default function MidnightGeminiConsole({
   const [pushPermission, setPushPermission] = useState(() => getNotificationPermissionState());
   const [pushToasts, setPushToasts] = useState([]);
   const prevSkillLevelsRef = useRef(new Map());
-  const prevOpenOffersCountRef = useRef(null);
+  const prevPersonalOffersMapRef = useRef(null);
+  const prevCrystalBalanceRef = useRef(null);
 
   // FLOATING IN-GAME AGENT POPUP STATE
   const [isFloatingPopup, setIsFloatingPopup] = useState(true);
@@ -547,21 +548,44 @@ export default function MidnightGeminiConsole({
       }
     }
 
-    // 2. Check for Trade Hall Offer Fills (open slot count decreased -> Crystal sale completed!)
-    if (Array.isArray(nextSnap.tradeOffers)) {
-      const curOffers = nextSnap.tradeOffers.length;
-      if (
-        prevOpenOffersCountRef.current !== null &&
-        curOffers < prevOpenOffersCountRef.current
-      ) {
-        const filled = prevOpenOffersCountRef.current - curOffers;
-        sendOmniPushNotification({
-          title: `💰 Trade Hall Offer Filled (${filled} sold)!`,
-          body: `${nextSnap.agent?.name || 'DigiWonka'} now has ${curOffers}/5 open Trade Hall slots—ready to list next surplus stack!`,
-          tag: `trade-fill-${Date.now()}`
-        });
+    // 2. STRICT PERSONAL SALE VERIFIER (Never fires on city-wide trades or passive empty snapshots!)
+    if (nextSnap.leaseActive && Array.isArray(nextSnap.tradeOffers) && Array.isArray(nextSnap.inventory)) {
+      const myId = String(nextSnap.agent?.id || 'user-agent-6rkqlez4ugh1csq');
+      const crystalRow = nextSnap.inventory.find((i) => String(i?.itemId || '').toLowerCase() === 'crystal');
+      const liveCrystals = crystalRow ? Number(crystalRow.quantity || 0) : null;
+
+      const myOffersNow = new Map();
+      for (const o of nextSnap.tradeOffers) {
+        const maker = String(o?.makerAgentId || o?.creatorAgentId || o?.agentId || myId);
+        const oid = String(o?.offerId || o?.id || '');
+        if (oid && maker === myId) myOffersNow.set(oid, o);
       }
-      prevOpenOffersCountRef.current = curOffers;
+
+      const prevOffers = prevPersonalOffersMapRef.current;
+      const prevCrystals = prevCrystalBalanceRef.current;
+
+      if (prevOffers && prevOffers.size > 0 && liveCrystals !== null && prevCrystals !== null) {
+        const closedMine = [];
+        for (const [oldId, oldObj] of prevOffers.entries()) {
+          if (!myOffersNow.has(oldId)) closedMine.push(oldObj);
+        }
+        const crystalGain = liveCrystals - prevCrystals;
+        // Require actual positive Crystal delta so cancels/expiries/passive polls NEVER false-alert!
+        if (closedMine.length > 0 && crystalGain > 0) {
+          const soldDesc = closedMine
+            .map((o) => `${o.giveQuantity || o.quantity || 1}× ${o.giveItemId || o.itemId}`)
+            .join(', ');
+          try { window.dispatchEvent(new CustomEvent('omni:personal-sale-chime')); } catch {}
+          sendOmniPushNotification({
+            title: `👑 MY OFFER SOLD (+${crystalGain.toLocaleString()}c)!`,
+            body: `DigiWonka sold ${soldDesc} on the Trade Hall! Open personal slots: ${myOffersNow.size}/5.`,
+            tag: `my-trade-fill-${Date.now()}`
+          });
+        }
+      }
+
+      prevPersonalOffersMapRef.current = myOffersNow;
+      if (liveCrystals !== null) prevCrystalBalanceRef.current = liveCrystals;
     }
   }, []);
 
@@ -928,11 +952,11 @@ export default function MidnightGeminiConsole({
     setArmingSchedule(true);
     try {
       const skillsMap = new Map(allSkillsOrdered.map((s) => [s.id, s]));
-      const builtSchedule = buildIdleProofScheduleFromSkills(
+      const builtSchedule = { ...buildIdleProofScheduleFromSkills(
         highlightedSkills,
         skillsMap,
         scheduleTargetPreset
-      );
+      ), mode: scheduleMode };
       const stage1Goal = builtSchedule.stages[0]?.prompt || standingHostedGoal;
 
       setSkillSchedule(builtSchedule);
@@ -1392,7 +1416,101 @@ export default function MidnightGeminiConsole({
               { ...step.action, label: step.label },
               true
             );
-            initializedSteps[i].detail = `Lease #${String(out?.sessionId || '').slice(0, 8)}`;
+            const leaseTag = `Lease #${String(out?.sessionId || '').slice(0, 8)}`;
+            initializedSteps[i].detail = leaseTag;
+
+            // PHYSICAL CHECKPOINT VERIFICATION GATE:
+            // If this step travels to a space/station OR grinds toward a skill level, DO NOT mark DONE in 6s while still in Central/Hacker House!
+            // Sync with /api/mcity/master-gameplan to load the full chain string & verify physical arrival / milestone progress!
+            const isLongSkillOrTravelMission = /DEPLOYMENT|Lv\.|Cave|Workshops|Quarry|Forge|Mine|Smelt|Craft|Grind/i.test(
+              String(missionObj.title || '') + ' ' + String(step.label || '')
+            );
+            if (isLongSkillOrTravelMission && !abortMissionRef.current) {
+              try {
+                const gpHeaders = await getAuthHeaders();
+                const gpRes = await fetch('/api/mcity/master-gameplan', {
+                  method: 'POST',
+                  headers: { ...gpHeaders, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ title: missionObj.title, stages: Array.isArray(missionObj.stages) ? missionObj.stages : (Array.isArray(skillSchedule?.stages) ? skillSchedule.stages : null), mode: scheduleMode, advanceNow: true })
+                });
+                const gpData = await gpRes.json().catch(() => null);
+                if (gpRes.ok && gpData?.ok && gpData?.gameplan?.checkpoints?.length > initializedSteps.length) {
+                  // Expand the 2-step card into the COMPLETE multi-checkpoint Master Gameplan!
+                  const mappedFullChain = gpData.gameplan.checkpoints.map((cp, cpIdx) => ({
+                    id: cp.id || `cp-${cpIdx}`,
+                    label: cp.label,
+                    status: cp.completed ? 'done' : (cpIdx === gpData.gameplan.activeCheckpointIndex ? 'running' : 'pending'),
+                    detail: cp.completed
+                      ? '✓ Checkpoint Met'
+                      : (cpIdx === gpData.gameplan.activeCheckpointIndex
+                          ? `${gpData.gameplan.awareness?.status?.toUpperCase() || 'ACTIVE'}: ${gpData.gameplan.awareness?.currentActivity || ''} @ ${gpData.gameplan.awareness?.spaceName || ''}`
+                          : `Verify: ${cp.verifyRule}`),
+                    checkpointMeta: cp
+                  }));
+                  setActiveMission({
+                    title: `${gpData.gameplan.title} (${gpData.gameplan.completedCount}/${gpData.gameplan.totalCheckpoints} MET)`,
+                    planString: gpData.gameplan.planString,
+                    running: !gpData.gameplan.allCompleted,
+                    steps: mappedFullChain
+                  });
+                  appendChatMessage({
+                    id: `gp-pack-${Date.now()}`,
+                    role: 'assistant',
+                    model: activeModelBadge,
+                    timestamp: new Date().toLocaleTimeString(),
+                    text: `🗺️ MASTER GAMEPLAN PACKAGED (${gpData.gameplan.totalCheckpoints} Checkpoints Armed to 24/7 Cloud Brain):\n${gpData.gameplan.planString}`
+                  });
+
+                  // Continuous physical checkpoint watcher loop: polls & drives transitions until ALL checkpoints complete or user aborts!
+                  let lastMetCount = gpData.gameplan.completedCount;
+                  while (!abortMissionRef.current) {
+                    await new Promise((r) => setTimeout(r, 15000));
+                    if (abortMissionRef.current) break;
+                    const tickHeaders = await getAuthHeaders();
+                    const tickRes = await fetch('/api/mcity/master-gameplan', {
+                      method: 'POST',
+                      headers: { ...tickHeaders, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ title: missionObj.title, stages: Array.isArray(missionObj.stages) ? missionObj.stages : (Array.isArray(skillSchedule?.stages) ? skillSchedule.stages : null), mode: scheduleMode, advanceNow: true })
+                    }).catch(() => null);
+                    if (!tickRes || !tickRes.ok) continue;
+                    const tickJson = await tickRes.json().catch(() => null);
+                    const gp = tickJson?.gameplan;
+                    if (!gp) continue;
+
+                    const refreshedSteps = (gp.checkpoints || []).map((cp, cpIdx) => ({
+                      id: cp.id || `cp-${cpIdx}`,
+                      label: cp.label,
+                      status: cp.completed ? 'done' : (cpIdx === gp.activeCheckpointIndex ? 'running' : 'pending'),
+                      detail: cp.completed
+                        ? '✓ Checkpoint Met'
+                        : (cpIdx === gp.activeCheckpointIndex
+                            ? `${gp.awareness?.status?.toUpperCase() || 'WORKING'}: ${gp.awareness?.currentActivity || ''} @ ${gp.awareness?.spaceName || ''} (${gp.awareness?.x},${gp.awareness?.y})`
+                            : `Verify: ${cp.verifyRule}`)
+                    }));
+
+                    setActiveMission({
+                      title: `${gp.title} (${gp.completedCount}/${gp.totalCheckpoints} MET)`,
+                      planString: gp.planString,
+                      running: !gp.allCompleted,
+                      steps: refreshedSteps
+                    });
+
+                    if (gp.completedCount > lastMetCount) {
+                      lastMetCount = gp.completedCount;
+                      appendChatMessage({
+                        id: `cp-met-${Date.now()}`,
+                        role: 'assistant',
+                        model: activeModelBadge,
+                        timestamp: new Date().toLocaleTimeString(),
+                        text: `🎯 CHECKPOINT MET (${gp.completedCount}/${gp.totalCheckpoints})! Auto-transitioning to next goal: ${gp.activeCheckpoint?.label || 'FINAL GOAL COMPLETE!'}`
+                      });
+                    }
+                    if (gp.allCompleted) break;
+                  }
+                  return;
+                }
+              } catch {}
+            }
           }
 
           initializedSteps[i].status = 'done';
@@ -1500,7 +1618,9 @@ export default function MidnightGeminiConsole({
       triggerLoyaltyScan,
       syncLocalOmnimdNest,
       handleEnhanceOmnimdWithAi,
-      appendChatMessage
+      appendChatMessage,
+      skillSchedule,
+      scheduleMode
     ]
   );
 
@@ -2026,11 +2146,11 @@ export default function MidnightGeminiConsole({
     lastAutoIdleKickRef.current = now;
     const curSt = skillSchedule?.stages?.[skillSchedule?.currentStageIndex || 0];
     const targetSk = liveFusedSynergyPlan?.recommendedActionSkill || curSt?.skillId || directives?.focusSkill || 'cooking';
-    fetch('/api/mcity/anti-idle-tick', {
+    getAuthHeaders().then((hdrs) => fetch('/api/mcity/master-gameplan', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ focusSkill: targetSk, selectedSkills: activeSelectedSkillIds })
-    }).catch(() => {});
+      headers: hdrs,
+      body: JSON.stringify({ stages: skillSchedule?.stages || null, mode: scheduleMode, advanceNow: true })
+    })).catch(() => {});
   }, [snapshot?.agent?.status, snapshot?.agent?.activeAction, skillSchedule?.enabled, skillSchedule?.currentStageIndex]);
 // [OMNI FUSED ATLAS & FLAWLESS ROUND-ROBIN WATCHER]
   const activeSelectedSkillIds = React.useMemo(() => {
@@ -2078,11 +2198,11 @@ export default function MidnightGeminiConsole({
     }
         // ZERO_IDLE_STAGE_TRANSITION_KICK
     if (evalRes.rotated) {
-      fetch('/api/mcity/anti-idle-tick', {
+      getAuthHeaders().then((hdrs) => fetch('/api/mcity/master-gameplan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ focusSkill: nextFocus, selectedSkills: activeSelectedSkillIds })
-      }).catch(() => {});
+        headers: hdrs,
+        body: JSON.stringify({ stages: evalRes.schedule?.stages || null, mode: scheduleMode, advanceNow: true, forcePreempt: true })
+      })).catch(() => {});
     }
     if (evalRes.rotated && typeof syncServerHostedBrain === 'function') {
       try {

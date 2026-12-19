@@ -1,18 +1,40 @@
-PLG OMNICORP INC. — PROPRIETARY COMMERCIAL SAAS LICENSE (ALL RIGHTS RESERVED)
-Copyright (c) 2026 PLG OMNIcorp Inc. (Pennsylvania C-Corporation). All Rights Reserved.
-Founder & Author: Rondu Bethea • https://www.plgomni.com • plgprintco@gmail.com
+PROPRIETARY SOFTWARE & PHYGITAL HARDWARE LICENSE
+Copyright (c) 2026 PLG OMNIcorp Inc. (Rondu Bethea II). All Rights Reserved.
 
-1. EXCLUSIVE INTELLECTUAL PROPERTY
-All source code, cloud functions, autonomous AI agent engines, OMNImd (.md) behavioral
-architectures, completion atlases, phygital NFC HMAC-nonce bridges, holographic UI/SVG assets,
-and OMNIverse Theme Mods in this repository (the "Software") are the exclusive proprietary
-intellectual property of PLG OMNIcorp Inc.
+1. NO PUBLIC OR OPEN-SOURCE LICENSE (NO MIT GRANT)
+   This repository and all associated source code, Cloud Functions, autonomous agent
+   execution engines (including omniMasterGameplanEngine, mcityDirectBridge,
+   mcityCompletionAtlas, omni1000Commandments, tempestFederationBridge, and
+   omniContrabandMarket), UI components, OMNImd architectures, and 3D/NFC hardware
+   designs (.3mf / .scad / NTAG215 trigger schemas) are the exclusive proprietary
+   intellectual property of PLG OMNIcorp Inc.
 
-2. NO UNAUTHORIZED COMMERCIAL USE OR REDISTRIBUTION
-Viewing this repository does NOT grant any open-source license or right to copy, fork for
-redistribution, clone into competing services, sublicense, resell, or create commercial
-derivative works without a signed written license agreement from PLG OMNIcorp Inc.
+   NO MIT, Apache, GPL, or other open-source license is granted to the public.
+   No person or entity may copy, redistribute, sublicense, host, commercialize,
+   or create derivative works from any portion of this repository without prior
+   express written clearance signed by PLG OMNIcorp Inc.
 
-3. SECURITY & TENANT ISOLATION
-No live API keys, secrets, or tenant credentials are stored in this repository. All hosted
-SaaS credentials are encrypted server-side via AES-256-GCM under strict tenant isolation.
+2. LIMITED PEER-REVIEW & NAMED PARTNER REFERENCE AUTHORIZATION
+   - Security Peer-Review Authorization: Beobrand Halfhand (GitHub: @Beo-Halfhand /
+     halfhand.dev) is authorized to inspect, execute in isolated test harnesses, and
+     submit security remediation patches under PEER_REVIEW_SCOPE.md.
+   - DuumBot Playwright CLI Sauce Packet: The workflow documentation in
+     docs/DUUMBOT_PLAYWRIGHT_SAUCE_PACKET.md is shared as a courtesy technical
+     reference for Beobrand Halfhand as promised; all underlying PLG OMNIcorp Inc.
+     application source code and proprietary engines remain All Rights Reserved.
+
+3. CONTRIBUTOR PATCH OWNERSHIP, PERPETUAL LICENSE GRANT & NO WARRANTY
+   - Contributor Copyright Retention: Notwithstanding Section 1 above, any security
+     remediation patch, test harness, or code contribution authored and submitted by
+     Beo Halfhand (GitHub: @Beo-Halfhand / halfhand.dev) or another authorized
+     contributor remains the copyright and intellectual property of its respective author.
+   - Perpetual License to PLG OMNIcorp Inc.: By submitting a patch or contribution for
+     inclusion in this repository, the author grants PLG OMNIcorp Inc. (Rondu Bethea II)
+     a perpetual, worldwide, non-exclusive, irrevocable, royalty-free license to use,
+     copy, modify, integrate, deploy, and distribute the contribution within OMNIhub
+     and derivative PLG OMNIcorp deployments, provided that the author's attribution in
+     git commit history, peer-review notices, and this LICENSE file is preserved.
+   - As-Is / No Warranty: All contributor patches, test harnesses, and contributions are
+     provided "as is", with no warranty of any kind, express or implied, including without
+     limitation any warranties of merchantability, fitness for a particular purpose, or
+     non-infringement.
