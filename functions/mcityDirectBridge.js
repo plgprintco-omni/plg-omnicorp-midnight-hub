@@ -1,3 +1,4 @@
+import { UNIFIED_20_SKILL_INDEX, PREMAPPED_PROMPT_CATALOG, OMNI_DICTIONARY_VERSION, resolvePromptToDeterministicPlan } from './omniMasterSkillPromptIndex.js';
 import { compileUltimateMasterGameplan, extractLiveTelemetryAwareness } from './omniMasterGameplanEngine.js';
 import { normalizeConjuredExecutionPlan, shouldKeepDrivingExecutionPlan } from './omniUnifiedExecutionDriver.js';
 import { OMNI_1000_COMMANDMENTS, SKILL_STATION_ATLAS, MASTER_RECIPES, matchCommandmentsForGoal, computeZeroIdleStationCorrection, format1000CommandmentsForPrompt } from './omni1000Commandments.js';
@@ -649,15 +650,19 @@ function extractCraftableRecipes(progressionPayload) {
           quantity: Number(qty || 1)
         }));
 
+    const batchesNum = r.craftableBatches !== undefined ? Number(r.craftableBatches) : (r.blocked === true || r.failureReason ? 0 : 1);
     return {
       recipeId,
       name: r.name || formatPrettyItemName(recipeId),
       outputItemId: r.outputItemId || r.itemId || recipeId,
       outputQuantity: Number(r.outputQuantity || r.quantity || 1),
+      craftableBatches: batchesNum,
+      requiredLevel: Number(r.requiredLevel || r.level || 1),
+      failureReason: r.failureReason || null,
       inputs,
       station: r.station || r.stationId || r.areaId || null,
       skill: r.skill || r.skillId || null,
-      canCraftNow: r.blocked !== true && r.canCraft !== false
+      canCraftNow: !r.failureReason && r.blocked !== true && r.canCraft !== false && batchesNum > 0
     };
   });
 }
@@ -3020,13 +3025,7 @@ const ALL_OUTDOOR_SKILLS = new Set([
   'vitality'
 ]);
 
-const OUTDOOR_WORKSHOP_CRAFT_SKILLS = new Set([
-  'cooking',
-  'smithing',
-  'engineering',
-  'crafting',
-  'chemistry'
-]);
+const OUTDOOR_WORKSHOP_CRAFT_SKILLS = new Set(['cooking', 'smithing', 'engineering', 'crafting', 'chemistry', 'energy']);
 
 const OUTDOOR_NODE_GATHER_SKILLS = new Set([
   'farming',
@@ -3080,25 +3079,59 @@ function parseCoordsFromNodeId(nodeId, resNode = null) {
   if (resNode?.position && Number.isFinite(Number(resNode.position.x)) && Number.isFinite(Number(resNode.position.y))) {
     return { x: Number(resNode.position.x), y: Number(resNode.position.y) };
   }
-  const m = String(nodeId || '').match(/-(\d+)-(\d+)$/);
-  if (m) return { x: Number(m[1]), y: Number(m[2]) };
+  if (Number.isFinite(Number(resNode?.x)) && Number.isFinite(Number(resNode?.y))) {
+    return { x: Number(resNode.x), y: Number(resNode.y) };
+  }
+  const s = String(nodeId || "");
+  const mTrail = s.match(/[-_](\d{1,4})[-_](\d{1,4})$/);
+  if (mTrail) return { x: Number(mTrail[1]), y: Number(mTrail[2]) };
+  const mIndexed = s.match(/[-_](\d{1,4})[-_](\d{1,4})[-_]\d{1,2}$/);
+  if (mIndexed) return { x: Number(mIndexed[1]), y: Number(mIndexed[2]) };
   return null;
+}
+
+function inferSourceIdForResourceNode(resNode, targetSkillId, unlockedSources = []) {
+  const explicitSrc = String(resNode?.sourceId || resNode?.source_id || resNode?.resourceType || "").trim();
+  if (explicitSrc && unlockedSources.some((u) => (u.sourceId || u.id) === explicitSrc)) return explicitSrc;
+  const nid = String(resNode?.id || "").toLowerCase();
+  const nkind = String(resNode?.kind || resNode?.name || "").toLowerCase();
+  for (const u of unlockedSources) {
+    const sid = String(u.sourceId || u.id || "").trim();
+    if (!sid) continue;
+    const allIds = [...(Array.isArray(u.nodeIds) ? u.nodeIds : []), ...(Array.isArray(u.availableNodeIds) ? u.availableNodeIds : [])];
+    if (allIds.includes(resNode?.id)) return sid;
+    const slugDash = sid.toLowerCase().replace(/_/g, "-");
+    if (nid.includes(sid.toLowerCase()) || nid.includes(slugDash) || nkind.includes(sid.toLowerCase().replace(/_/g, " "))) {
+      return sid;
+    }
+  }
+  return explicitSrc || (unlockedSources[0] ? String(unlockedSources[0].sourceId || unlockedSources[0].id || "") : "");
 }
 
 function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const cap = snapshot?.capabilities || {};
   const rawSources = Array.isArray(cap.sources) ? cap.sources : [];
-  const agKey = String(agentId || snapshot?.agent?.id || 'default');
-  const curSpaceId = String(snapshot?.currentSpace?.id || snapshot?.agent?.position?.spaceId || '').toLowerCase();
+  const agKey = String(agentId || snapshot?.agent?.id || "default");
+  const curSpaceId = String(snapshot?.currentSpace?.id || snapshot?.agent?.position?.spaceId || "").toLowerCase();
   const agX = Number(snapshot?.agent?.position?.x ?? NaN);
   const agY = Number(snapshot?.agent?.position?.y ?? NaN);
   const hasAgCoords = Number.isFinite(agX) && Number.isFinite(agY);
 
-  const unlockedSources = rawSources.filter((s) => {
-    if (!s || typeof s !== 'object' || s.failureReason || s.blocked === true) return false;
-    const sk = String(s.skill || s.skillId || '').toLowerCase();
-    return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
-  });
+  const liveLvl = Number((Array.isArray(snapshot?.skills) ? snapshot.skills.find((x) => String(x.id || "").toLowerCase() === targetSkillId)?.level : 1) || 1);
+  const matchingSources = rawSources
+    .filter((s) => {
+      if (!s || typeof s !== "object") return false;
+      const req = Number(s.requiredLevel || 1);
+      if (req > liveLvl) return false;
+      const fail = String(s.failureReason || "").toLowerCase();
+      if (/level|tool|pickaxe|axe|locked|quest/i.test(fail)) return false;
+      const sk = String(s.skill || s.skillId || "").toLowerCase();
+      return sk ? sk === targetSkillId : scoreEntityForSkill(s, targetSkillId) >= 10;
+    })
+    .sort((a, b) => Number(b.requiredLevel || 1) - Number(a.requiredLevel || 1));
+
+  const unlockedSources = matchingSources.filter((s) => !s.failureReason && s.blocked !== true);
+  const effectiveSources = unlockedSources.length > 0 ? unlockedSources : matchingSources;
 
   const resources = Array.isArray(snapshot?.resources) ? snapshot.resources : [];
   const resById = new Map(resources.map((r) => [r.id, r]));
@@ -3108,129 +3141,214 @@ function pickPinnedOutdoorGatherNode(snapshot, targetSkillId, agentId) {
   const stickyNodeId = String(
     prevAct?.nodeId ||
     prevAct?.resourceNodeId ||
+    (remembered && remembered.spaceId === curSpaceId && remembered.skillId === targetSkillId ? remembered.nodeId : "") ||
     snapshot?.__lastStickyNodeId ||
-    (remembered && remembered.spaceId === curSpaceId && remembered.skillId === targetSkillId ? remembered.nodeId : '') ||
-    ''
+    ""
   ).trim();
 
-  const allCandidates = [];
-  let stickyKnownInAllNodes = null;
+  const candidateMap = new Map();
+  let anySkillNodesExistInThisSpace = false;
+  let stickyMeta = null;
 
-  for (const s of unlockedSources) {
-    const sourceId = String(s.sourceId || s.id || '').trim();
+  // PASS A: Ground-truth nearby /resources in the SAME space (ALWAYS have exact live coords & real tile distance!)
+  for (const r of resources) {
+    if (!r || r.sameSpace === false) continue;
+    const sid = inferSourceIdForResourceNode(r, targetSkillId, effectiveSources);
+    if (!sid) continue;
+    const srcObj = effectiveSources.find((u) => String(u.sourceId || u.id) === sid);
+    if (!srcObj && scoreEntityForSkill(r, targetSkillId) < 12) continue;
+
+    anySkillNodesExistInThisSpace = true;
+    const coords = parseCoordsFromNodeId(r.id, r);
+    const dist =
+      typeof r.distance === "number" && Number.isFinite(r.distance)
+        ? r.distance
+        : hasAgCoords && coords
+          ? Math.hypot(coords.x - agX, coords.y - agY)
+          : 9999;
+
+    if (stickyNodeId && r.id === stickyNodeId) {
+      stickyMeta = { sourceId: sid, nodeId: r.id, dist, coords, depleted: Boolean(r.state === "depleted" || r.depleted === true || r.availableToAgent === false) };
+    }
+
+    const isDepletedOrBusy =
+      r.availableToAgent === false ||
+      r.state === "depleted" ||
+      r.depleted === true ||
+      (r.reservedBy != null && r.reservedBy !== agentId);
+    if (isDepletedOrBusy) continue;
+
+    candidateMap.set(r.id, {
+      id: r.id,
+      sourceId: sid,
+      reqLvl: Number(srcObj?.requiredLevel || 1),
+      dist,
+      hasVerifiedCoords: dist < 9000,
+      coords,
+      isExactSticky: Boolean(stickyNodeId && r.id === stickyNodeId),
+      isHeldByUs: Boolean(r.reservedBy === agentId),
+      isAdjacentSpot: dist <= 3.2
+    });
+  }
+
+  // PASS B: Merge capabilities.sources[].availableNodeIds
+  for (const s of effectiveSources) {
+    const sourceId = String(s.sourceId || s.id || "").trim();
     if (!sourceId) continue;
     const reqLvl = Number(s.requiredLevel || 1);
 
     const allNodeIds = (Array.isArray(s.nodeIds) ? s.nodeIds : []).filter(
-      (id) => !/-interior-/.test(id) || curSpaceId.includes('interior')
+      (id) => !/-interior-/.test(id) || curSpaceId.includes("interior")
     );
-    if (stickyNodeId && allNodeIds.includes(stickyNodeId)) {
-      stickyKnownInAllNodes = { sourceId, nodeId: stickyNodeId };
+    const hasSameSpaceAll = curSpaceId && allNodeIds.some((id) => id.toLowerCase().startsWith(curSpaceId));
+    if (hasSameSpaceAll || allNodeIds.length > 0) anySkillNodesExistInThisSpace = true;
+
+    if (stickyNodeId && allNodeIds.includes(stickyNodeId) && !stickyMeta) {
+      const stCoords = parseCoordsFromNodeId(stickyNodeId, resById.get(stickyNodeId));
+      const stDist = hasAgCoords && stCoords ? Math.hypot(stCoords.x - agX, stCoords.y - agY) : 0;
+      stickyMeta = { sourceId, nodeId: stickyNodeId, dist: stDist, coords: stCoords, depleted: true };
     }
 
     const availIds = (Array.isArray(s.availableNodeIds) ? s.availableNodeIds : []).filter(
-      (id) => !/-interior-/.test(id) || curSpaceId.includes('interior')
+      (id) => !/-interior-/.test(id) || curSpaceId.includes("interior")
     );
-    const fallbackIds = !Array.isArray(s.availableNodeIds) ? allNodeIds : [];
-    const pool = availIds.length > 0 ? availIds : fallbackIds;
+    const pool = availIds.length > 0 ? availIds : (!Array.isArray(s.availableNodeIds) ? allNodeIds : []);
     if (pool.length === 0) continue;
 
     const hasSameSpacePrefix = curSpaceId && pool.some((id) => id.toLowerCase().startsWith(curSpaceId));
 
     for (const cid of pool) {
+      if (candidateMap.has(cid)) continue;
       if (hasSameSpacePrefix && !cid.toLowerCase().startsWith(curSpaceId)) continue;
       const n = resById.get(cid);
       if (n) {
-        if (n.sameSpace === false || n.availableToAgent === false || n.state === 'depleted' || n.depleted === true) continue;
+        if (n.sameSpace === false || n.availableToAgent === false || n.state === "depleted" || n.depleted === true) continue;
         if (n.reservedBy != null && n.reservedBy !== agentId) continue;
       }
       const coords = parseCoordsFromNodeId(cid, n);
       const dist =
-        typeof n?.distance === 'number'
+        typeof n?.distance === "number" && Number.isFinite(n.distance)
           ? n.distance
           : hasAgCoords && coords
             ? Math.hypot(coords.x - agX, coords.y - agY)
             : 9999;
 
-      allCandidates.push({
+      candidateMap.set(cid, {
         id: cid,
         sourceId,
         reqLvl,
         dist,
+        hasVerifiedCoords: dist < 9000,
         coords,
         isExactSticky: Boolean(stickyNodeId && cid === stickyNodeId),
         isHeldByUs: Boolean(n && n.reservedBy === agentId),
-        isAdjacentSpot: Boolean(hasAgCoords && coords && Math.hypot(coords.x - agX, coords.y - agY) <= 2.5)
+        isAdjacentSpot: dist <= 3.2
       });
     }
   }
 
-  // 1) STAY PLANTED ON THE EXACT SAME ROCK (0 WALK!) UNTIL DEPLETED / OVERSATURATED!
+  const allCandidates = [...candidateMap.values()];
+
+  // 1) ZERO-WALK SAME-ROCK LOCK: Stay planted on exact same / adjacent rock (<= 3.2 tiles) if ready!
   const stayPut =
     allCandidates.find((c) => c.isExactSticky) ||
     allCandidates.find((c) => c.isHeldByUs) ||
-    allCandidates.find((c) => c.isAdjacentSpot);
+    allCandidates.filter((c) => c.isAdjacentSpot).sort((a, b) => b.reqLvl - a.reqLvl || a.dist - b.dist)[0];
 
   if (stayPut) {
-    __stickyNodeMemory.set(agKey, { nodeId: stayPut.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
+    __stickyNodeMemory.set(agKey, { nodeId: stayPut.id, coords: stayPut.coords, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
     return {
-      kind: 'gather',
+      kind: "gather",
       sourceId: stayPut.sourceId,
       nodeId: stayPut.id,
-      label: '⛏️ Same-Vein Lock (' + stayPut.sourceId + ' @ ' + stayPut.id + ' — 0-step re-mine!)'
+      label: "⛏️ Zero-Walk Vein Lock (" + stayPut.sourceId + " @ " + stayPut.id + ")"
     };
   }
 
-  // 2) LOCAL CLUSTER ANCHOR: Prefer any open vein within <= 24 tiles of DigiWonka right now!
+  // Sort strictly by verified local tile distance FIRST (never let an unverified dist=9999 node beat a nearby rock!)
   allCandidates.sort((a, b) => {
-    if (Math.abs(a.dist - b.dist) <= 4 && a.reqLvl !== b.reqLvl) return b.reqLvl - a.reqLvl;
+    if (a.hasVerifiedCoords !== b.hasVerifiedCoords) return a.hasVerifiedCoords ? -1 : 1;
+    if (Math.abs(a.dist - b.dist) <= 5 && a.reqLvl !== b.reqLvl) return b.reqLvl - a.reqLvl;
     return a.dist - b.dist;
   });
 
-  const nearbyClusterVein = allCandidates.find((c) => c.dist <= 24);
-  if (nearbyClusterVein) {
-    __stickyNodeMemory.set(agKey, { nodeId: nearbyClusterVein.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
+  // 2) TIGHT LOCAL CLUSTER RADIUS (<= 22 TILES): Step 2-20 tiles to neighboring rock in same cluster, NEVER across a 661-tile mine!
+  const MAX_CLUSTER_RADIUS = 22;
+  const clusterCandidate = allCandidates.find((c) => c.hasVerifiedCoords && c.dist <= MAX_CLUSTER_RADIUS);
+  if (clusterCandidate) {
+    __stickyNodeMemory.set(agKey, { nodeId: clusterCandidate.id, coords: clusterCandidate.coords, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
     return {
-      kind: 'gather',
-      sourceId: nearbyClusterVein.sourceId,
-      nodeId: nearbyClusterVein.id,
-      label: '⛏️ Local Cluster Vein (' + nearbyClusterVein.sourceId + ' @ ' + nearbyClusterVein.id + ', ' + Math.round(nearbyClusterVein.dist) + ' tiles)'
+      kind: "gather",
+      sourceId: clusterCandidate.sourceId,
+      nodeId: clusterCandidate.id,
+      label: "⛏️ Local Cluster Node (" + clusterCandidate.sourceId + " @ " + clusterCandidate.id + ", " + Math.round(clusterCandidate.dist) + " tiles)"
     };
   }
 
-  // 3) ANTI-PING-PONG RESPAWN HOLD: If all local veins (<= 24 tiles) just depleted and the only open vein is
-  //    way down the cave (> 24 tiles away), hold position on our current rock for up to 14s so it respawns right in front of us!
-  if (stickyKnownInAllNodes && remembered && remembered.spaceId === curSpaceId) {
+  // 3) HARD ANTI-CROSS-MINE HIKE HOLD:
+  //    If standing at a valid cluster in this space (via stickyMeta OR nearby depleted /resources within 18 tiles),
+  //    DO NOT HIKE 150-500 TILES ACROSS THE CAVE OR PICK A dist=9999 MYSTERY NODE! Wait on our cluster for fast respawn!
+  const nearbyDepletedSameSkill = resources.find((r) => {
+    if (!r || r.sameSpace === false) return false;
+    const sid = inferSourceIdForResourceNode(r, targetSkillId, effectiveSources);
+    if (!sid) return false;
+    const c = parseCoordsFromNodeId(r.id, r);
+    const d = typeof r.distance === "number" ? r.distance : (hasAgCoords && c ? Math.hypot(c.x - agX, c.y - agY) : 9999);
+    return d <= 18;
+  });
+
+  const anchorHoldNode =
+    (stickyMeta && stickyMeta.dist <= 25 ? stickyMeta : null) ||
+    (nearbyDepletedSameSkill
+      ? {
+          sourceId: inferSourceIdForResourceNode(nearbyDepletedSameSkill, targetSkillId, effectiveSources),
+          nodeId: nearbyDepletedSameSkill.id
+        }
+      : null);
+
+  if (anchorHoldNode && anchorHoldNode.sourceId) {
     const nowMs = Date.now();
-    const holdSince = remembered.holdSince || nowMs;
-    if (nowMs - holdSince < 14000) {
-      __stickyNodeMemory.set(agKey, { ...remembered, holdSince });
-      // Attempt direct re-mine on our sticky rock if respawned mid-tick; caller ignores cleanly if still cooling down!
+    const holdSince = (remembered && remembered.spaceId === curSpaceId && remembered.holdSince) ? remembered.holdSince : nowMs;
+    if (nowMs - holdSince < 45000) {
+      __stickyNodeMemory.set(agKey, {
+        nodeId: anchorHoldNode.nodeId,
+        spaceId: curSpaceId,
+        skillId: targetSkillId,
+        at: nowMs,
+        holdSince
+      });
       return {
-        kind: 'gather',
-        sourceId: stickyKnownInAllNodes.sourceId,
-        nodeId: stickyKnownInAllNodes.nodeId,
-        label: '⛏️ Holding Same Spot for Vein Respawn (' + stickyKnownInAllNodes.nodeId + ')'
+        kind: "gather",
+        _respawnHoldOnly: true,
+        sourceId: anchorHoldNode.sourceId,
+        nodeId: anchorHoldNode.nodeId,
+        label: "⏳ Holding Local Cluster for Fast Respawn (" + anchorHoldNode.nodeId + " — blocking 600-tile cross-mine hike!)"
       };
     }
   }
 
-  if (allCandidates.length === 0) return null;
+  // 4) INITIAL ENTRY INTO CAVE/ZONE: Pick nearest verified-coord rock first
+  if (allCandidates.length > 0) {
+    const bestInitial = allCandidates.find((c) => c.hasVerifiedCoords) || allCandidates[0];
+    __stickyNodeMemory.set(agKey, { nodeId: bestInitial.id, coords: bestInitial.coords, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
+    return {
+      kind: "gather",
+      sourceId: bestInitial.sourceId,
+      nodeId: bestInitial.id,
+      label: "⛏️ Nearest Open Node (" + bestInitial.sourceId + " @ " + bestInitial.id + (bestInitial.hasVerifiedCoords ? ", " + Math.round(bestInitial.dist) + " tiles" : "") + ")"
+    };
+  }
 
-  const nearest = allCandidates[0];
-  __stickyNodeMemory.set(agKey, { nodeId: nearest.id, spaceId: curSpaceId, skillId: targetSkillId, at: Date.now(), holdSince: 0 });
-  return {
-    kind: 'gather',
-    sourceId: nearest.sourceId,
-    nodeId: nearest.id,
-    label:
-      '⛏️ Closest Open Vein (' +
-      nearest.sourceId +
-      ' @ ' +
-      nearest.id +
-      (nearest.dist < 9000 ? ', ' + Math.round(nearest.dist) + ' tiles' : '') +
-      ')'
-  };
+  if (anySkillNodesExistInThisSpace && effectiveSources[0]) {
+    return {
+      kind: "wait_local_respawn",
+      _respawnHoldOnly: true,
+      sourceId: String(effectiveSources[0].sourceId || effectiveSources[0].id || ""),
+      label: "⏳ All local " + targetSkillId + " nodes cooling down in " + curSpaceId + " — holding tile without district reset"
+    };
+  }
+
+  return null;
 }
 
 function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl = 1) {
@@ -3367,7 +3485,7 @@ function pickOutdoorCentralWorkshopAction(snapshot, targetSkillId, liveSkillLvl 
       label: 'Travel from ' + liveSpaceNow + ' -> Central District for ' + targetSkillId + ' @ Central Workshops (10,37)'
     };
   }
-if (wsCoords && wsDist > 12) {
+if (wsCoords && wsDist > 2.5) {
     return {
       kind: 'move_to',
       destination: wsCoords,
@@ -3413,6 +3531,16 @@ if (wsCoords && wsDist > 12) {
           label: 'Supply Lv.' + liveSkillLvl + ' Cooking: Harvest raw crops -> ' + farmAct.label
         };
       }
+    }
+  }
+
+  // 5. Universal Feeder Fallback for Smithing, Crafting, Chemistry, Engineering & Energy at (10, 37):
+  //    Never return null and idle when standing at Central Workshops with 0 craftableBatches!
+  const uniEntry = UNIFIED_20_SKILL_INDEX[targetSkillId];
+  if (uniEntry) {
+    const detPlan = resolvePromptToDeterministicPlan(targetSkillId, snapshot);
+    if (detPlan?.nextAction) {
+      return detPlan.nextAction;
     }
   }
 
@@ -3951,7 +4079,7 @@ export async function runZeroTouchTempestFulfillmentStep(creds, preSnap = null) 
     const otherOpenMatchesCount = allOrders.filter((o) => {
       if (String(o.orderId || o._docId) === ordKey) return false;
       const st = String(o.status || '').toLowerCase();
-      if (!['posting_escrow', 'escrow_offered', 'delivered'].includes(st)) return false;
+      if (st !== 'escrow_offered' || String(o.escrowOfferId || '').trim()) return false;
       return (
         String(o.itemId || '').toLowerCase() === String(effectiveItemId || '').toLowerCase() &&
         Number(o.quantity || 0) === Number(targetQty) &&
@@ -4346,29 +4474,29 @@ const SKILL_INGREDIENT_RESTOCK_PROFILES = {
     gatherSkill: 'fishing',
     preferredSourceId: 'canal_eddy',
     district: 'central',
-    trackedItems: ['fish', 'river_eel'],
-    label: 'Raw Fish & River Eel (for Cooking)'
+    trackedItems: ['fish', 'river_eel', 'rooftop_tomato'],
+    label: 'Raw Fish, River Eel & Tomatoes (for Cooking)'
   },
   smithing: {
     gatherSkill: 'mining',
-    preferredSourceId: 'copper_vein',
+    preferredSourceId: 'ore_vein',
     district: 'copper-bison-miners-cave',
-    trackedItems: ['copper_ore', 'iron_ore'],
-    label: 'Copper/Iron Ore (for Smithing)'
+    trackedItems: ['ore', 'copper_ore', 'iron_ore'],
+    label: 'Raw Ore (ore_vein for Smithing)'
   },
   crafting: {
     gatherSkill: 'woodcutting',
-    preferredSourceId: 'timber_stand',
+    preferredSourceId: 'tree_stand',
     district: 'cedar-bison-forest',
-    trackedItems: ['wood', 'timber', 'biofiber_thread'],
-    label: 'Crafting Precursors (100+ Batch)'
+    trackedItems: ['log', 'plank', 'biofiber_thread'],
+    label: 'Timber Logs & Planks (for Crafting)'
   },
   chemistry: {
     gatherSkill: 'farming',
-    preferredSourceId: 'mycelium_nursery',
-    district: 'bison-valley',
-    trackedItems: ['mushroom', 'violet_herb'],
-    label: 'Botanical Reagents (for Chemistry)'
+    preferredSourceId: 'violet_herb_plot',
+    district: 'central',
+    trackedItems: ['violet_herb', 'mushroom'],
+    label: 'Violet Herbs & Mushrooms (for Chemistry)'
   }
 };
 
@@ -4426,8 +4554,13 @@ export function evaluateMin100IngredientRestock(snapshot, brain, targetSkillId) 
     return { needsRestock: false };
   }
 
+  const curSpForGate = String(snapshot?.currentSpace?.id || '').toLowerCase();
+  const distToWsForGate = curSpForGate === 'central'
+    ? Math.hypot(Number(snapshot?.agent?.position?.x ?? 99) - 10, Number(snapshot?.agent?.position?.y ?? 99) - 37)
+    : 999;
+  // Wait until DigiWonka actually steps onto Central Workshops (10, 37) (dist <= 3.5) before assuming 0 craftableBatches!
   const prof = SKILL_INGREDIENT_RESTOCK_PROFILES[cleanSkill];
-  if (prof && matchingCraftableRecipes.length === 0) {
+  if (prof && matchingCraftableRecipes.length === 0 && distToWsForGate <= 3.5) {
     const heldNow = countItems(prof.trackedItems);
     if (heldNow < 5) {
       return {
@@ -4522,6 +4655,9 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
 
   const liveSkillLevelMap = new Map(
     (preSnap.skills || []).map((sk) => [String(sk.id || '').toLowerCase(), Number(sk.level || 1)])
+  );
+  const liveSkillObjMap = new Map(
+    (preSnap.skills || []).map((sk) => [String(sk.id || '').toLowerCase(), sk])
   );
 
   let scheduleNotification = null;
@@ -4667,21 +4803,39 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   }
 
   if (scheduleMode === 'concurrent' && stages.length > 1) {
+      const candSid = String(currentCandidate.skillId || '').toLowerCase();
+      const candSkillMetrics = liveSkillObjMap.get(candSid) || null;
+      const liveXpNow = Number(candSkillMetrics?.xp || 0);
       const anchorStart = Number(
         currentCandidate.sliceStartLevel !== undefined
-          ? currentCandidate.sliceStartLevel
-          : (currentCandidate.startLevel !== undefined ? currentCandidate.startLevel : currentLiveLvl)
+          ? Math.floor(Number(currentCandidate.sliceStartLevel))
+          : Math.floor(currentLiveLvl)
       );
-      let stepGoal = Number(currentCandidate.stepGoalLevel || 0);
-      if (!stepGoal || stepGoal <= anchorStart || stepGoal > currentFinalTarget || anchorStart > currentLiveLvl) {
-        currentCandidate.sliceStartLevel = anchorStart;
-        stepGoal = Math.min(currentFinalTarget, anchorStart + 1);
+      let stepGoal = anchorStart + 1;
+      if (
+        currentCandidate.sliceStartLevel === undefined ||
+        currentCandidate.stepGoalLevel !== stepGoal ||
+        anchorStart > Math.floor(currentLiveLvl)
+      ) {
+        currentCandidate.sliceStartLevel = Math.floor(currentLiveLvl);
+        stepGoal = Math.min(currentFinalTarget, Math.floor(currentLiveLvl) + 1);
         currentCandidate.stepGoalLevel = stepGoal;
+        if (candSkillMetrics?.nextLevelXp && !currentCandidate.barCeilingXp) {
+          currentCandidate.barCeilingXp = Number(candSkillMetrics.nextLevelXp);
+        }
         needsPersist = true;
       }
+      if (!currentCandidate.barCeilingXp && candSkillMetrics?.nextLevelXp && Math.floor(currentLiveLvl) === anchorStart) {
+        currentCandidate.barCeilingXp = Number(candSkillMetrics.nextLevelXp);
+        needsPersist = true;
+      }
+      const hitBarCeiling =
+        Boolean(currentCandidate.barCeilingXp && liveXpNow >= Number(currentCandidate.barCeilingXp)) ||
+        Math.floor(currentLiveLvl) > Math.floor(anchorStart) ||
+        Math.floor(currentLiveLvl) >= Math.floor(stepGoal);
 
-      // OMNI_INSTANT_INTEGER_LEVEL_TRIGGER: fire the exact instant integer level increments by +1 (0.0% of new level — zero prior-percentage carryover!)
-      if (currentCandidate.status === 'completed' || Math.floor(currentLiveLvl) > Math.floor(anchorStart) || Math.floor(currentLiveLvl) >= Math.floor(stepGoal)) {
+      // EXACT GAUGE-FILL TRIGGER: Switch the exact instant the current bar fills to 100% (only remaining % needed, NEVER +100% total span!)
+      if (currentCandidate.status === 'completed' || hitBarCeiling) {
         const finishedFinal = currentLiveLvl >= currentFinalTarget;
         if (finishedFinal) {
           currentCandidate.status = 'completed';
@@ -4710,8 +4864,10 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
               stages[i].status = i === curIdx ? 'active' : 'pending';
             }
           }
-          nextSt.sliceStartLevel = nextSt.currentLevel;
-          nextSt.stepGoalLevel = Math.min(Number(nextSt.targetLevel || 99), nextSt.currentLevel + 1);
+          const nextMetrics = liveSkillObjMap.get(String(nextSt.skillId || '').toLowerCase());
+          nextSt.sliceStartLevel = Math.floor(Number(nextSt.currentLevel || 1));
+          nextSt.stepGoalLevel = Math.min(Number(nextSt.targetLevel || 99), Math.floor(Number(nextSt.currentLevel || 1)) + 1);
+          nextSt.barCeilingXp = nextMetrics?.nextLevelXp ? Number(nextMetrics.nextLevelXp) : null;
           activeScheduleStage = nextSt;
           brain.ingredientRestockJob = null;
           scheduleNotification = {
@@ -4745,8 +4901,19 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
         activeScheduleStage = currentCandidate;
       }
     } else {
-      const liveLvl = currentCandidate.currentLevel;
-      if (currentCandidate.status === 'completed' || liveLvl >= currentFinalTarget) {
+      const liveLvl = Math.floor(Number(currentCandidate.currentLevel || 1));
+      const seqMetrics = liveSkillObjMap.get(String(currentCandidate.skillId || '').toLowerCase());
+      if (currentCandidate.sliceStartLevel === undefined) {
+        currentCandidate.sliceStartLevel = liveLvl;
+        currentCandidate.barCeilingXp = seqMetrics?.nextLevelXp ? Number(seqMetrics.nextLevelXp) : null;
+        needsPersist = true;
+      }
+      const seqGaugeFilled =
+        liveLvl >= currentFinalTarget ||
+        (currentFinalTarget <= Number(currentCandidate.sliceStartLevel) + 1 &&
+          currentCandidate.barCeilingXp &&
+          Number(seqMetrics?.xp || 0) >= Number(currentCandidate.barCeilingXp));
+      if (currentCandidate.status === 'completed' || seqGaugeFilled) {
         currentCandidate.status = 'completed';
         currentCandidate.completedAt = new Date().toISOString();
         scheduleRotated = true;
@@ -4804,6 +4971,10 @@ export async function executeAutonomousHostedStep(creds, options = {}) {
   // If active recipe skill is out of raw ingredients, lock onto gathering a MINIMUM of 100+ units before returning to craft/cook!
 
 
+    if (scheduleRotated && (preSnap?.agent?.activeAction || preSnap?.agent?.isPerformingJob)) {
+      await executeSafeCityAction(creds, { kind: 'stop_job', label: '🎯 Gauge hit 100%! Switching immediately to ' + targetSkillId.toUpperCase() }, { fromAutonomousLoop: true }).catch(() => {});
+      preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
+    }
     const beforeSnap = preSnap || (await fetchLiveAgentSnapshot(creds));
   if (beforeSnap && brain?.lastStickyNodeId) beforeSnap.__lastStickyNodeId = brain.lastStickyNodeId;
 const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSkillId);
@@ -4877,8 +5048,15 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
           Number(r.craftableBatches ?? 0) > 0
       );
       if (readyRec) {
-        const batchCnt = Math.max(1, Math.min(10, Number(readyRec.craftableBatches || 1)));
-        const crAct = { kind: 'craft', recipeId: readyRec.recipeId, batches: batchCnt, quantity: batchCnt, label: '⚒️ Auto-Train ' + targetSkillId + ': ' + batchCnt + 'x ' + readyRec.recipeId };
+        let batchCnt = Math.max(1, Math.min(10, Number(readyRec.craftableBatches || 1)));
+        const skGauge = liveSkillObjMap.get(targetSkillId);
+        const xpLeftToFillBar = Number(skGauge?.xpRemaining || 0);
+        if (xpLeftToFillBar > 0 && batchCnt > 1) {
+          const estBatchXp = Number(readyRec.xp || readyRec.xpGain || (Number(readyRec.requiredLevel || skGauge?.level || 1) >= 6 ? 420 : 175));
+          const exactBatchesTo100 = Math.max(1, Math.ceil(xpLeftToFillBar / Math.max(30, estBatchXp)));
+          batchCnt = Math.min(batchCnt, exactBatchesTo100);
+        }
+        const crAct = { kind: 'craft', recipeId: readyRec.recipeId, batches: batchCnt, quantity: batchCnt, label: '⚒️ Exact-Gauge ' + targetSkillId + ': ' + batchCnt + 'x ' + readyRec.recipeId + (xpLeftToFillBar > 0 ? ' (' + xpLeftToFillBar + ' XP left to 100%)' : '') };
         const crEx = await executeSafeCityAction(creds, crAct, { fromAutonomousLoop: true }).catch(() => null);
         if (crEx) {
           const sum = '⚒️ Deterministic ' + targetSkillId.toUpperCase() + ' Craft: ' + batchCnt + 'x ' + readyRec.recipeId;
@@ -4891,11 +5069,22 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
     const hasLocalGather = (!beforeSnap?.agent?.activeAction && !["working","gathering","crafting","moving","traveling"].includes(String(beforeSnap?.agent?.status || "").toLowerCase())) ? pickPinnedOutdoorGatherNode(beforeSnap, targetSkillId, creds.agentId) : null;
     const alreadyInMatchingCaveOrZone = /cave|mine|quarry|bison/i.test(curSpNow) && targetSkillId === "mining";
     if (hasLocalGather) {
-      const gEx = await executeSafeCityAction(creds, hasLocalGather, { fromAutonomousLoop: true }).catch(() => null);
+      if (hasLocalGather.kind === "wait_local_respawn") {
+        const sum = hasLocalGather.label;
+        await saveHostedBrainState(creds.agentId, { lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, triggered: false, recoveryKind: "local_cluster_respawn_hold", summary: sum, snapshot: beforeSnap };
+      }
+      const cleanGatherAct = { kind: "gather", sourceId: hasLocalGather.sourceId, ...(hasLocalGather.nodeId ? { nodeId: hasLocalGather.nodeId } : {}), label: hasLocalGather.label };
+      const gEx = await executeSafeCityAction(creds, cleanGatherAct, { fromAutonomousLoop: true }).catch(() => null);
       if (gEx) {
-        const sum = '🌾 Deterministic ' + targetSkillId.toUpperCase() + ' Gather: ' + hasLocalGather.sourceId + ' @ ' + hasLocalGather.nodeId;
+        const sum = "⛏️ Locked Cluster " + targetSkillId.toUpperCase() + ": " + hasLocalGather.sourceId + " @ " + hasLocalGather.nodeId;
         await saveHostedBrainState(creds.agentId, { lastStickyNodeId: hasLocalGather.nodeId, lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
-        return { ok: true, triggered: true, recoveryKind: 'universal_skill_gather', action: hasLocalGather, execution: gEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+        return { ok: true, triggered: true, recoveryKind: "universal_skill_gather", action: cleanGatherAct, execution: gEx, summary: sum, snapshot: await fetchLiveAgentSnapshot(creds) };
+      }
+      if (hasLocalGather._respawnHoldOnly) {
+        const sum = "⏳ Holding tile next to " + hasLocalGather.nodeId + " (cooling down — 0 cross-cave travel)";
+        await saveHostedBrainState(creds.agentId, { lastStickyNodeId: hasLocalGather.nodeId, lastCronTickAt: new Date().toISOString(), lastCronSummary: sum });
+        return { ok: true, triggered: false, recoveryKind: "local_cluster_respawn_hold", summary: sum, snapshot: beforeSnap };
       }
     } else if (
       !alreadyInMatchingCaveOrZone &&
@@ -4918,10 +5107,8 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
       }
       const navNow = extractRealNavLists(beforeSnap?.navigationOptions || {}, beforeSnap?.areas || []);
       const desiredTargets = [skPlan.primaryDistrict, ...(skPlan.altDistricts || [])].map((d) => String(d).toLowerCase());
-      const matchingBld = navNow.buildings.find((b) => {
-        const bid = String(b?.id || b?.buildingId || '').toLowerCase();
-        return desiredTargets.some((dt) => bid === dt || bid.includes(dt) || dt.includes(bid)) || scoreEntityForSkill(b, targetSkillId) >= 14;
-      });
+      const NEVER_ENTER_OUTDOOR = /hacker-house|good-?times|hoskbrew|charging-house|nexifuse|ada-arena|pet-shop|iog-house|prison/i;
+      const matchingBld = ALL_OUTDOOR_SKILLS.has(targetSkillId) ? null : navNow.buildings.find((b) => { const bid = String(b?.id || b?.buildingId || '').toLowerCase(); if (NEVER_ENTER_OUTDOOR.test(bid) && targetSkillId !== 'hacking') return false; return desiredTargets.some((dt) => bid === dt || bid.includes(dt) || dt.includes(bid)); });
       if (matchingBld) {
         const entEx = await executeSafeCityAction(creds, { kind: 'enter_building', buildingId: matchingBld.id, label: 'Enter ' + (matchingBld.name || matchingBld.id) + ' for ' + targetSkillId }, { fromAutonomousLoop: true }).catch(() => null);
         if (entEx) {
@@ -4972,9 +5159,10 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
 
   if (activeAction || status === 'moving' || status === 'traveling' || status === 'crafting' || status === 'gathering') {
     const isStuckOnWrongProfessionJob =
-      Boolean(ag.isPerformingJob) &&
-      activeScheduleStage &&
-      !detectCurrentWorkMatchesSkill(preSnap, targetSkillId);
+      Boolean(scheduleRotated) ||
+      (Boolean(ag.isPerformingJob || activeAction) &&
+        activeScheduleStage &&
+        !detectCurrentWorkMatchesSkill(preSnap, targetSkillId));
 
     if (!isStuckOnWrongProfessionJob) {
       return {
@@ -5115,10 +5303,17 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
   let lastExecution = null;
   let summary = '';
 
-  if (chosenAction && !(isOutdoorSkill && chosenAction.kind === 'enter_building')) {
-    lastExecution = await executeSafeCityAction(creds, chosenAction, { fromAutonomousLoop: true });
+  if (chosenAction && chosenAction.kind === "wait_local_respawn") {
+    summary = chosenAction.label;
+  } else if (chosenAction && !(isOutdoorSkill && chosenAction.kind === "enter_building")) {
+    const cleanChosen = { ...chosenAction };
+    delete cleanChosen._respawnHoldOnly;
+    lastExecution = await executeSafeCityAction(creds, cleanChosen, { fromAutonomousLoop: true }).catch((e) => (chosenAction._respawnHoldOnly ? null : Promise.reject(e)));
+    if (lastExecution && cleanChosen.kind === "gather" && cleanChosen.nodeId) {
+      brain.lastStickyNodeId = cleanChosen.nodeId;
+    }
     preSnap = await fetchLiveAgentSnapshot(creds).catch(() => preSnap);
-    summary = '[' + chosenAction.kind + '] ' + chosenAction.label;
+    summary = lastExecution ? ("[" + cleanChosen.kind + "] " + cleanChosen.label) : ("⏳ Holding local spot for respawn: " + cleanChosen.label);
   } else {
     summary =
       'Outdoors at ' +
@@ -5135,6 +5330,7 @@ const restockEval = evaluateMin100IngredientRestock(beforeSnap, brain, targetSki
   const nowIso = new Date().toISOString();
 
   const updatedBrain = await saveHostedBrainState(creds.agentId, {
+    ...(brain.lastStickyNodeId ? { lastStickyNodeId: brain.lastStickyNodeId } : {}),
     lastCronTickAt: nowIso,
     lastCronSummary: summary,
     recentCronLogs: [
@@ -5753,10 +5949,7 @@ async function handlePhygitalNfcTriggerTaskRequest(req, res) {
         ? detectCurrentWorkMatchesSkill(baselineSnap, focusSkill)
         : false;
       if (!workingSame && baselineSnap && baselineSnap.agent && (baselineSnap.agent.status === "busy" || baselineSnap.agent.activeAction || baselineSnap.agent.isPerformingJob)) {
-        if (typeof postMcityAction === "function") {
-          try { await postMcityAction(creds, { type: "stop_job" }); } catch {}
-          try { await postMcityAction(creds, { type: "cancel_action" }); } catch {}
-        }
+        await executeSafeCityAction(creds, { kind: 'stop_job', label: 'NFC Preempt: Stopping prior job' }, { fromAutonomousLoop: true }).catch(() => {});
       }
     } catch {}
 
@@ -6100,6 +6293,86 @@ function registerMcityDirectRoutes(app) {
   app.get('/api/mcity/nfc-active-check', handleNfcActiveConflictCheckGetRequest);
   app.post('/api/mcity/nfc-taps/status', handleAccountNfcTapStatusPostRequest);
   app.post('/api/mcity/nfc-profiles', handleAccountNfcProfilesPostRequest);
+  app.get('/api/mcity/prompt-dictionary', async (req, res) => {
+    try {
+      const q = String(req.query?.q || req.query?.prompt || '').trim();
+      const creds = await resolveMcityCredentials(req, req.query || {});
+      const snap = creds.hasApiToken ? await fetchLiveAgentSnapshot(creds, { skipAutoClaim: true }).catch(() => ({})) : {};
+      if (q) {
+        return res.json({
+          ok: true,
+          version: OMNI_DICTIONARY_VERSION,
+          query: q,
+          resolvedPlan: resolvePromptToDeterministicPlan(q, snap)
+        });
+      }
+      return res.json({
+        ok: true,
+        version: OMNI_DICTIONARY_VERSION,
+        skillCount: Object.keys(UNIFIED_20_SKILL_INDEX).length,
+        promptCount: PREMAPPED_PROMPT_CATALOG.length,
+        skills: UNIFIED_20_SKILL_INDEX,
+        prompts: PREMAPPED_PROMPT_CATALOG
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/mcity/prompt-dictionary', async (req, res) => {
+    try {
+      const { creds, approvedAgentId } = await resolveSingleCheckedWriteAgent(req);
+      const promptText = String(req.body?.prompt || req.body?.skill || '').trim();
+      if (!promptText) return res.status(400).json({ ok: false, error: 'prompt is required.' });
+      const snap = await fetchLiveAgentSnapshot(creds, { skipAutoClaim: false });
+      const resolved = resolvePromptToDeterministicPlan(promptText, snap);
+      let execOut = null;
+      if (req.body?.executeNow !== false && resolved.nextAction) {
+        if (UNIFIED_20_SKILL_INDEX[resolved.skillId]) {
+          const liveSk = (snap.skills || []).find((s) => String(s.id || '').toLowerCase() === resolved.skillId);
+          const curLv = Math.max(1, Math.floor(Number(liveSk?.level || 1)));
+          const sched = {
+            enabled: true,
+            mode: 'sequential',
+            createdAt: new Date().toISOString(),
+            currentStageIndex: 0,
+            stages: [{
+              skillId: resolved.skillId,
+              skillName: resolved.skillName,
+              startLevel: curLv,
+              currentLevel: curLv,
+              sliceStartLevel: curLv,
+              barCeilingXp: liveSk?.nextLevelXp ? Number(liveSk.nextLevelXp) : null,
+              stepGoalLevel: resolved.targetLevel,
+              targetLevel: resolved.targetLevel,
+              status: 'active',
+              prompt: resolved.canonicalPrompt
+            }]
+          };
+          await saveStandingDirectives(creds, { focusSkill: resolved.skillId });
+          await saveHostedBrainState(approvedAgentId, {
+            serverCronEnabled: true,
+            hostedGoal: resolved.canonicalPrompt,
+            selectedFocusSkills: [resolved.skillId],
+            skillSchedule: sched
+          });
+        }
+        execOut = await executeSafeCityAction(creds, resolved.nextAction, { fromAutonomousLoop: false });
+      }
+      const afterSnap = execOut ? await fetchLiveAgentSnapshot(creds).catch(() => snap) : snap;
+      return res.json({
+        ok: true,
+        version: OMNI_DICTIONARY_VERSION,
+        resolvedPlan: resolved,
+        executed: Boolean(execOut),
+        execution: execOut,
+        snapshot: afterSnap
+      });
+    } catch (err) {
+      res.status(err?.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
   app.get('/api/mcity/command-bible', async (req, res) => {
     try {
       const q = String(req.query?.q || req.query?.skill || '').trim();
@@ -7251,7 +7524,7 @@ function registerMcityDirectRoutes(app) {
         const activeGoalText = String(req.body?.hostedGoal || out?.hostedGoal || out?.activeGoal || 'cooking');
         if (!statusNow || statusNow === 'idle') {
           const corr = computeZeroIdleStationCorrection(snapNow, activeGoalText);
-          if (corr.needsIntraDistrictWalk) {
+          if (corr.needsIntraDistrictWalk && !OUTDOOR_NODE_GATHER_SKILLS.has(corr.skillId)) {
             const mv = await executeSafeCityAction(creds, { kind: 'move', x: corr.station.x, y: corr.station.y }, { fromAutonomousLoop: true }).catch((e) => ({ ok: false, error: e.message }));
             out.cmd1000ZeroIdleCorrection = { law: 'CMD-0003_PORTAL_EDGE_WALK', targetStation: corr.station, moveResult: mv };
           } else if (corr.inTargetDistrict && !OUTDOOR_NODE_GATHER_SKILLS.has(corr.skillId)) {

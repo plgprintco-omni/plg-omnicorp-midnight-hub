@@ -22,3 +22,22 @@ Copyright (c) 2026 PLG OMNIcorp Inc. (Rondu Bethea II). All Rights Reserved.
      docs/DUUMBOT_PLAYWRIGHT_SAUCE_PACKET.md is shared as a courtesy technical
      reference for Beobrand Halfhand as promised; all underlying PLG OMNIcorp Inc.
      application source code and proprietary engines remain All Rights Reserved.
+
+Contributor Clause:
+Any code contributed by Beobrand Halfhand (halfhand.dev) remains owned by Beobrand Halfhand; PLG OMNIcorp Inc. is granted a license to use, modify, and distribute such contributions within OMNIhub provided commit and repository authorship attribution are preserved.
+
+3. CONTRIBUTOR PATCH OWNERSHIP, PERPETUAL LICENSE GRANT & NO WARRANTY
+   - Contributor Copyright Retention: Notwithstanding Section 1 above, any security
+     remediation patch, test harness, or code contribution authored and submitted by
+     Beo Halfhand (GitHub: @Beo-Halfhand / halfhand.dev) or another authorized
+     contributor remains the copyright and intellectual property of its respective author.
+   - Perpetual License to PLG OMNIcorp Inc.: By submitting a patch or contribution for
+     inclusion in this repository, the author grants PLG OMNIcorp Inc. (Rondu Bethea II)
+     a perpetual, worldwide, non-exclusive, irrevocable, royalty-free license to use,
+     copy, modify, integrate, deploy, and distribute the contribution within OMNIhub
+     and derivative PLG OMNIcorp deployments, provided that the author's attribution in
+     git commit history, peer-review notices, and this LICENSE file is preserved.
+   - As-Is / No Warranty: All contributor patches, test harnesses, and contributions are
+     provided "as is", with no warranty of any kind, express or implied, including without
+     limitation any warranties of merchantability, fitness for a particular purpose, or
+     non-infringement.
